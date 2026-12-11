@@ -44,6 +44,8 @@ import {
   Presentation,
   BellOff,
   PanelLeft,
+  Pin,
+  PinOff,
 } from 'lucide-react';
 import { useAuth } from '../lib/AuthContext.jsx';
 import { api } from '../lib/api.js';
@@ -304,17 +306,36 @@ function setAppBadge(n) {
   } catch { /* nicht unterstützt */ }
 }
 
-// Seitenleiste am Mac/iPad quer ein-/ausklappbar (pro Gerät gemerkt).
-const readCollapsed = () => { try { return localStorage.getItem('dbz-sidebar') === 'rail'; } catch { return false; } };
+// Seitenleiste am Mac/iPad: Standard „automatisch“ – sie ist ausgeblendet,
+// damit der Inhalt (Qur'an, Chat …) den ganzen Platz bekommt, und gleitet per
+// Knopf oben links herein. Wer sie dauerhaft möchte, heftet sie an (pro Gerät).
+const readSideMode = () => { try { return localStorage.getItem('dbz-sidebar-mode') === 'pinned' ? 'pinned' : 'auto'; } catch { return 'auto'; } };
 
 export default function AppLayout({ children, title, back, actions, wide = false }) {
   const { user, logout, refresh } = useAuth();
   const navigate = useNavigate();
   const { pathname } = useLocation();
   const [accountOpen, setAccountOpen] = useState(false);
-  const [drawer, setDrawer] = useState(false); // volle Navigation als Overlay (iPad hochkant)
-  const [collapsed, setCollapsedState] = useState(readCollapsed);
-  const setCollapsed = (v) => { setCollapsedState(v); try { localStorage.setItem('dbz-sidebar', v ? 'rail' : 'full'); } catch { /* egal */ } };
+  const [drawer, setDrawer] = useState(false); // volle Navigation als Overlay (iPad/Mac)
+  const [drawerOut, setDrawerOut] = useState(false); // gleitet gerade hinaus
+  const closeDrawer = () => { setDrawerOut(true); setTimeout(() => { setDrawer(false); setDrawerOut(false); }, 220); };
+  const [sideMode, setSideModeState] = useState(readSideMode);
+  const setSideMode = (v) => { setSideModeState(v); try { localStorage.setItem('dbz-sidebar-mode', v); } catch { /* egal */ } };
+  const pinned = sideMode === 'pinned';
+  const collapsed = false; // angeheftet: volle Leiste (Mac/iPad quer), schmale Leiste (iPad hochkant)
+  // Breite der Seitenleiste für schwebende Leisten (Auswahl, Aufnahme) bereitstellen.
+  useEffect(() => {
+    const root = document.documentElement;
+    root.style.setProperty('--dbz-side-md', pinned ? '5.5rem' : '0px');
+    root.style.setProperty('--dbz-side-lg', pinned ? '17rem' : '0px');
+  }, [pinned]);
+  // Esc schließt die eingeblendete Seitenleiste.
+  useEffect(() => {
+    if (!drawer) return undefined;
+    const onKey = (e) => { if (e.key === 'Escape') closeDrawer(); };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [drawer]);
   const [badges, setBadges] = useState({ messages: 0, announcements: 0, total: 0 });
   const scrollRef = useRef(null);
   const pageRef = useRef(null);
@@ -357,7 +378,7 @@ export default function AppLayout({ children, title, back, actions, wide = false
 
   useEffect(() => {
     if (!drawer) return undefined;
-    const onKey = (e) => { if (e.key === 'Escape') setDrawer(false); };
+    const onKey = (e) => { if (e.key === 'Escape') closeDrawer(); };
     document.addEventListener('keydown', onKey);
     return () => document.removeEventListener('keydown', onKey);
   }, [drawer]);
@@ -413,17 +434,17 @@ export default function AppLayout({ children, title, back, actions, wide = false
   return (
     <NavContext.Provider value={nav}>
     <div className="app-h flex bg-bg overflow-hidden">
-      {/* iPad hochkant (md): schmale Leiste */}
-      <aside className="hidden md:flex lg:hidden w-[5.5rem] shrink-0 app-h">
+      {/* Angeheftet – iPad hochkant (md): schmale Leiste */}
+      {pinned && <aside className="hidden md:flex lg:hidden w-[5.5rem] shrink-0 app-h">
         <div className="nav-surface flex flex-col h-full w-full" style={{ paddingTop: 'env(safe-area-inset-top)' }}>
           <Brand compact />
           <Rail tabs={tabs} badges={badges} pathname={pathname} onMore={() => setDrawer(true)} />
           <div className="shrink-0 p-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] border-t border-white/10">{accountButton(true)}</div>
         </div>
-      </aside>
+      </aside>}
 
-      {/* iPad quer / Mac (lg): volle Seitenleiste, einklappbar zur Leiste */}
-      <aside className={`hidden lg:flex shrink-0 app-h transition-[width] duration-200 ${collapsed ? 'w-[5.5rem]' : 'w-[17rem]'}`}>
+      {/* Angeheftet – iPad quer / Mac (lg): volle Seitenleiste */}
+      {pinned && <aside className="hidden lg:flex shrink-0 app-h w-[17rem]">
         <div className="nav-surface flex flex-col h-full w-full" style={{ paddingTop: 'env(safe-area-inset-top)' }}>
           {collapsed ? (
             <>
@@ -439,19 +460,23 @@ export default function AppLayout({ children, title, back, actions, wide = false
             </>
           )}
         </div>
-      </aside>
+      </aside>}
 
       {/* Vollständige Navigation als Overlay (aus der schmalen Leiste) */}
       {drawer && (
         <div className="fixed inset-0 z-50 hidden md:block" role="dialog" aria-modal="true" aria-label="Alle Bereiche">
-          <div className="dbz-backdrop absolute inset-0 bg-black/35" onClick={() => setDrawer(false)} />
-          <div className="dbz-drawer absolute inset-y-0 left-0 w-[19rem] max-w-[85vw] shadow-float">
+          <div className={`dbz-backdrop absolute inset-0 bg-black/25 backdrop-blur-[2px] ${drawerOut ? 'dbz-fade-out' : ''}`} onClick={closeDrawer} />
+          <div className={`absolute inset-y-0 left-0 w-[19rem] max-w-[85vw] shadow-float ${drawerOut ? 'dbz-drawer-out' : 'dbz-drawer'}`}>
             <div className="nav-surface flex flex-col h-full" style={{ paddingTop: 'env(safe-area-inset-top)' }}>
               <div className="flex items-center justify-between pr-3">
                 <Brand />
-                <button type="button" onClick={() => setDrawer(false)} className="grid place-items-center h-9 w-9 rounded-full text-sage hover:bg-white/[0.08]" aria-label="Schließen"><X size={18} /></button>
+                <div className="flex items-center gap-1">
+                  <button type="button" onClick={() => { setSideMode('pinned'); setDrawer(false); }} className="hidden md:grid place-items-center h-9 w-9 rounded-full text-sage hover:bg-white/[0.08]" aria-label="Seitenleiste anheften" title="Seitenleiste anheften"><Pin size={17} /></button>
+                  <button type="button" onClick={closeDrawer} className="grid place-items-center h-9 w-9 rounded-full text-sage hover:bg-white/[0.08]" aria-label="Schließen"><X size={18} /></button>
+                </div>
               </div>
-              <SideNav items={items} badges={badges} onNavigate={() => setDrawer(false)} />
+              <SideNav items={items} badges={badges} onNavigate={closeDrawer} />
+              <div className="shrink-0 p-2.5 border-t border-white/10 pb-[max(0.625rem,env(safe-area-inset-bottom))]" onClick={closeDrawer}>{accountButton(false)}</div>
             </div>
           </div>
         </div>
@@ -461,9 +486,15 @@ export default function AppLayout({ children, title, back, actions, wide = false
         {/* Kopfzeile: geht nahtlos unter die Statusleiste (Uhrzeit/Akku). */}
         <header className="nav-surface shrink-0 relative z-20" style={{ paddingTop: 'env(safe-area-inset-top)' }}>
           <div className="flex items-center gap-1 h-[3.25rem] px-2 md:px-4 lg:px-6">
-            <button type="button" onClick={() => setCollapsed(!collapsed)} className="hidden lg:grid place-items-center h-9 w-9 -ml-1 mr-1 rounded-lg text-sage hover:text-ivory hover:bg-white/[0.08]" aria-label={collapsed ? 'Seitenleiste ausklappen' : 'Seitenleiste einklappen'} title={collapsed ? 'Seitenleiste ausklappen' : 'Seitenleiste einklappen'}>
-              <PanelLeft size={19} strokeWidth={1.9} />
-            </button>
+            {pinned ? (
+              <button type="button" onClick={() => setSideMode('auto')} className="hidden md:grid place-items-center h-9 w-9 -ml-1 mr-1 rounded-lg text-sage hover:text-ivory hover:bg-white/[0.08]" aria-label="Seitenleiste lösen (automatisch ausblenden)" title="Seitenleiste lösen">
+                <PinOff size={18} strokeWidth={1.9} />
+              </button>
+            ) : (
+              <button type="button" onClick={() => setDrawer(true)} className="hidden md:grid place-items-center h-10 w-10 -ml-1 mr-1 rounded-xl text-ivory/90 hover:text-ivory hover:bg-white/[0.08] active:scale-95 transition" aria-label="Seitenleiste einblenden" title="Seitenleiste einblenden">
+                <PanelLeft size={20} strokeWidth={1.9} />
+              </button>
+            )}
             {showBack ? (
               <button onClick={goBack} className={`${backOnlyPhone ? 'flex md:hidden' : 'flex'} items-center h-11 pl-1 pr-2 -mr-1 text-ivory/95 active:opacity-50 rounded-lg hover:bg-white/[0.06]`} aria-label="Zurück">
                 <ChevronLeft size={28} strokeWidth={2.2} />
@@ -479,7 +510,7 @@ export default function AppLayout({ children, title, back, actions, wide = false
                 </span>
               )}
             </NavLink>
-            <button type="button" onClick={() => setAccountOpen(true)} className="md:hidden relative grid place-items-center h-11 w-11 rounded-full active:opacity-60" aria-label="Konto und Rolle">
+            <button type="button" onClick={() => setAccountOpen(true)} className={`${pinned ? 'md:hidden' : ''} relative grid place-items-center h-11 w-11 rounded-full active:opacity-60`} aria-label="Konto und Rolle">
               <Avatar name={user?.name} size={30} light />
               {badges.linkedTotal > 0 && <span className="absolute top-1.5 right-1 h-2.5 w-2.5 rounded-full bg-[#E5484D] ring-2 ring-[rgb(var(--header-bg))]" />}
             </button>
@@ -509,7 +540,7 @@ export default function AppLayout({ children, title, back, actions, wide = false
 
       <MobileTabBar tabs={tabs} badges={badges} pathname={pathname} />
 
-      <AccountSwitcher open={accountOpen} onClose={() => setAccountOpen(false)} currentUser={user} onLogout={handleLogout} collapsed={collapsed} />
+      <AccountSwitcher open={accountOpen} onClose={() => setAccountOpen(false)} currentUser={user} onLogout={handleLogout} collapsed={collapsed} fromHeader={!pinned} />
     </div>
     </NavContext.Provider>
   );
@@ -574,7 +605,7 @@ function MobileTabBar({ tabs, badges, pathname }) {
 // Konto & Rolle: Handy = Sheet von unten, iPad/Mac = Menü an der Seitenleiste.
 // Rollenwechsel ohne Neuladen der App: Sitzung wird serverseitig gewechselt,
 // danach werden alle Seiten neu aufgebaut (App.jsx: Routes mit key = Konto).
-function AccountSwitcher({ open, onClose, currentUser, onLogout, collapsed }) {
+function AccountSwitcher({ open, onClose, currentUser, onLogout, collapsed, fromHeader = false }) {
   const { switchAccount } = useAuth();
   const toast = useToast();
   const navigate = useNavigate();
@@ -682,7 +713,7 @@ function AccountSwitcher({ open, onClose, currentUser, onLogout, collapsed }) {
       </div>
       {/* iPad/Mac: Menü neben der Seitenleiste */}
       <div
-        className={`hidden md:block dbz-pop absolute bottom-3 w-[22rem] max-h-[80vh] overflow-y-auto rounded-2xl bg-bg dark:bg-card border border-line/70 p-3 shadow-float left-[6rem] ${collapsed ? 'lg:left-[6rem]' : 'lg:left-[17.5rem]'}`}
+        className={`hidden md:block dbz-pop absolute w-[22rem] max-h-[80vh] overflow-y-auto rounded-2xl bg-bg dark:bg-card border border-line/70 p-3 shadow-float ${fromHeader ? 'top-[calc(env(safe-area-inset-top)+3.5rem)] right-4' : `bottom-3 left-[6rem] ${collapsed ? 'lg:left-[6rem]' : 'lg:left-[17.5rem]'}`}`}
       >
         {body}
       </div>

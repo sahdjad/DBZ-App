@@ -2808,3 +2808,25 @@ test('Qur\'an: farbige Lesezeichen und Markierungen (je Person, gültige Farben/
   await student('POST', '/quran/highlights', { surah: 2, ayah: 255, color: null });
   assert.equal((await student('GET', '/quran/me')).data.highlights.length, 0);
 });
+
+test('Chat: Klasse in der Liste für Lehrkräfte, Rolle je Nachricht, Vorschau markiert nichts als gelesen', async () => {
+  const student = await loginAs('schueler@dbz.de');
+  const teacher = await loginAs('lehrer@dbz.de');
+  const t = (await student('POST', '/threads', { recipientId: 'inbox:klasse', body: 'Frage zur Hausaufgabe' })).data.threadId;
+  const row = (await teacher('GET', '/threads')).data.threads.find((x) => x.id === t);
+  assert.ok(row.classNames?.length > 0, 'Klasse des Schülers steht dabei');
+  assert.ok(row.unread > 0);
+  assert.equal((await student('GET', '/threads')).data.threads.find((x) => x.id === t).classNames, undefined, 'Schüler sehen keine Klassenzuordnung');
+
+  // Vorschau: Inhalt sichtbar, aber weiterhin ungelesen.
+  const peek = (await teacher('GET', `/threads/${t}?peek=1`)).data.thread;
+  const asked = peek.messages.find((m) => m.body === 'Frage zur Hausaufgabe');
+  assert.ok(asked, 'Inhalt in der Vorschau');
+  assert.equal(asked.senderRole, 'student');
+  assert.ok((await teacher('GET', '/threads')).data.threads.find((x) => x.id === t).unread > 0, 'nach Vorschau noch ungelesen');
+
+  await teacher('POST', `/threads/${t}/messages`, { body: 'Gern, schau ins Heft' });
+  const full = (await student('GET', `/threads/${t}`)).data.thread;
+  assert.equal(full.messages.at(-1).senderRole, 'staff');
+  assert.equal((await teacher('GET', '/threads')).data.threads.find((x) => x.id === t).unread, 0, 'eigene Antwort: gelesen');
+});

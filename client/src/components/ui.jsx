@@ -672,7 +672,7 @@ export function SelectionBar({ selection, allIds, actions }) {
     <>
     {/* Platzhalter: so lassen sich auch die letzten Einträge über die feste Leiste scrollen. */}
     <div className="h-28" aria-hidden="true" />
-    <div className="fixed inset-x-0 z-40 px-3 bottom-[calc(var(--dbz-tabbar-h,0px)+0.5rem)] md:bottom-4 md:left-[5.5rem] lg:left-[17rem]">
+    <div className="fixed inset-x-0 z-40 px-3 bottom-[calc(var(--dbz-tabbar-h,0px)+0.5rem)] md:bottom-4 md:left-[var(--dbz-side-md,0px)] lg:left-[var(--dbz-side-lg,0px)]">
       <div className="mx-auto max-w-3xl rounded-2xl border border-line/70 bg-card/95 backdrop-blur-xl shadow-float p-2 flex flex-wrap items-center gap-2">
         <span className="px-2 text-subhead font-semibold text-ivory">{selection.count} ausgewählt</span>
         <Button size="sm" variant="ghost" onClick={() => (allSelected ? selection.setAll([]) : selection.setAll(allIds))}>

@@ -1,6 +1,16 @@
 {
 "_comment": "Deutsch -> Französisch (gleiche Schlüssel wie en.json).",
 "words": {
+"Chat öffnen": "Ouvrir la discussion",
+"Als gelesen markieren": "Marquer comme lu",
+"Kopiert": "Copié",
+"Nachricht zurückgerufen ·": "Message rappelé ·",
+"Seitenleiste einblenden": "Afficher la barre latérale",
+"Seitenleiste anheften": "Épingler la barre latérale",
+"Seitenleiste lösen (automatisch ausblenden)": "Détacher la barre latérale (masquer automatiquement)",
+"Seitenleiste lösen": "Détacher la barre latérale",
+"Lehrkraft": "Enseignant·e",
+"Keine Nachrichten": "Aucun message",
 "Aufnahme läuft": "Enregistrement en cours",
 "pausiert": "en pause",
 "Aufnahme noch nicht abgegeben": "Enregistrement pas encore rendu",
@@ -2486,6 +2496,8 @@
 "Audio": "Audio"
 },
 "patterns": [
+["Vorschau: {}", "Aperçu : {1}"],
+["Reaktion {}", "Réaction {1}"],
 ["Noch nicht abgegeben ({})", "Pas encore rendu ({1})"],
 ["Gerade läuft eine Aufnahme für „{}“. Beende sie zuerst.", "Un enregistrement pour « {1} » est en cours. Arrête-le d’abord."],
 ["{} · Aufnahme läuft", "{1} · Enregistrement en cours"],

@@ -26,11 +26,13 @@ const ATTEMPT_KEY = 'dbz-update-attempt';
 
 function showUpdateScreen() {
   if (document.getElementById('dbz-updating')) return;
+  // Gleiche Gestaltung wie der Start-Bildschirm (Klassen aus index.html).
   const el = document.createElement('div');
   el.id = 'dbz-updating';
+  el.className = 'dbz-splash';
   el.setAttribute('role', 'status');
-  el.innerHTML = '<div class="dbz-upd-inner"><div class="dbz-upd-mark"><svg viewBox="0 0 112 112"><circle cx="56" cy="56" r="52"/></svg><img src="/logo.png" alt=""/></div>'
-    + '<b>DBZ wird aktualisiert …</b><span>Neue Version wird geladen</span></div>';
+  el.innerHTML = '<div class="sx"><div class="glass"><div class="tile"><img src="/logo.png" alt=""/></div></div><div class="track"><i></i></div>'
+    + '<b class="upd">DBZ wird aktualisiert …</b></div><div class="nm">Deen Bildungszentrum</div>';
   document.body.appendChild(el);
 }
 
