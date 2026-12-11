@@ -56,7 +56,29 @@ function remember(method, path, data, owner) {
   if (getCache.size > MAX_CACHED) getCache.delete(getCache.keys().next().value);
 }
 
+// Laufende Lese-Anfragen zählen: „Neu laden“ (Herunterziehen) wartet, bis die
+// Seite ihre Daten geholt hat.
+let inflight = 0;
+const idleWaiters = new Set();
+const settle = () => { if (inflight === 0) { idleWaiters.forEach((fn) => fn()); idleWaiters.clear(); } };
+/** Wartet, bis keine Lese-Anfrage mehr läuft (höchstens `maxMs`). */
+export function whenIdle(maxMs = 15000) {
+  if (inflight === 0) return Promise.resolve();
+  return new Promise((resolve) => { idleWaiters.add(resolve); setTimeout(resolve, maxMs); });
+}
+/** Kurzzeit-Speicher leeren (z. B. vor dem Neuladen einer Seite). */
+export function clearCache() { getCache.clear(); }
+
 async function request(method, path, body, isForm = false) {
+  if (method === 'GET') inflight++;
+  try {
+    return await doRequest(method, path, body, isForm);
+  } finally {
+    if (method === 'GET') { inflight--; settle(); }
+  }
+}
+
+async function doRequest(method, path, body, isForm = false) {
   const owner = cacheOwner;
   const opts = {
     method,

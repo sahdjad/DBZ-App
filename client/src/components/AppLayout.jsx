@@ -48,6 +48,8 @@ import {
 import { useAuth } from '../lib/AuthContext.jsx';
 import { api } from '../lib/api.js';
 import { Avatar, Spinner, CountBadge, useToast } from './ui.jsx';
+import PullToRefresh from './PullToRefresh.jsx';
+import { requestRefresh } from '../lib/refresh.js';
 import { ConsentGate } from './Consent.jsx';
 import { GuideGate } from './GuideTour.jsx';
 
@@ -315,6 +317,7 @@ export default function AppLayout({ children, title, back, actions, wide = false
   const setCollapsed = (v) => { setCollapsedState(v); try { localStorage.setItem('dbz-sidebar', v ? 'rail' : 'full'); } catch { /* egal */ } };
   const [badges, setBadges] = useState({ messages: 0, announcements: 0, total: 0 });
   const scrollRef = useRef(null);
+  const pageRef = useRef(null);
 
   // Eigener Scroll-Bereich für den Hauptinhalt (unabhängig von der Seitenleiste)
   // mit weichem Verhalten & Rand-Abfedern.
@@ -494,8 +497,13 @@ export default function AppLayout({ children, title, back, actions, wide = false
           </div>
         )}
         {/* Eigener Scroll-Container: scrollt unabhängig von der Navigation. */}
-        <main ref={scrollRef} className="dbz-scroll flex-1 overflow-y-auto overscroll-contain">
-          <div key={pathname} className={`dbz-page px-4 sm:px-6 lg:px-8 xl:px-10 pt-5 md:pt-7 ${wide ? 'max-w-[90rem]' : 'max-w-6xl'} w-full mx-auto pb-[calc(var(--dbz-tabbar-h,0px)+2rem)] md:pb-14`}>{children}</div>
+        <main ref={scrollRef} className="dbz-scroll relative flex-1 overflow-y-auto overscroll-contain">
+          {/* Hülle ohne eigene Animation: wird beim Herunterziehen verschoben. */}
+          <div ref={pageRef}>
+            <div key={pathname} className={`dbz-page px-4 sm:px-6 lg:px-8 xl:px-10 pt-5 md:pt-7 ${wide ? 'max-w-[90rem]' : 'max-w-6xl'} w-full mx-auto pb-[calc(var(--dbz-tabbar-h,0px)+2rem)] md:pb-14`}>{children}</div>
+          </div>
+          {/* nach dem Inhalt: attachScrollFeel nutzt das erste Kind */}
+          <PullToRefresh scrollRef={scrollRef} contentRef={pageRef} onRefresh={requestRefresh} />
         </main>
       </div>
 
