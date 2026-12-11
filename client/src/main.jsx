@@ -3,6 +3,7 @@ import ReactDOM from 'react-dom/client';
 import { HashRouter } from 'react-router-dom';
 import App from './App.jsx';
 import { AuthProvider } from './lib/AuthContext.jsx';
+import { RecorderProvider } from './lib/RecorderContext.jsx';
 import { ToastProvider } from './components/ui.jsx';
 import ServerWakeNotice from './components/ServerWakeNotice.jsx';
 import ErrorBoundary from './components/ErrorBoundary.jsx';
@@ -27,7 +28,9 @@ initI18n().finally(() => {
         <AuthProvider>
           <ToastProvider>
             <ErrorBoundary>
-              <App />
+              <RecorderProvider>
+                <App />
+              </RecorderProvider>
             </ErrorBoundary>
             <ServerWakeNotice />
           </ToastProvider>

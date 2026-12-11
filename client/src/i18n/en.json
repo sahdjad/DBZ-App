@@ -1,6 +1,18 @@
 {
 "_comment": "Deutsch -> Englisch. Schlüssel = deutscher Originaltext (exakt, ohne Rand-Leerzeichen). patterns: {} = Platzhalter, {1},{2} im Englischen.",
 "words": {
+"Aufnahme läuft": "Recording",
+"pausiert": "paused",
+"Aufnahme noch nicht abgegeben": "Recording not yet submitted",
+"Beenden und zur Abgabe": "Stop and go to submission",
+"Weitere Aufnahme": "Another recording",
+"Aufnahme beenden und abgeben": "Stop recording and submit",
+"Diese Aufnahme wirklich entfernen? Sie wurde noch nicht abgegeben.": "Really remove this recording? It has not been submitted yet.",
+"Du kannst diese Seite verlassen, z. B. um im Qur'an zu lesen – die Aufnahme läuft weiter (Balken unten). Wenn du die App ganz verlässt oder das Handy sperrst, kann das Handy die Aufnahme anhalten; alles bis dahin bleibt gespeichert.": "You can leave this page, e.g. to read the Qur'an – the recording keeps running (bar at the bottom). If you leave the app completely or lock the phone, the phone may stop the recording; everything up to then is saved.",
+"Die Aufnahme wurde unterbrochen (z. B. weil das Handy die App angehalten hat). Alles bis dahin ist gespeichert – du kannst eine weitere Aufnahme anhängen.": "The recording was interrupted (e.g. because the phone paused the app). Everything up to then is saved – you can add another recording.",
+"Kein Zugriff aufs Mikrofon. Erlaube das Mikrofon in den Einstellungen oder wähle eine Audio-Datei.": "No microphone access. Allow the microphone in the settings or choose an audio file.",
+"Abgegebene Aufnahmen können nicht mehr gelöscht werden. Du kannst aber jederzeit weitere Aufnahmen nachreichen, solange die Abgabe offen ist.": "Submitted recordings can no longer be deleted. You can still add more recordings as long as the submission is open.",
+"· wiederhergestellt": " · recovered",
 "Gestern": "Yesterday",
 "Wochenübersicht": "Weekly overview",
 "Bewertet": "Graded",
@@ -2473,6 +2485,10 @@
 "Weiße Tage": "White Days"
 },
 "patterns": [
+["Noch nicht abgegeben ({})", "Not yet submitted ({1})"],
+["Gerade läuft eine Aufnahme für „{}“. Beende sie zuerst.", "A recording for “{1}” is running. Stop it first."],
+["{} · Aufnahme läuft", "{1} · Recording"],
+["{} · pausiert", "{1} · paused"],
 ["{} bewertete Abgabe(n) aus dieser Liste ausblenden? Bewertungen und Statistiken bleiben erhalten.", "Hide {1} graded submission(s) from this list? Grades and statistics are kept."],
 ["Genehmigen und sofort ausführen?\n\n{}", "Approve and carry out now?\n\n{1}"],
 ["{} aus der Klasse nehmen – Begründung für die Leitung:", "Remove {1} from the class – reason for leadership:"],

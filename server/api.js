@@ -3409,7 +3409,7 @@ router.post(
   '/assignments/:id/submit',
   requireAuth,
   requireRole(STUDENT_ROLES),
-  upload.array('files', 5),
+  upload.array('files', 10),
   async (req, res) => {
     const a = byId('assignments', req.params.id);
     if (!a) return res.status(404).json({ error: 'Aufgabe nicht gefunden' });
