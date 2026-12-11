@@ -525,8 +525,10 @@ function Attachment({ threadId, m }) {
 function ThreadView({ id, onBack }) {
   const phone = usePhone();
   const vv = useVisualViewport();
-  // Tastatur offen = sichtbare Fläche deutlich kleiner als das Fenster.
-  const keyboardOpen = phone && typeof window !== 'undefined' && vv.height < window.innerHeight - 120;
+  // Tastatur offen = sichtbare Fläche deutlich kleiner als die größte bisher
+  // gemessene (auf dem iPhone schrumpft auch innerHeight mit, daher nicht damit
+  // vergleichen) – dann kein Abstand für die Home-Leiste unter dem Eingabefeld.
+  const keyboardOpen = phone && vv.height < vv.maxHeight - 120;
   const toast = useToast();
   const { user } = useAuth();
   const canRecall = RECALL_ROLES.includes(user?.role);
@@ -600,7 +602,7 @@ function ThreadView({ id, onBack }) {
     <ChatFrame phone={phone} vv={vv}>
       {phone ? (
         // iPhone: eigene Kopfzeile wie in Messenger-Apps (ganzer Bildschirm).
-        <div className="nav-surface shrink-0 relative z-[2] isolate flex items-center gap-2 pl-1 pr-3 pb-1.5" style={{ paddingTop: 'max(env(safe-area-inset-top), 0.5rem)' }}>
+        <div className="nav-surface shrink-0 relative z-[2] isolate flex items-center gap-2 pl-1 pr-3 pb-1.5" style={{ paddingTop: 'max(calc(env(safe-area-inset-top) + var(--dbz-edge, 0px)), 0.5rem)' }}>
           <button onClick={onBack} className="grid place-items-center h-11 w-10 text-ivory active:opacity-50" aria-label="Zurück zur Übersicht"><ChevronLeft size={28} strokeWidth={2.2} /></button>
           <Avatar name={data.otherName} size={36} light />
           <div className="min-w-0 flex-1">
@@ -745,10 +747,12 @@ function useVisualViewport() {
     const v = typeof window !== 'undefined' ? window.visualViewport : null;
     return v ? { top: v.offsetTop, height: v.height } : { top: 0, height: typeof window !== 'undefined' ? window.innerHeight : 0 };
   };
-  const [box, setBox] = useState(read);
+  const maxRef = useRef(0);
+  const withMax = (b) => { maxRef.current = Math.max(maxRef.current, b.height); return { ...b, maxHeight: maxRef.current }; };
+  const [box, setBox] = useState(() => withMax(read()));
   useEffect(() => {
     const v = window.visualViewport;
-    const on = () => setBox(read());
+    const on = () => setBox(withMax(read()));
     v?.addEventListener('resize', on);
     v?.addEventListener('scroll', on);
     window.addEventListener('resize', on);

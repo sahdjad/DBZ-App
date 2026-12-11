@@ -649,7 +649,7 @@ export default function MushafShell({
       )}
 
       {/* Obere Leiste */}
-      <div className={`mushaf-bar top-0 ${chrome ? '' : 'is-hidden -translate-y-full'}`} style={{ paddingTop: 'env(safe-area-inset-top)' }}>
+      <div className={`mushaf-bar top-0 ${chrome ? '' : 'is-hidden -translate-y-full'}`} style={{ paddingTop: 'calc(env(safe-area-inset-top) + var(--dbz-edge, 0px))' }}>
         <div className="flex items-center gap-1 px-2 h-12 mx-auto max-w-3xl">
           <BarIcon onClick={onClose} label={closeLabel} icon={ChevronLeft} />
           <BarIcon onClick={() => setSheet('contents')} label="Inhalt" icon={List} />
