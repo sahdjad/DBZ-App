@@ -298,7 +298,7 @@ function Composer({ onSend, autoFocus }) {
   };
 
   return (
-    <div className="p-3 border-t border-line">
+    <div className="px-2.5 py-2 border-t border-line/70">
       {file && (
         <div className="mb-2 flex items-center gap-2 text-sm bg-subtle rounded-lg px-3 py-2">
           <span className="text-sage">
@@ -321,10 +321,10 @@ function Composer({ onSend, autoFocus }) {
             onChange={(e) => { const f = e.target.files?.[0]; if (f) setFile(f); e.target.value = ''; }} />
           <button className="p-2 text-sage hover:text-ivory" onClick={() => fileInput.current?.click()} aria-label="Datei anhängen" title="Bild/Datei anhängen"><Paperclip size={20} /></button>
           <button className="p-2 text-sage hover:text-ivory" onClick={rec.start} aria-label="Sprachnachricht aufnehmen" title="Sprachnachricht"><Mic size={20} /></button>
-          <textarea className="input flex-1 resize-none" rows={1} placeholder="Nachricht …" value={body} autoFocus={autoFocus}
+          <textarea className="input chat-input flex-1 resize-none" rows={1} placeholder="Nachricht …" value={body} autoFocus={autoFocus}
             onChange={(e) => setBody(e.target.value)}
             onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); submit(); } }} />
-          <Button onClick={submit} disabled={busy || (!body.trim() && !file)} aria-label="Nachricht senden" title="Senden"><Send size={18} /></Button>
+          <Button onClick={submit} disabled={busy || (!body.trim() && !file)} aria-label="Nachricht senden" title="Senden" className="!rounded-full !px-0 !min-h-0 h-10 w-10 shrink-0"><Send size={18} /></Button>
         </div>
       )}
     </div>
@@ -525,6 +525,8 @@ function Attachment({ threadId, m }) {
 function ThreadView({ id, onBack }) {
   const phone = usePhone();
   const vv = useVisualViewport();
+  // Tastatur offen = sichtbare Fläche deutlich kleiner als das Fenster.
+  const keyboardOpen = phone && typeof window !== 'undefined' && vv.height < window.innerHeight - 120;
   const toast = useToast();
   const { user } = useAuth();
   const canRecall = RECALL_ROLES.includes(user?.role);
@@ -585,9 +587,12 @@ function ThreadView({ id, onBack }) {
   const meId = data.meId;
   // Namen über Nachrichten: in Gruppen und wenn auf der anderen Seite mehrere schreiben.
   const otherSenders = new Set(data.messages.filter((m) => m.senderId !== meId).map((m) => m.senderId));
-  // Namen/Avatare nur, wenn auf der anderen Seite mehrere Personen schreiben
-  // (z. B. Kollegin und Schüler) – im Gespräch mit einer Person wie bei WhatsApp ohne.
-  const showNames = otherSenders.size > 1;
+  // Namen/Avatare nur für Kolleginnen und Kollegen, die im selben Postfach
+  // mitschreiben – der Schüler bzw. die Familie ist schon oben genannt und wird
+  // nicht über jeder Nachricht wiederholt (wie bei WhatsApp).
+  const viewerIsStaff = STAFF_ROLES.includes(user?.role);
+  const nameFor = (m) => viewerIsStaff && m.senderRole === 'staff' && m.senderId !== meId && otherSenders.size > 1;
+  const hasColleagues = data.messages.some(nameFor);
   const items = layoutMessages(data.messages, meId);
   const ROLE = { staff: 'Lehrkraft', student: 'Schüler', parent: 'Eltern' };
 
@@ -595,7 +600,7 @@ function ThreadView({ id, onBack }) {
     <ChatFrame phone={phone} vv={vv}>
       {phone ? (
         // iPhone: eigene Kopfzeile wie in Messenger-Apps (ganzer Bildschirm).
-        <div className="nav-surface shrink-0 flex items-center gap-2 pl-1 pr-3 pb-1.5" style={{ paddingTop: 'max(env(safe-area-inset-top), 0.5rem)' }}>
+        <div className="nav-surface shrink-0 relative z-[2] isolate flex items-center gap-2 pl-1 pr-3 pb-1.5" style={{ paddingTop: 'max(env(safe-area-inset-top), 0.5rem)' }}>
           <button onClick={onBack} className="grid place-items-center h-11 w-10 text-ivory active:opacity-50" aria-label="Zurück zur Übersicht"><ChevronLeft size={28} strokeWidth={2.2} /></button>
           <Avatar name={data.otherName} size={36} light />
           <div className="min-w-0 flex-1">
@@ -629,7 +634,8 @@ function ThreadView({ id, onBack }) {
           const { m, mine, first, last } = it;
           const reactionEntries = Object.entries(m.reactions || {}).filter(([, ids]) => ids.length);
           const color = nameColor(m.senderId, m.senderRole);
-          const avatarSlot = !mine && showNames;
+          const avatarSlot = !mine && hasColleagues;
+          const labelled = nameFor(m);
           if (m.recalled) {
             return (
               <div key={m.id} className={`flex ${mine ? 'justify-end' : 'justify-start'} ${first ? 'mt-2.5' : 'mt-0.5'} ${avatarSlot ? 'pl-9' : ''}`}>
@@ -640,17 +646,18 @@ function ThreadView({ id, onBack }) {
             );
           }
           const bubbleTone = mine ? 'bg-mint text-onaccent' : m.senderRole === 'staff' ? 'bubble-staff text-ivory' : 'bubble-learner text-ivory';
-          const corner = mine ? (last ? 'rounded-br-md' : '') : (last ? 'rounded-bl-md' : '');
+          // Gruppierte Blasen: auf der Absenderseite kleinere Ecken zwischen den Blasen.
+          const corner = mine ? `rounded-br-md ${first ? '' : 'rounded-tr-md'}` : `rounded-bl-md ${first ? '' : 'rounded-tl-md'}`;
           return (
-            <div key={m.id} className={`flex items-end gap-1.5 ${mine ? 'justify-end' : 'justify-start'} ${first ? 'mt-2.5' : 'mt-0.5'}`}>
+            <div key={m.id} className={`flex items-end gap-1.5 ${mine ? 'justify-end' : 'justify-start'} ${first ? 'mt-3' : 'mt-1'}`}>
               {avatarSlot && (
                 <span className="w-7 shrink-0" aria-hidden="true">
-                  {last && <span className="grid place-items-center h-7 w-7 rounded-full text-[0.625rem] font-bold text-white" style={{ background: color }}>{initials(m.senderName)}</span>}
+                  {last && labelled && <span className="grid place-items-center h-7 w-7 rounded-full text-[0.625rem] font-bold text-white" style={{ background: color }}>{initials(m.senderName)}</span>}
                 </span>
               )}
               <div className={`flex flex-col max-w-[80%] sm:max-w-[70%] ${mine ? 'items-end' : 'items-start'}`}>
                 <MessageBubble m={m} mine={mine} className={`${bubbleTone} ${corner}`} onActions={() => setPicker(m.id)}>
-                  {!mine && showNames && first && (
+                  {labelled && first && (
                     <div className="flex items-baseline gap-1.5 mb-0.5 text-footnote font-semibold" style={{ color }}>
                       <span data-noi18n className="truncate">{m.senderName}</span>
                       <span className="text-[0.625rem] font-medium opacity-80">{ROLE[m.senderRole] || ''}</span>
@@ -668,7 +675,7 @@ function ThreadView({ id, onBack }) {
                   </span>
                 </MessageBubble>
                 {reactionEntries.length > 0 && (
-                  <div className="flex gap-1 -mt-1.5 relative z-[1]">
+                  <div className={`flex gap-1 mt-0.5 ${mine ? 'mr-2' : 'ml-2'}`}>
                     {reactionEntries.map(([e, ids]) => (
                       <button key={e} onClick={() => react(m.id, e)}
                         className={['text-xs px-1.5 py-0.5 rounded-full border shadow-sm', ids.includes(meId) ? 'bg-mint/15 border-mint/40 text-mint-light dark:text-mint' : 'bg-card border-line text-sage-muted'].join(' ')}>
@@ -696,7 +703,7 @@ function ThreadView({ id, onBack }) {
         );
       })()}
 
-      <div className={phone ? 'shrink-0 bg-card dark:bg-elevated pb-[env(safe-area-inset-bottom)]' : 'shrink-0'}><Composer onSend={send} /></div>
+      <div className={phone ? `shrink-0 bg-card dark:bg-elevated ${keyboardOpen ? '' : 'pb-[env(safe-area-inset-bottom)]'}` : 'shrink-0'}><Composer onSend={send} /></div>
     </ChatFrame>
   );
 }
