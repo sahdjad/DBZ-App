@@ -845,3 +845,13 @@ body {
     :root { --dbz-edge: 12px; }
   }
 }
+
+/* Große Bildschirme (Mac, großes iPad quer): alles etwas größer, damit die
+   breite Ansicht ohne Seitenleiste nicht leer und klein wirkt. Die eingestellte
+   Textgröße (Konto → Darstellung) bleibt der Maßstab. */
+@media (min-width: 1280px) {
+  html { font-size: calc(var(--text-scale) * 106.25%); }
+}
+@media (min-width: 1600px) {
+  html { font-size: calc(var(--text-scale) * 112.5%); }
+}

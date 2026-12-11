@@ -17,6 +17,12 @@ import {
   ChevronRight,
   UserRoundCog,
   Sparkles,
+  Presentation,
+  BookOpen,
+  CalendarDays,
+  CalendarX,
+  Plus,
+  Settings,
 } from 'lucide-react';
 import AppLayout from '../components/AppLayout.jsx';
 import { api, peek } from '../lib/api.js';
@@ -47,6 +53,7 @@ export default function Dashboard() {
   return (
     <AppLayout title="Start" wide>
       <DayHero name={data.user.name} subtitle={[data.user.roleLabel, data.org?.name].filter(Boolean).join(' · ')} />
+      <QuickTiles role={data.role} unread={data.unreadMessages} />
 
       <div className="mt-6 md:mt-7 grid grid-cols-1 gap-x-8 md:grid-cols-[minmax(0,1fr)_minmax(0,20rem)] xl:grid-cols-[minmax(0,1fr)_minmax(0,24rem)] items-start">
         <div>
@@ -415,5 +422,37 @@ function NotificationPeek({ items }) {
         ))}
       </ListGroup>
     </Section>
+  );
+}
+
+// Schnellzugriff (iPad/Mac): die vier häufigsten Wege als große Kacheln – füllt
+// die breite Ansicht sinnvoll, wenn die Seitenleiste ausgeblendet ist. Auf dem
+// Handy übernimmt das die untere Leiste.
+const TILES = {
+  lehrer: [['/unterricht', Presentation, 'Unterricht', 'Starten und Anwesenheit'], ['/aufgaben', Plus, 'Hausaufgaben', 'Neue Aufgabe stellen'], ['/korrektur', CheckSquare, 'Korrektur', 'Abgaben bewerten'], ['/nachrichten', MessagesSquare, 'Nachrichten', 'Schüler und Eltern']],
+  schueler: [['/checkin', QrCode, 'Einchecken', 'QR-Code an der Tür'], ['/aufgaben', CheckSquare, 'Aufgaben', 'Offen und abgegeben'], ['/quran', BookOpen, "Qur'an", 'Lesen und üben'], ['/nachrichten', MessagesSquare, 'Nachrichten', 'An deine Lehrkräfte']],
+  klassensprecher: [['/checkin', QrCode, 'Einchecken', 'QR-Code an der Tür'], ['/protokolle', ClipboardList, 'Protokoll', 'Für die heutige Sitzung'], ['/aufgaben', CheckSquare, 'Aufgaben', 'Offen und abgegeben'], ['/nachrichten', MessagesSquare, 'Nachrichten', 'An deine Lehrkräfte']],
+  eltern: [['/abwesenheit', CalendarX, 'Abwesenheit', 'Kind entschuldigen'], ['/aufgaben', CheckSquare, 'Aufgaben', 'Was ansteht'], ['/kalender', CalendarDays, 'Kalender', 'Termine und Unterricht'], ['/nachrichten', MessagesSquare, 'Nachrichten', 'An die Lehrkräfte']],
+  admin: [['/leitung', Users2, 'Leitung', 'Überblick und Anfragen'], ['/admin', Settings, 'Verwaltung', 'Personen und Klassen'], ['/kalender', CalendarDays, 'Kalender', 'Termine planen'], ['/nachrichten', MessagesSquare, 'Nachrichten', 'Postfächer']],
+};
+function QuickTiles({ role, unread = 0 }) {
+  const tiles = TILES[role];
+  if (!tiles) return null;
+  return (
+    <nav aria-label="Schnellzugriff" className="hidden md:grid grid-cols-4 gap-3 lg:gap-4 mt-5">
+      {tiles.map(([to, Icon, title, text]) => (
+        <Link key={to} to={to}
+          className="group relative flex flex-col gap-3 rounded-2xl bg-card border border-line/70 shadow-card p-4 lg:p-5 transition active:scale-[0.98] hover:border-mint/40 hover:shadow-float">
+          <span className="grid place-items-center h-11 w-11 rounded-xl bg-mint/10 text-mint-light dark:text-mint transition group-hover:bg-mint group-hover:text-onaccent"><Icon size={22} /></span>
+          <span className="min-w-0">
+            <span className="block text-body font-semibold text-ivory">{title}</span>
+            <span className="block text-footnote text-sage-muted truncate">{text}</span>
+          </span>
+          {to === '/nachrichten' && unread > 0 && (
+            <span className="absolute top-4 right-4 min-w-[1.5rem] h-6 px-1.5 grid place-items-center rounded-full bg-mint text-onaccent text-caption font-semibold tabular-nums">{unread}</span>
+          )}
+        </Link>
+      ))}
+    </nav>
   );
 }
