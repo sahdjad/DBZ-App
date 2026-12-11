@@ -201,7 +201,7 @@ function RecorderBar() {
   const title = active ? rec.target?.title : rec.takes.find((t) => t.assignmentId === id)?.assignmentTitle;
   const open = () => navigate(`/aufgaben/${id}`);
   return (
-    <div className="fixed inset-x-0 z-[80] px-3 bottom-[calc(var(--dbz-tabbar-h,0px)+0.5rem)] md:bottom-4 md:left-[5.5rem] lg:left-[17rem] pointer-events-none">
+    <div className="fixed inset-x-0 z-[80] px-3 bottom-[calc(var(--dbz-tabbar-h,0px)+0.5rem)] md:bottom-4 md:left-[var(--dbz-side-md,0px)] lg:left-[var(--dbz-side-lg,0px)] pointer-events-none">
       <div className="pointer-events-auto mx-auto max-w-md flex items-center gap-2 rounded-2xl bg-sidebar text-white shadow-xl border border-white/10 pl-3 pr-1.5 py-1.5" role="status" aria-live="polite">
         {active ? (
           <>

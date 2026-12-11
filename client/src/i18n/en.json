@@ -1,6 +1,16 @@
 {
 "_comment": "Deutsch -> Englisch. Schlüssel = deutscher Originaltext (exakt, ohne Rand-Leerzeichen). patterns: {} = Platzhalter, {1},{2} im Englischen.",
 "words": {
+"Chat öffnen": "Open chat",
+"Als gelesen markieren": "Mark as read",
+"Kopiert": "Copied",
+"Nachricht zurückgerufen ·": "Message recalled ·",
+"Seitenleiste einblenden": "Show sidebar",
+"Seitenleiste anheften": "Pin sidebar",
+"Seitenleiste lösen (automatisch ausblenden)": "Unpin sidebar (hide automatically)",
+"Seitenleiste lösen": "Unpin sidebar",
+"Lehrkraft": "Teacher",
+"Keine Nachrichten": "No messages",
 "Aufnahme läuft": "Recording",
 "pausiert": "paused",
 "Aufnahme noch nicht abgegeben": "Recording not yet submitted",
@@ -2485,6 +2495,8 @@
 "Weiße Tage": "White Days"
 },
 "patterns": [
+["Vorschau: {}", "Preview: {1}"],
+["Reaktion {}", "Reaction {1}"],
 ["Noch nicht abgegeben ({})", "Not yet submitted ({1})"],
 ["Gerade läuft eine Aufnahme für „{}“. Beende sie zuerst.", "A recording for “{1}” is running. Stop it first."],
 ["{} · Aufnahme läuft", "{1} · Recording"],

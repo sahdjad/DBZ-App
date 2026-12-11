@@ -5621,10 +5621,19 @@ function readInfo(m, t, viewer) {
 }
 
 /** Nachricht für die Ausgabe (interner Dateiname wird nicht mitgesendet). */
+// Grobe Rolle des Absenders für die Darstellung (Farben im Chat).
+function senderKind(m) {
+  const u = findUserById(m.senderId);
+  if (u ? isStaff(u) : Boolean(m.box)) return 'staff';
+  if (u && u.role === ROLES.ELTERN) return 'parent';
+  return 'student';
+}
+
 function messageView(m, t = null, viewer = null) {
   const senderName = senderLabel(m, t, viewer);
+  const senderRole = senderKind(m);
   if (m.recalled) {
-    return { id: m.id, senderId: m.senderId, senderName, body: '', createdAt: m.createdAt, file: null, reactions: {}, recalled: true };
+    return { id: m.id, senderId: m.senderId, senderName, senderRole, body: '', createdAt: m.createdAt, file: null, reactions: {}, recalled: true };
   }
   const file = m.file
     ? { kind: m.file.kind, originalName: m.file.originalName, mediaType: m.file.mediaType, size: m.file.size }
@@ -5633,6 +5642,7 @@ function messageView(m, t = null, viewer = null) {
     id: m.id,
     senderId: m.senderId,
     senderName,
+    senderRole,
     body: m.body || '',
     createdAt: m.createdAt,
     file,
@@ -5677,12 +5687,16 @@ function threadListView(t, viewer) {
   const staffView = isStaff(viewer);
   let inboxLabel = null;
   if (staffView) inboxLabel = t.kind === 'staff' ? `als ${boxLabel(viewerBox(t, viewer))}` : `an ${familyInboxLabel(t)}`;
+  // Mitarbeitende sehen bei Familien-Chats die Klasse(n) – zum schnellen Einordnen.
+  const fam = staffView && t.kind !== 'staff' ? threadFamily(t) : null;
+  const classNames = fam ? familyClassIds(fam).map((c) => findClass(c)?.name).filter(Boolean) : [];
   return {
     id: t.id,
     otherName: threadTitle(t, viewer),
     kind: t.kind === 'staff' ? 'staff' : 'family',
     inboxLabel,
     group: t.participantIds.length > 2,
+    ...(classNames.length ? { classNames } : {}),
     lastBody: msgPreview(last),
     lastAt: t.lastMessageAt,
     unread,
@@ -5921,11 +5935,15 @@ router.post('/threads/bulk', requireAuth, (req, res) => {
 router.get('/threads/:id', requireAuth, (req, res) => {
   const t = byId('threads', req.params.id);
   if (!t || !t.participantIds.includes(req.user.id)) return res.status(403).json({ error: 'Kein Zugriff' });
-  t.reads = t.reads || {};
-  t.reads[req.user.id] = new Date().toISOString();
-  // Zugehörige Nachrichten-Benachrichtigungen als gelesen markieren (Badges/Zähler).
-  markNotificationsRead(req.user.id, (n) => n.type === 'message' && n.groupId === t.id);
-  db.commit();
+  // ?peek=1: Vorschau (langes Drücken in der Liste) – markiert nichts als gelesen.
+  const peekOnly = req.query.peek === '1';
+  if (!peekOnly) {
+    t.reads = t.reads || {};
+    t.reads[req.user.id] = new Date().toISOString();
+    // Zugehörige Nachrichten-Benachrichtigungen als gelesen markieren (Badges/Zähler).
+    markNotificationsRead(req.user.id, (n) => n.type === 'message' && n.groupId === t.id);
+    db.commit();
+  }
   const staffView = isStaff(req.user);
   const fam = threadFamily(t);
   let subtitle = null;

@@ -1,10 +1,13 @@
 import { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { useParams, useNavigate } from 'react-router-dom';
-import { MessagesSquare, Plus, Send, ArrowLeft, Paperclip, Mic, Square, X, SmilePlus, FileText, Undo2, CheckCheck, Check, Trash2, ListChecks, Megaphone, Users, Inbox, Search } from 'lucide-react';
+import { MessagesSquare, Plus, Send, ArrowLeft, Paperclip, Mic, Square, X, SmilePlus, FileText, Undo2, CheckCheck, Check, Trash2, ListChecks, Megaphone, Users, Inbox, Search, Copy, MessageCircle } from 'lucide-react';
 import AppLayout from '../components/AppLayout.jsx';
 import { api, peek } from '../lib/api.js';
 import { useAuth } from '../lib/AuthContext.jsx';
-import { Card, CardHeader, Button, Avatar, Spinner, useToast, ImageAttachment, FileAttachment, useSelection, useLongPress, SelectCheck, SelectionBar, Segmented, EmptyState } from '../components/ui.jsx';
+import { Card, CardHeader, Button, Avatar, Spinner, useToast, ImageAttachment, FileAttachment, useSelection, useLongPress, SelectCheck, SelectionBar, Segmented, EmptyState, useBackToClose } from '../components/ui.jsx';
+import { layoutMessages, nameColor, timeOf, initials } from '../lib/chat.js';
+import { dayLabel } from '../lib/reviewQueue.js';
 import { lastSeenLabel } from '../lib/format.js';
 import { scrollBehavior } from '../lib/scroll.js';
 
@@ -52,30 +55,52 @@ export default function Nachrichten() {
       loadThreads();
     } catch (err) { toast.push(err.message, 'error'); }
   };
+  const [peekId, setPeekId] = useState(null);
+  // Esc beendet die Auswahl (Mac/iPad mit Tastatur).
+  useEffect(() => {
+    if (!selection.active) return undefined;
+    const onKey = (e) => { if (e.key === 'Escape') selection.clear(); };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [selection.active, selection.clear]);
   const backToList = () => { setView('list'); setBroadcastId(null); loadThreads(); if (threadId) navigate('/nachrichten'); };
 
   const listPane = (
     <>
-      <div className="flex justify-end gap-2 mb-4">
-        {threads?.length > 0 && !selection.active && (
-          <Button variant="ghost" onClick={() => selection.start()} aria-label="Auswählen" title="Auswählen"><ListChecks size={18} /> <span className="md:hidden lg:inline">Auswählen</span></Button>
-        )}
-        <Button onClick={() => setView('new')}><Plus size={18} /> <span className="md:hidden lg:inline">Neue Nachricht</span><span className="hidden md:inline lg:hidden">Neu</span></Button>
-      </div>
+      {selection.active ? (
+        // Auswahl läuft: oben immer sichtbar „Abbrechen“ (wie in iOS-Apps).
+        <div className="flex items-center justify-between gap-2 mb-4 min-h-11">
+          <span className="text-subhead font-semibold text-ivory">{selection.count} ausgewählt</span>
+          <Button variant="ghost" onClick={selection.clear}><X size={18} /> Abbrechen</Button>
+        </div>
+      ) : (
+        <div className="flex justify-end gap-2 mb-4">
+          {threads?.length > 0 && (
+            <Button variant="ghost" onClick={() => selection.start()} aria-label="Auswählen" title="Auswählen"><ListChecks size={18} /> <span className="md:hidden lg:inline">Auswählen</span></Button>
+          )}
+          <Button onClick={() => setView('new')}><Plus size={18} /> <span className="md:hidden lg:inline">Neue Nachricht</span><span className="hidden md:inline lg:hidden">Neu</span></Button>
+        </div>
+      )}
       {isStaff && <BroadcastList onOpen={(id) => { setBroadcastId(id); setView('broadcast'); }} />}
       {!threads ? <Spinner /> : threads.length === 0 ? (
         <Card><EmptyState icon={MessagesSquare} title="Noch keine Nachrichten." /></Card>
       ) : (
         <div className="bg-card border border-line/70 rounded-2xl shadow-card overflow-hidden divide-y divide-line/70">
           {threads.map((t) => (
-            <ThreadRow key={t.id} t={t} selection={selection} active={view === 'thread' && activeId === t.id} onOpen={() => openThread(t.id)}>
+            <ThreadRow key={t.id} t={t} selection={selection} active={view === 'thread' && activeId === t.id} onOpen={() => openThread(t.id)} onPeek={() => setPeekId(t.id)}>
               <Avatar name={t.otherName} size={44} />
               <div className="min-w-0 flex-1">
                 <div className="flex items-baseline justify-between gap-2">
                   <span className={`text-body truncate ${t.unread > 0 ? 'font-semibold text-ivory' : 'text-ivory'}`} data-noi18n>{t.otherName}</span>
                   <span className={`text-caption shrink-0 ${t.unread > 0 ? 'text-mint-light dark:text-mint font-semibold' : 'text-sage-muted'}`}>{t.lastAt ? fmtShort(t.lastAt) : ''}</span>
                 </div>
-                {t.inboxLabel && <div className="text-caption text-sage-muted truncate">{t.inboxLabel}</div>}
+                {(t.classNames?.length > 0 || t.inboxLabel) && (
+                  <div className="flex items-center gap-1.5 min-w-0">
+                    {t.classNames?.map((c) => <span key={c} className="shrink-0 rounded-full bg-mint/10 text-mint-light dark:text-mint px-1.5 py-px text-[0.6875rem] font-semibold" data-noi18n>{c}</span>)}
+                    {/* „an Klassenleitung 3a“ nur, wenn es nicht schon aus der Klasse hervorgeht */}
+                    {t.inboxLabel && !(t.classNames?.length === 1 && t.inboxLabel.endsWith(t.classNames[0])) && <span className="text-caption text-sage-muted truncate">{t.inboxLabel}</span>}
+                  </div>
+                )}
                 <div className="flex items-center gap-2">
                   <span className={`text-subhead truncate flex-1 ${t.unread > 0 ? 'text-sage' : 'text-sage-muted'}`} data-noi18n>{t.lastBody}</span>
                   {t.unread > 0 && <span className="min-w-[1.25rem] h-5 px-1.5 grid place-items-center rounded-full bg-mint text-onaccent text-caption font-semibold font-mono shrink-0">{t.unread}</span>}
@@ -106,8 +131,15 @@ export default function Nachrichten() {
         : null;
 
   // iPhone: Liste ODER Gespräch. iPad/Mac: Liste links, Gespräch rechts.
+  const peekThread = (threads || []).find((t) => t.id === peekId);
   return (
     <AppLayout title="Nachrichten" wide>
+      {peekThread && (
+        <ChatPeek t={peekThread} onClose={() => setPeekId(null)}
+          onOpen={() => { setPeekId(null); openThread(peekThread.id); }}
+          onRead={async () => { setPeekId(null); try { await api.post('/threads/bulk', { ids: [peekThread.id], action: 'read' }); loadThreads(); } catch (err) { toast.push(err.message, 'error'); } }}
+          onSelect={() => { setPeekId(null); selection.start(peekThread.id); }} />
+      )}
       <div className="md:grid md:grid-cols-[18.5rem_minmax(0,1fr)] lg:grid-cols-[21rem_minmax(0,1fr)] xl:grid-cols-[24rem_minmax(0,1fr)] md:gap-5 lg:gap-6 items-start">
         <div className={`${view === 'list' ? '' : 'hidden md:block'} md:sticky md:top-0 md:max-h-[calc(100dvh-8rem)] md:overflow-y-auto md:pr-1`}>{listPane}</div>
         <div className={view === 'list' ? 'hidden md:block' : ''}>
@@ -122,8 +154,10 @@ export default function Nachrichten() {
   );
 }
 
-function ThreadRow({ t, selection, onOpen, active, children }) {
-  const longPress = useLongPress(() => selection.start(t.id));
+function ThreadRow({ t, selection, onOpen, onPeek, active, children }) {
+  // Gedrückt halten (Handy) bzw. Rechtsklick (Mac): Vorschau wie bei WhatsApp.
+  // In der Auswahl wählt langes Drücken einfach weitere Chats aus.
+  const longPress = useLongPress(() => (selection.active ? selection.toggle(t.id) : onPeek()));
   const selected = selection.has(t.id);
   return (
     <div
@@ -139,6 +173,53 @@ function ThreadRow({ t, selection, onOpen, active, children }) {
       {selection.active && <SelectCheck checked={selected} />}
       {children}
     </div>
+  );
+}
+
+// Vorschau eines Chats (ohne ihn als gelesen zu markieren).
+function ChatPeek({ t, onClose, onOpen, onRead, onSelect }) {
+  const [data, setData] = useState(null);
+  useBackToClose(true, onClose);
+  useEffect(() => { api.get(`/threads/${t.id}?peek=1`).then((d) => setData(d.thread)).catch(() => setData({ messages: [] })); }, [t.id]);
+  const recent = (data?.messages || []).slice(-8);
+  const boxRef = useRef(null);
+  useEffect(() => { if (boxRef.current) boxRef.current.scrollTop = boxRef.current.scrollHeight; }, [data]);
+  return createPortal(
+    <div className="fixed inset-0 z-[90] flex items-end sm:items-center justify-center p-3" role="dialog" aria-modal="true" aria-label={`Vorschau: ${t.otherName}`}>
+      <div className="dbz-backdrop absolute inset-0 bg-black/30 backdrop-blur-sm" onClick={onClose} />
+      <div className="dbz-sheet relative w-full max-w-md" style={{ marginBottom: 'env(safe-area-inset-bottom)' }}>
+        <div className="rounded-3xl bg-card dark:bg-elevated shadow-float overflow-hidden">
+          <div className="flex items-center gap-3 px-4 py-3 border-b border-line/60">
+            <Avatar name={t.otherName} size={36} />
+            <div className="min-w-0 flex-1">
+              <div className="text-body font-semibold text-ivory truncate" data-noi18n>{t.otherName}</div>
+              {t.classNames?.length > 0 && <div className="text-caption text-sage-muted" data-noi18n>{t.classNames.join(', ')}</div>}
+            </div>
+          </div>
+          <div ref={boxRef} className="chat-surface max-h-[45dvh] overflow-y-auto px-3 py-3 space-y-1.5">
+            {!data ? <Spinner /> : recent.length === 0 ? <p className="text-footnote text-sage-muted text-center py-4">Keine Nachrichten</p> : recent.map((m, i) => {
+              const mine = m.senderId === data.meId;
+              const newSender = i === 0 || recent[i - 1].senderId !== m.senderId;
+              return (
+                <div key={m.id} className={`flex ${mine ? 'justify-end' : 'justify-start'}`}>
+                  <div className={`max-w-[85%] rounded-2xl px-3 py-1.5 text-subhead ${mine ? 'bg-mint text-onaccent' : m.senderRole === 'staff' ? 'bubble-staff text-ivory' : 'bubble-learner text-ivory'}`}>
+                    {!mine && newSender && <div className="text-[0.6875rem] font-semibold" style={{ color: nameColor(m.senderId, m.senderRole) }} data-noi18n>{m.senderName}</div>}
+                    <span data-noi18n className="whitespace-pre-line">{m.recalled ? '↺ zurückgerufen' : (m.body || (m.file ? `📎 ${m.file.originalName || 'Anhang'}` : ''))}</span>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+        <div className="mt-2 rounded-3xl bg-card dark:bg-elevated shadow-float overflow-hidden divide-y divide-line/60">
+          <button type="button" onClick={onOpen} className="w-full flex items-center justify-between px-4 min-h-12 text-body text-ivory active:bg-hover">Chat öffnen <MessageCircle size={18} className="text-sage-muted" /></button>
+          {t.unread > 0 && <button type="button" onClick={onRead} className="w-full flex items-center justify-between px-4 min-h-12 text-body text-ivory active:bg-hover">Als gelesen markieren <CheckCheck size={18} className="text-sage-muted" /></button>}
+          <button type="button" onClick={onSelect} className="w-full flex items-center justify-between px-4 min-h-12 text-body text-ivory active:bg-hover">Auswählen <ListChecks size={18} className="text-sage-muted" /></button>
+          <button type="button" onClick={onClose} className="w-full px-4 min-h-12 text-body font-semibold text-mint-light dark:text-mint active:bg-hover">Abbrechen</button>
+        </div>
+      </div>
+    </div>,
+    document.body,
   );
 }
 
@@ -493,94 +574,150 @@ function ThreadView({ id, onBack }) {
 
   if (!data) return <Spinner />;
   const meId = data.meId;
+  // Namen über Nachrichten: in Gruppen und wenn auf der anderen Seite mehrere schreiben.
+  const otherSenders = new Set(data.messages.filter((m) => m.senderId !== meId).map((m) => m.senderId));
+  const showNames = data.group || otherSenders.size > 1;
+  const items = layoutMessages(data.messages, meId);
+  const ROLE = { staff: 'Lehrkraft', student: 'Schüler', parent: 'Eltern' };
 
   return (
-    <Card className="flex flex-col overflow-hidden" style={{ height: 'calc(100dvh - var(--dbz-tabbar-h, 0px) - env(safe-area-inset-top) - 7.5rem)', minHeight: 380 }}>
-      <div className="flex items-center gap-3 p-4 border-b border-line">
-        <button onClick={onBack} className="md:hidden text-sage hover:text-ivory" aria-label="Zurück zur Übersicht"><ArrowLeft size={20} /></button>
-        <Avatar name={data.otherName} size={36} />
+    <Card className="flex flex-col overflow-hidden p-0" style={{ height: 'calc(100dvh - var(--dbz-tabbar-h, 0px) - env(safe-area-inset-top) - 7.5rem)', minHeight: 380 }}>
+      <div className="flex items-center gap-3 px-3 py-2.5 border-b border-line/60 bg-card/90 backdrop-blur">
+        <button onClick={onBack} className="md:hidden grid place-items-center h-11 w-9 -ml-1 text-mint-light dark:text-mint" aria-label="Zurück zur Übersicht"><ArrowLeft size={22} /></button>
+        <Avatar name={data.otherName} size={38} />
         <div className="min-w-0">
-          <div className="text-ivory truncate">{data.otherName}</div>
+          <div className="text-body font-semibold text-ivory truncate" data-noi18n>{data.otherName}</div>
           <div className="text-caption text-sage-muted truncate">
             {'lastSeenAt' in data ? `zuletzt online: ${lastSeenLabel(data.lastSeenAt)} · ` : ''}{data.subtitle}
           </div>
         </div>
       </div>
 
-      <div className="flex-1 overflow-y-auto p-4 space-y-3">
-        {data.messages.map((m) => {
-          const mine = m.senderId === meId;
-          const reactionEntries = Object.entries(m.reactions || {}).filter(([, ids]) => ids.length);
-          if (m.recalled) {
+      <div className="chat-surface flex-1 overflow-y-auto overscroll-contain px-3 sm:px-4 py-3">
+        {items.map((it) => {
+          if (it.type === 'day') {
             return (
-              <div key={m.id} className={`flex flex-col ${mine ? 'items-end' : 'items-start'}`}>
-                <div className="max-w-[85%] rounded-2xl px-3.5 py-2 bg-subtle border border-dashed border-line text-sage-muted italic text-sm flex items-center gap-2">
-                  <Undo2 size={14} /> Diese Nachricht wurde zurückgerufen
-                </div>
-                <div className="text-[0.625rem] mt-1 text-sage-muted">{fmt(m.createdAt)}</div>
+              <div key={`d${it.key}`} className="sticky top-1 z-[1] flex justify-center my-3">
+                <span className="rounded-full bg-card/90 dark:bg-elevated/90 backdrop-blur px-3 py-1 text-caption font-medium text-sage shadow-sm ring-1 ring-line/50">{dayLabel(it.key)}</span>
               </div>
             );
           }
+          const { m, mine, first, last } = it;
+          const reactionEntries = Object.entries(m.reactions || {}).filter(([, ids]) => ids.length);
+          const color = nameColor(m.senderId, m.senderRole);
+          const avatarSlot = !mine && showNames;
+          if (m.recalled) {
+            return (
+              <div key={m.id} className={`flex ${mine ? 'justify-end' : 'justify-start'} ${first ? 'mt-2.5' : 'mt-0.5'} ${avatarSlot ? 'pl-9' : ''}`}>
+                <div className="rounded-2xl px-3 py-1.5 border border-dashed border-line text-sage-muted italic text-footnote inline-flex items-center gap-1.5">
+                  <Undo2 size={13} /> Nachricht zurückgerufen · {timeOf(m.createdAt)}
+                </div>
+              </div>
+            );
+          }
+          const bubbleTone = mine ? 'bg-mint text-onaccent' : m.senderRole === 'staff' ? 'bubble-staff text-ivory' : 'bubble-learner text-ivory';
+          const corner = mine ? (last ? 'rounded-br-md' : '') : (last ? 'rounded-bl-md' : '');
           return (
-            <div key={m.id} className={`flex flex-col ${mine ? 'items-end' : 'items-start'}`}>
-              {!mine && data.group && (
-                <div className="text-caption text-sage-muted mb-0.5 px-1">{m.senderName}</div>
+            <div key={m.id} className={`flex items-end gap-1.5 ${mine ? 'justify-end' : 'justify-start'} ${first ? 'mt-2.5' : 'mt-0.5'}`}>
+              {avatarSlot && (
+                <span className="w-7 shrink-0" aria-hidden="true">
+                  {last && <span className="grid place-items-center h-7 w-7 rounded-full text-[0.625rem] font-bold text-white" style={{ background: color }}>{initials(m.senderName)}</span>}
+                </span>
               )}
-              {m.broadcast && <div className="text-[0.625rem] text-sage-muted mb-0.5 px-1 inline-flex items-center gap-1"><Megaphone size={11} /> Rundnachricht</div>}
-              <div className="group flex items-end gap-1.5 max-w-[85%]">
-                {mine && <ReactButton onClick={() => setPicker(picker === m.id ? null : m.id)} />}
-                <div className={['rounded-[1.2rem] px-3.5 py-2', mine ? 'bg-mint text-onaccent rounded-br-md' : 'bg-subtle text-ivory rounded-bl-md'].join(' ')}>
-                  {m.body && <p data-noi18n className="text-body leading-snug whitespace-pre-line">{m.body}</p>}
+              <div className={`flex flex-col max-w-[80%] sm:max-w-[70%] ${mine ? 'items-end' : 'items-start'}`}>
+                <MessageBubble m={m} mine={mine} className={`${bubbleTone} ${corner}`} onActions={() => setPicker(m.id)}>
+                  {!mine && showNames && first && (
+                    <div className="flex items-baseline gap-1.5 mb-0.5 text-footnote font-semibold" style={{ color }}>
+                      <span data-noi18n className="truncate">{m.senderName}</span>
+                      <span className="text-[0.625rem] font-medium opacity-80">{ROLE[m.senderRole] || ''}</span>
+                    </div>
+                  )}
+                  {m.broadcast && <div className="text-[0.625rem] opacity-75 mb-0.5 inline-flex items-center gap-1"><Megaphone size={11} /> Rundnachricht</div>}
+                  {m.body && <span data-noi18n className="text-body leading-snug whitespace-pre-line [overflow-wrap:anywhere]">{m.body}</span>}
                   <Attachment threadId={id} m={m} />
-                  <div className={`text-[0.625rem] mt-1 flex items-center gap-1 ${mine ? 'text-onaccent/70 justify-end' : 'text-sage-muted'}`}>
-                    {fmt(m.createdAt)}
+                  <span className={`float-right ml-2 mt-1.5 -mb-0.5 inline-flex items-center gap-0.5 text-[0.6875rem] leading-none tabular-nums ${mine ? 'text-onaccent/70' : 'text-sage-muted'}`}>
+                    {timeOf(m.createdAt)}
                     {/* Lesebestätigung: nur für Mitarbeitende (Server liefert sie Schülern/Eltern nicht). */}
                     {mine && m.read && (m.read.seen
-                      ? <span title={m.read.at ? `gelesen ${fmt(m.read.at)}` : 'gelesen'} className="inline-flex"><CheckCheck size={13} /></span>
-                      : <span title="noch nicht gelesen" className="inline-flex opacity-70"><Check size={13} /></span>)}
+                      ? <span title={m.read.at ? `gelesen ${fmt(m.read.at)}` : 'gelesen'} className="inline-flex"><CheckCheck size={14} /></span>
+                      : <span title="noch nicht gelesen" className="inline-flex opacity-70"><Check size={14} /></span>)}
+                  </span>
+                </MessageBubble>
+                {reactionEntries.length > 0 && (
+                  <div className="flex gap-1 -mt-1.5 relative z-[1]">
+                    {reactionEntries.map(([e, ids]) => (
+                      <button key={e} onClick={() => react(m.id, e)}
+                        className={['text-xs px-1.5 py-0.5 rounded-full border shadow-sm', ids.includes(meId) ? 'bg-mint/15 border-mint/40 text-mint-light dark:text-mint' : 'bg-card border-line text-sage-muted'].join(' ')}>
+                        {e}{ids.length > 1 ? ` ${ids.length}` : ''}
+                      </button>
+                    ))}
                   </div>
-                </div>
-                {!mine && <ReactButton onClick={() => setPicker(picker === m.id ? null : m.id)} />}
+                )}
               </div>
-
-              {mine && canRecall && (
-                <button onClick={() => recall(m.id)} className="mt-1 text-caption text-sage-muted hover:text-status-absent inline-flex items-center gap-1">
-                  <Undo2 size={12} /> Zurückrufen
-                </button>
-              )}
-
-              {picker === m.id && (
-                <div className="mt-1 flex gap-1 bg-card border border-line rounded-full px-2 py-1 shadow-soft">
-                  {REACTIONS.map((e) => (
-                    <button key={e} onClick={() => react(m.id, e)} className="text-lg hover:scale-125 transition">{e}</button>
-                  ))}
-                </div>
-              )}
-
-              {reactionEntries.length > 0 && (
-                <div className="flex gap-1 mt-1">
-                  {reactionEntries.map(([e, ids]) => (
-                    <button key={e} onClick={() => react(m.id, e)}
-                      className={['text-xs px-2 py-0.5 rounded-full border', ids.includes(meId) ? 'bg-mint/15 border-mint/40 text-mint' : 'bg-subtle border-line text-sage-muted'].join(' ')}>
-                      {e} {ids.length}
-                    </button>
-                  ))}
-                </div>
-              )}
             </div>
           );
         })}
         <div ref={bottomRef} />
       </div>
 
+      {picker && (() => {
+        const m = data.messages.find((x) => x.id === picker);
+        if (!m) return null;
+        return (
+          <MessageActions m={m} canRecall={canRecall && m.senderId === meId && !m.recalled}
+            onClose={() => setPicker(null)}
+            onReact={(e) => react(m.id, e)}
+            onRecall={() => { setPicker(null); recall(m.id); }}
+            onCopy={async () => { setPicker(null); try { await navigator.clipboard.writeText(m.body || ''); toast.push('Kopiert', 'success'); } catch { toast.push('Kopieren nicht möglich', 'error'); } }} />
+        );
+      })()}
+
       <Composer onSend={send} />
     </Card>
   );
 }
 
+// Eine Sprechblase: Gedrückt halten (Handy) / Rechtsklick (Mac) öffnet die
+// Aktionen; am Computer zusätzlich ein Smiley-Knopf beim Überfahren.
+function MessageBubble({ m, mine, className, onActions, children }) {
+  const longPress = useLongPress(onActions, 450);
+  return (
+    <div className={`group relative flex items-center gap-1 ${mine ? 'flex-row-reverse' : ''}`}>
+      <div {...longPress.handlers} className={`rounded-[1.15rem] px-3 py-1.5 shadow-[0_1px_0.5px_rgba(0,0,0,0.08)] select-none sm:select-text ${className}`}>
+        {children}
+      </div>
+      <ReactButton onClick={onActions} />
+    </div>
+  );
+}
+
+const QUICK_REACTIONS = REACTIONS;
+function MessageActions({ m, canRecall, onClose, onReact, onRecall, onCopy }) {
+  useBackToClose(true, onClose);
+  return createPortal(
+    <div className="fixed inset-0 z-[90] flex items-end sm:items-center justify-center p-3" role="dialog" aria-modal="true" aria-label="Nachricht">
+      <div className="dbz-backdrop absolute inset-0 bg-black/30 backdrop-blur-sm" onClick={onClose} />
+      <div className="dbz-sheet relative w-full max-w-sm space-y-2" style={{ marginBottom: 'env(safe-area-inset-bottom)' }}>
+        <div className="flex justify-center gap-1 rounded-full bg-card dark:bg-elevated shadow-float px-2 py-1.5">
+          {QUICK_REACTIONS.map((e) => (
+            <button key={e} type="button" onClick={() => onReact(e)} className="grid place-items-center h-11 w-11 rounded-full text-2xl active:scale-110 hover:bg-hover transition" aria-label={`Reaktion ${e}`}>{e}</button>
+          ))}
+        </div>
+        {m.body && <p data-noi18n className="rounded-2xl bg-card dark:bg-elevated shadow-float px-4 py-3 text-body text-ivory max-h-40 overflow-y-auto whitespace-pre-line">{m.body}</p>}
+        <div className="rounded-2xl bg-card dark:bg-elevated shadow-float overflow-hidden divide-y divide-line/60">
+          {m.body && <button type="button" onClick={onCopy} className="w-full flex items-center justify-between px-4 min-h-12 text-body text-ivory active:bg-hover">Kopieren <Copy size={18} className="text-sage-muted" /></button>}
+          {canRecall && <button type="button" onClick={onRecall} className="w-full flex items-center justify-between px-4 min-h-12 text-body text-status-absent active:bg-hover">Zurückrufen <Undo2 size={18} /></button>}
+          <button type="button" onClick={onClose} className="w-full px-4 min-h-12 text-body font-semibold text-mint-light dark:text-mint active:bg-hover">Abbrechen</button>
+        </div>
+      </div>
+    </div>,
+    document.body,
+  );
+}
+
 function ReactButton({ onClick }) {
   return (
-    <button onClick={onClick} className="opacity-0 group-hover:opacity-100 focus:opacity-100 transition text-sage-muted hover:text-ivory p-1" aria-label="Reagieren">
+    <button onClick={onClick} className="hidden [@media(hover:hover)]:inline-grid opacity-0 group-hover:opacity-100 focus:opacity-100 transition text-sage-muted hover:text-ivory p-1" aria-label="Reagieren">
       <SmilePlus size={16} />
     </button>
   );
