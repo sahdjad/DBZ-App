@@ -436,7 +436,7 @@ export default function AppLayout({ children, title, back, actions, wide = false
     <div className="app-h flex bg-bg overflow-hidden">
       {/* Angeheftet – iPad hochkant (md): schmale Leiste */}
       {pinned && <aside className="hidden md:flex lg:hidden w-[5.5rem] shrink-0 app-h">
-        <div className="nav-surface flex flex-col h-full w-full" style={{ paddingTop: 'env(safe-area-inset-top)' }}>
+        <div className="nav-surface flex flex-col h-full w-full" style={{ paddingTop: 'calc(env(safe-area-inset-top) + var(--dbz-edge, 0px))' }}>
           <Brand compact />
           <Rail tabs={tabs} badges={badges} pathname={pathname} onMore={() => setDrawer(true)} />
           <div className="shrink-0 p-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] border-t border-white/10">{accountButton(true)}</div>
@@ -445,7 +445,7 @@ export default function AppLayout({ children, title, back, actions, wide = false
 
       {/* Angeheftet – iPad quer / Mac (lg): volle Seitenleiste */}
       {pinned && <aside className="hidden lg:flex shrink-0 app-h w-[17rem]">
-        <div className="nav-surface flex flex-col h-full w-full" style={{ paddingTop: 'env(safe-area-inset-top)' }}>
+        <div className="nav-surface flex flex-col h-full w-full" style={{ paddingTop: 'calc(env(safe-area-inset-top) + var(--dbz-edge, 0px))' }}>
           {collapsed ? (
             <>
               <Brand compact />
@@ -467,7 +467,7 @@ export default function AppLayout({ children, title, back, actions, wide = false
         <div className="fixed inset-0 z-50 hidden md:block" role="dialog" aria-modal="true" aria-label="Alle Bereiche">
           <div className={`dbz-backdrop absolute inset-0 bg-black/25 backdrop-blur-[2px] ${drawerOut ? 'dbz-fade-out' : ''}`} onClick={closeDrawer} />
           <div className={`absolute inset-y-0 left-0 w-[19rem] max-w-[85vw] shadow-float ${drawerOut ? 'dbz-drawer-out' : 'dbz-drawer'}`}>
-            <div className="nav-surface flex flex-col h-full" style={{ paddingTop: 'env(safe-area-inset-top)' }}>
+            <div className="nav-surface flex flex-col h-full" style={{ paddingTop: 'calc(env(safe-area-inset-top) + var(--dbz-edge, 0px))' }}>
               <div className="flex items-center justify-between pr-3">
                 <Brand />
                 <div className="flex items-center gap-1">
@@ -484,7 +484,7 @@ export default function AppLayout({ children, title, back, actions, wide = false
 
       <div className="flex-1 min-w-0 flex flex-col app-h">
         {/* Kopfzeile: geht nahtlos unter die Statusleiste (Uhrzeit/Akku). */}
-        <header className="nav-surface shrink-0 relative z-20" style={{ paddingTop: 'env(safe-area-inset-top)' }}>
+        <header className="nav-surface shrink-0 relative z-20" style={{ paddingTop: 'calc(env(safe-area-inset-top) + var(--dbz-edge, 0px))' }}>
           <div className="flex items-center gap-1 h-[3.25rem] px-2 md:px-4 lg:px-6">
             {pinned ? (
               <button type="button" onClick={() => setSideMode('auto')} className="hidden md:grid place-items-center h-9 w-9 -ml-1 mr-1 rounded-lg text-sage hover:text-ivory hover:bg-white/[0.08]" aria-label="Seitenleiste lösen (automatisch ausblenden)" title="Seitenleiste lösen">

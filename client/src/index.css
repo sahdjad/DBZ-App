@@ -836,3 +836,12 @@ body {
 /* Chat-Eingabe: ruhige Pille ohne doppelten Fokusrahmen */
 .chat-input { border-radius: 1.4rem; min-height: 2.5rem; padding-top: 0.5rem; padding-bottom: 0.5rem; }
 .chat-input:focus, .chat-input:focus-visible { box-shadow: none; --tw-ring-shadow: 0 0 #0000; outline: none; border-color: rgb(var(--c-mint) / 0.45); }
+
+/* iPhone/iPad als installierte App (ab iOS 26): Das System legt am oberen Rand
+   unter der Statusleiste einen weichen Unschärfe-Übergang über die Seite. Texte
+   der Kopfzeile rücken deshalb etwas tiefer, damit sie nie darin liegen. */
+@media (display-mode: standalone) {
+  @supports (-webkit-touch-callout: none) {
+    :root { --dbz-edge: 12px; }
+  }
+}
