@@ -1018,7 +1018,66 @@ function StorageCard() {
             </div>
           ))}
       </div>
+      <R2Section />
     </Card>
+  );
+}
+
+// Umzug nach Cloudflare R2: 1. kopieren und prüfen (löscht nichts),
+// 2. getrennt und mit Bestätigung Platz in Supabase freigeben.
+function R2Section() {
+  const toast = useToast();
+  const [st, setSt] = useState(null);
+  const [confirm, setConfirm] = useState(null);
+  const load = () => api.get('/admin/storage/r2').then(setSt).catch(() => setSt(null));
+  useEffect(() => { load(); }, []);
+  useEffect(() => {
+    if (!st?.job?.running) return undefined;
+    const t = setInterval(load, 2000);
+    return () => clearInterval(t);
+  }, [st?.job?.running]);
+  if (!st || !st.supabase) return null;
+  const j = st.job || {};
+  const start = async (kind) => {
+    try {
+      setSt(await api.post(`/admin/storage/r2/${kind}`, kind === 'release' ? { confirm: confirm.trim().toUpperCase() } : {}));
+      setConfirm(null);
+    } catch (err) { toast.push(err.message, 'error'); }
+  };
+  const copyDone = j.kind === 'copy' && !j.running && j.finishedAt && j.failed === 0;
+  return (
+    <div className="mt-4 border-t border-line pt-3 space-y-2 text-sm">
+      <div className="text-ivory">Umzug nach Cloudflare R2</div>
+      {!st.r2 ? (
+        <p className="text-caption text-sage-muted">Noch nicht eingerichtet. Sobald die R2-Zugangsdaten bei Render eingetragen sind, landen neue Dateien automatisch in R2 (10 GB kostenlos). Danach hier die alten Dateien umziehen.</p>
+      ) : (
+        <>
+          <p className="text-caption text-sage-muted">Neue Dateien landen bereits in R2. Schritt 1 kopiert die alten Dateien aus Supabase nach R2 und prüft jede einzelne – es wird nichts gelöscht. Erst Schritt 2 gibt den Platz in Supabase frei, und nur für Dateien, die sicher in R2 liegen.</p>
+          {j.kind && (
+            <div className="rounded-xl bg-subtle/70 px-3 py-2" role="status">
+              <div className="text-ivory">{j.kind === 'release' ? 'Freigeben' : 'Kopieren'}: {j.done} von {j.total}{j.running ? ' …' : ' – fertig'}</div>
+              {j.total > 0 && <div className="mt-1 h-1.5 rounded-full bg-subtle overflow-hidden"><div className="h-full rounded-full bg-mint" style={{ width: `${Math.max(2, (j.done / j.total) * 100)}%` }} /></div>}
+              <div className="mt-1 text-caption text-sage-muted">
+                {j.kind === 'release' ? `${j.released} freigegeben (${fmtBytes(j.bytes)})` : `${j.copied} kopiert (${fmtBytes(j.bytes)})`} · {j.skipped} übersprungen · {j.failed} Fehler
+              </div>
+              {(j.errors || []).length > 0 && <ul className="mt-1 text-caption text-status-absent" data-noi18n>{j.errors.map((e) => <li key={e}>{e}</li>)}</ul>}
+            </div>
+          )}
+          <div className="flex flex-wrap gap-2">
+            <Button variant="outline" onClick={() => start('copy')} disabled={j.running}>1. Alte Dateien nach R2 kopieren</Button>
+            {copyDone && confirm === null && <Button variant="outline" onClick={() => setConfirm('')}>2. Platz in Supabase freigeben …</Button>}
+          </div>
+          {confirm !== null && (
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="w-full text-caption text-sage">Löscht die Supabase-Kopien aller Dateien, die in R2 mit gleicher Größe vorhanden sind. Zum Bestätigen <b>FREIGEBEN</b> eingeben.</span>
+              <input className="input w-40" aria-label="Bestätigung" value={confirm} onChange={(e) => setConfirm(e.target.value)} autoComplete="off" />
+              <Button variant="danger" onClick={() => start('release')} disabled={j.running || confirm.trim().toUpperCase() !== 'FREIGEBEN'}>Freigeben</Button>
+              <Button variant="ghost" onClick={() => setConfirm(null)}>Abbrechen</Button>
+            </div>
+          )}
+        </>
+      )}
+    </div>
   );
 }
 

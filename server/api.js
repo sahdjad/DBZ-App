@@ -11,6 +11,8 @@ import crypto from 'node:crypto';
 import { db, newId, UPLOAD_DIR, isLiveDeployment, runInSandbox, inSandbox, resetSandbox, isSupabaseDegraded } from './store.js';
 import { seedDemoData } from './seed.js';
 import { persistUpload, readFile, deleteFile, discardFile } from './files.js';
+import { migrationStatus, startMigration } from './fileMigration.js';
+import { useR2 } from './providers/r2.js';
 import { hashPassword, verifyPassword, issueToken, clearToken, readToken, sessionValid } from './auth.js';
 import {
   ROLES,
@@ -1118,7 +1120,8 @@ router.post('/auth/reset-password', async (req, res) => {
 // Impressum/Datenschutz: öffentlich (ohne Anmeldung) lesbar.
 const LEGAL_KEYS = Object.keys(DEFAULT_LEGAL);
 const legalInfo = () => ({ ...DEFAULT_LEGAL, ...(org().legal || {}) });
-router.get('/legal', (_req, res) => res.json({ legal: legalInfo() }));
+// fileStore: welcher Dateispeicher aktiv ist -> Dienstleister-Liste in der Datenschutzerklärung.
+router.get('/legal', (_req, res) => res.json({ legal: legalInfo(), fileStore: useR2() ? 'r2' : 'supabase' }));
 
 router.get('/org', requireAuth, (_req, res) => {
   const o = org();
@@ -3847,6 +3850,26 @@ router.post('/admin/storage/cleanup', requireAuth, requireRole(ROLES.SUPER_ADMIN
   db.commit();
   audit(req.user.id, 'storage.cleanup', 'submission', null, null, { days, count: list.length, bytes });
   res.json({ ok: true, count: list.length, bytes });
+});
+
+// Umzug der Dateien nach Cloudflare R2 (server/fileMigration.js): erst kopieren
+// und prüfen, dann -- getrennt und mit Bestätigung -- Platz in Supabase freigeben.
+router.get('/admin/storage/r2', requireAuth, requireRole(ROLES.SUPER_ADMIN), (req, res) => {
+  if (inSandbox()) return res.json({ r2: false, supabase: false, job: { running: false } });
+  res.json(migrationStatus());
+});
+router.post('/admin/storage/r2/copy', requireAuth, requireRole(ROLES.SUPER_ADMIN), (req, res) => {
+  if (inSandbox() || req.user.isDemo) return res.status(403).json({ error: 'Im Demo-Modus nicht möglich' });
+  const { status } = startMigration('copy');
+  audit(req.user.id, 'storage.r2_copy', 'storage', null);
+  res.json(status);
+});
+router.post('/admin/storage/r2/release', requireAuth, requireRole(ROLES.SUPER_ADMIN), (req, res) => {
+  if (inSandbox() || req.user.isDemo) return res.status(403).json({ error: 'Im Demo-Modus nicht möglich' });
+  if (req.body?.confirm !== 'FREIGEBEN') return res.status(400).json({ error: 'Zur Bestätigung FREIGEBEN eingeben' });
+  const { status } = startMigration('release');
+  audit(req.user.id, 'storage.r2_release', 'storage', null);
+  res.json(status);
 });
 
 // =============================================================================

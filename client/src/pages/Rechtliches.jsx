@@ -12,7 +12,7 @@ const STAND = 'November 2026';
 function useLegal() {
   const [legal, setLegal] = useState(null);
   useEffect(() => {
-    fetch('/api/legal').then((r) => r.json()).then((d) => setLegal(d.legal)).catch(() => setLegal({}));
+    fetch('/api/legal').then((r) => r.json()).then((d) => setLegal({ ...d.legal, fileStore: d.fileStore })).catch(() => setLegal({}));
   }, []);
   return legal;
 }
@@ -177,7 +177,14 @@ export function Datenschutz() {
       <H2>6. Dienstleister (Auftragsverarbeitung)</H2>
       <UL>
         <li><b className="text-ivory">Render Services, Inc.</b> (USA) – Betrieb der App (Hosting).</li>
-        <li><b className="text-ivory">Supabase, Inc.</b> (USA) – Datenbank und Dateispeicher einschließlich Sicherungen.</li>
+        {legal?.fileStore === 'r2' ? (
+          <>
+            <li><b className="text-ivory">Supabase, Inc.</b> (USA) – Datenbank einschließlich Sicherungen.</li>
+            <li><b className="text-ivory">Cloudflare, Inc.</b> (USA) – Dateispeicher für hochgeladene Dateien (Aufnahmen, Fotos, PDFs), Speicherort in der EU.</li>
+          </>
+        ) : (
+          <li><b className="text-ivory">Supabase, Inc.</b> (USA) – Datenbank und Dateispeicher einschließlich Sicherungen.</li>
+        )}
         <li><b className="text-ivory">Push-Dienste</b> der Geräte- und Browserhersteller (Apple, Google, Mozilla, Microsoft) – nur wenn Sie Push-Mitteilungen einschalten. Übermittelt werden kurze Hinweistexte, keine Inhalte von Verhaltensvermerken.</li>
       </UL>
       <P>

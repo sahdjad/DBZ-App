@@ -73,7 +73,12 @@ export async function startFakeSupabase() {
       if (m && req.method === 'POST') {
         const b = fake.buckets[m[1]];
         if (!b) return json(404, {});
-        return json(200, Object.keys(b.objects).sort().map((name) => ({ name, updated_at: '2026-01-01T00:00:00Z', metadata: { size: b.objects[name].length } })));
+        // Seitenweise (limit/offset); hier höchstens 100 pro Seite, damit das
+        // Weiterblättern der App mitgeprüft wird.
+        const q = body.length ? JSON.parse(body.toString()) : {};
+        const offset = Number(q.offset) || 0;
+        const limit = Math.min(100, Number(q.limit) || 100);
+        return json(200, Object.keys(b.objects).sort().slice(offset, offset + limit).map((name) => ({ name, updated_at: '2026-01-01T00:00:00Z', metadata: { size: b.objects[name].length } })));
       }
       m = /^\/storage\/v1\/object\/([^/]+)$/.exec(p);
       if (m && req.method === 'DELETE') {

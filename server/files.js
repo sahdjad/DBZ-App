@@ -6,13 +6,19 @@
 //      einem privaten Bucket gespeichert. Aktiv, sobald SUPABASE_URL und
 //      SUPABASE_SERVICE_KEY gesetzt sind.
 //
+//   3. Cloudflare R2 (Produktion, 10 GB gratis): Sind die R2-Zugangsdaten gesetzt
+//      (server/providers/r2.js), landen NEUE Dateien in R2. Gelesen wird zuerst
+//      aus R2, dann aus Supabase -- so bleiben alte Dateien erreichbar, bis sie
+//      umgezogen sind (Verwaltung -> Speicher, server/fileMigration.js).
+//
 // Die lokale Platte dient dann nur noch als schneller Cache; Quelle der Wahrheit
-// ist Supabase. Der Zugriff läuft immer serverseitig über unsere autorisierten
+// ist R2 bzw. Supabase. Der Zugriff läuft immer serverseitig über unsere autorisierten
 // Routen – der Bucket ist privat, Dateien sind nie öffentlich abrufbar.
 
 import fs from 'node:fs';
 import path from 'node:path';
 import { UPLOAD_DIR, inSandbox } from './store.js';
+import { useR2, r2Put, r2Get, r2Delete } from './providers/r2.js';
 
 const SUPABASE_URL = (process.env.SUPABASE_URL || '').replace(/\/+$/, '');
 const SUPABASE_KEY = process.env.SUPABASE_SERVICE_KEY || process.env.SUPABASE_SERVICE_ROLE_KEY || '';
@@ -59,7 +65,18 @@ export async function ensureFileBucket() {
  */
 export async function persistUpload(file) {
   // Demo-Sandkasten: Dateien bleiben nur lokal/flüchtig, nie im echten Speicher.
-  if (!useSupabaseFiles || !file || file.persisted || inSandbox()) return;
+  if (!file || file.persisted || inSandbox()) return;
+  if (useR2()) {
+    try {
+      await r2Put(file.filename, fs.readFileSync(path.join(UPLOAD_DIR, file.filename)), file.mimetype || 'application/octet-stream');
+    } catch (err) {
+      console.error('[files] Upload zu R2 fehlgeschlagen:', err.message);
+      throw Object.assign(new Error('Die Datei konnte nicht gespeichert werden. Bitte erneut versuchen.'), { status: 503 });
+    }
+    file.persisted = true;
+    return;
+  }
+  if (!useSupabaseFiles) return;
   const fail = (detail) => {
     console.error('[files] Upload zu Supabase fehlgeschlagen:', detail);
     throw Object.assign(new Error('Die Datei konnte nicht gespeichert werden. Bitte erneut versuchen.'), { status: 503 });
@@ -100,6 +117,11 @@ export async function readFile(filename) {
       /* weiter zu Supabase */
     }
   }
+  const cache = (buf) => { try { fs.writeFileSync(local, buf); } catch { /* Cache ist optional */ } return buf; };
+  if (useR2()) {
+    const buf = await r2Get(filename);
+    if (buf) return cache(buf);
+  }
   if (!useSupabaseFiles) return null;
   try {
     const res = await fetch(objectUrl(filename), { headers: headers() });
@@ -116,12 +138,53 @@ export async function readFile(filename) {
   }
 }
 
-/** Löscht eine Datei aus Supabase (best-effort). Lokale Kopie separat entfernen. */
+/** Löscht eine Datei aus R2 und Supabase (best-effort). Lokale Kopie separat entfernen. */
 export async function deleteFile(filename) {
-  if (!useSupabaseFiles || !filename) return;
+  if (!filename) return;
+  if (useR2()) await r2Delete(filename);
+  if (!useSupabaseFiles) return;
   try {
     await fetch(objectUrl(filename), { method: 'DELETE', headers: headers() });
   } catch (err) {
     console.error('[files] Löschen in Supabase fehlgeschlagen:', err.message);
   }
+}
+
+// --- Für den Umzug nach R2 (server/fileMigration.js) ---------------------------
+
+/** Alle Dateien im Supabase-Bucket: [{ name, size }]. Wirft bei Fehlern. */
+export async function listSupabaseFiles() {
+  if (!useSupabaseFiles) return [];
+  const out = [];
+  const limit = 1000;
+  // Weiterblättern, bis eine leere Seite kommt -- so stimmt es auch, wenn der
+  // Dienst weniger als `limit` Einträge pro Seite liefert.
+  for (let offset = 0, guard = 0; guard < 1000; guard++) {
+    const res = await fetch(`${SUPABASE_URL}/storage/v1/object/list/${BUCKET}`, {
+      method: 'POST',
+      headers: headers({ 'Content-Type': 'application/json' }),
+      body: JSON.stringify({ prefix: '', limit, offset, sortBy: { column: 'name', order: 'asc' } }),
+    });
+    if (!res.ok) throw new Error(`Supabase-Liste: ${res.status}`);
+    const page = await res.json();
+    // Ordner haben keine metadata -- Uploads liegen alle direkt im Bucket.
+    for (const o of page) if (o?.name && o.metadata) out.push({ name: o.name, size: Number(o.metadata.size) || 0 });
+    if (!Array.isArray(page) || page.length === 0) break;
+    offset += page.length;
+  }
+  return out;
+}
+
+/** Datei direkt aus Supabase (ohne lokalen Cache) oder null. */
+export async function readSupabaseFile(filename) {
+  if (!useSupabaseFiles) return null;
+  const res = await fetch(objectUrl(filename), { headers: headers() });
+  if (!res.ok) return null;
+  return Buffer.from(await res.arrayBuffer());
+}
+
+/** Entfernt eine Datei NUR aus Supabase. Wirft bei Fehlern. */
+export async function deleteSupabaseFile(filename) {
+  const res = await fetch(objectUrl(filename), { method: 'DELETE', headers: headers() });
+  if (!res.ok) throw new Error(`Supabase-Löschen: ${res.status}`);
 }
