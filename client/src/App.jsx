@@ -62,27 +62,16 @@ const Mehr = lazy(() => import('./pages/Mehr.jsx'));
 const MANAGERS = ['klassenlehrer', 'vertretung', 'super_admin', 'leitung'];
 const ADMINS = ['super_admin', 'leitung'];
 
-// Markenstart-Bildschirm: DBZ-Logo mit kreisendem Goldring und sanfter
-// Einblendung -- nahtlos im Anschluss an den HTML-Start-Bildschirm
-// (index.html), damit es sich wie eine echte App anfühlt.
+// Start-Bildschirm: gleiche Gestaltung wie der HTML-Start in index.html
+// (Klassen .dbz-splash dort), damit beim Übergang nichts springt.
 function Splash() {
-  const [logoOk, setLogoOk] = useState(true);
   return (
-    <div className="app-splash min-h-screen min-h-svh grid place-items-center">
-      <div className="flex flex-col items-center">
-        <div className="splash-mark relative grid place-items-center h-28 w-28">
-          <svg className="splash-ring absolute inset-0" viewBox="0 0 112 112" aria-hidden="true"><circle cx="56" cy="56" r="52" /></svg>
-          {logoOk ? (
-            <img src="/logo.png" alt="DBZ" className="splash-logo" onError={() => setLogoOk(false)} />
-          ) : (
-            <span className="font-display text-2xl text-[#f7f4e8]">DBZ</span>
-          )}
-        </div>
-        <div className="splash-text text-center">
-          <div className="splash-title">Deen Bildungszentrum</div>
-          <div className="splash-dots mt-2.5 flex justify-center gap-1.5" aria-label="wird geladen"><i /><i /><i /></div>
-        </div>
+    <div className="dbz-splash" role="status" aria-label="DBZ wird geladen">
+      <div className="sx">
+        <div className="glass"><div className="tile"><img src="/logo.png" alt="" /></div></div>
+        <div className="track"><i /></div>
       </div>
+      <div className="nm">Deen Bildungszentrum</div>
     </div>
   );
 }
