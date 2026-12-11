@@ -1,6 +1,18 @@
 {
 "_comment": "Deutsch -> Französisch (gleiche Schlüssel wie en.json).",
 "words": {
+"Aufnahme läuft": "Enregistrement en cours",
+"pausiert": "en pause",
+"Aufnahme noch nicht abgegeben": "Enregistrement pas encore rendu",
+"Beenden und zur Abgabe": "Arrêter et aller au rendu",
+"Weitere Aufnahme": "Autre enregistrement",
+"Aufnahme beenden und abgeben": "Arrêter et rendre",
+"Diese Aufnahme wirklich entfernen? Sie wurde noch nicht abgegeben.": "Vraiment supprimer cet enregistrement ? Il n’a pas encore été rendu.",
+"Du kannst diese Seite verlassen, z. B. um im Qur'an zu lesen – die Aufnahme läuft weiter (Balken unten). Wenn du die App ganz verlässt oder das Handy sperrst, kann das Handy die Aufnahme anhalten; alles bis dahin bleibt gespeichert.": "Tu peux quitter cette page, p. ex. pour lire le Coran – l’enregistrement continue (barre en bas). Si tu quittes complètement l’application ou verrouilles le téléphone, celui-ci peut arrêter l’enregistrement ; tout ce qui précède reste enregistré.",
+"Die Aufnahme wurde unterbrochen (z. B. weil das Handy die App angehalten hat). Alles bis dahin ist gespeichert – du kannst eine weitere Aufnahme anhängen.": "L’enregistrement a été interrompu (p. ex. parce que le téléphone a suspendu l’application). Tout ce qui précède est enregistré – tu peux ajouter un autre enregistrement.",
+"Kein Zugriff aufs Mikrofon. Erlaube das Mikrofon in den Einstellungen oder wähle eine Audio-Datei.": "Pas d’accès au micro. Autorise le micro dans les réglages ou choisis un fichier audio.",
+"Abgegebene Aufnahmen können nicht mehr gelöscht werden. Du kannst aber jederzeit weitere Aufnahmen nachreichen, solange die Abgabe offen ist.": "Les enregistrements rendus ne peuvent plus être supprimés. Tu peux toutefois en ajouter d’autres tant que le rendu est ouvert.",
+"· wiederhergestellt": " · récupéré",
 "Gestern": "Hier",
 "Wochenübersicht": "Vue hebdomadaire",
 "Bewertet": "Évalué",
@@ -2474,6 +2486,10 @@
 "Audio": "Audio"
 },
 "patterns": [
+["Noch nicht abgegeben ({})", "Pas encore rendu ({1})"],
+["Gerade läuft eine Aufnahme für „{}“. Beende sie zuerst.", "Un enregistrement pour « {1} » est en cours. Arrête-le d’abord."],
+["{} · Aufnahme läuft", "{1} · Enregistrement en cours"],
+["{} · pausiert", "{1} · en pause"],
 ["{} bewertete Abgabe(n) aus dieser Liste ausblenden? Bewertungen und Statistiken bleiben erhalten.", "Masquer {1} rendu(s) évalué(s) de cette liste ? Les notes et statistiques sont conservées."],
 ["Genehmigen und sofort ausführen?\n\n{}", "Approuver et exécuter maintenant ?\n\n{1}"],
 ["{} aus der Klasse nehmen – Begründung für die Leitung:", "Retirer {1} de la classe – justification pour la direction :"],

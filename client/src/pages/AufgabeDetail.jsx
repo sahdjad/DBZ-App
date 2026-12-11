@@ -1,11 +1,13 @@
 import { useEffect, useRef, useState } from 'react';
 import { useParams, Link } from 'react-router-dom';
-import { Mic, Square, Upload, ArrowLeft, Paperclip, Play, Pause, Send, Camera, AlertTriangle, Info, Trash2, Pencil, FolderOpen } from 'lucide-react';
+import { Mic, Square, Upload, ArrowLeft, Pause, Camera, AlertTriangle, Info, Trash2, Pencil, FolderOpen, Lock } from 'lucide-react';
 import AppLayout from '../components/AppLayout.jsx';
 import { api } from '../lib/api.js';
 import { Card, CardHeader, Button, StatusBadge, Spinner, useToast, FileAttachment } from '../components/ui.jsx';
 import { useAuth } from '../lib/AuthContext.jsx';
 import { AssignmentEditForm } from '../components/AssignmentEditForm.jsx';
+import { useHomeworkRecorder } from '../lib/RecorderContext.jsx';
+import { mmss } from '../lib/recording.js';
 
 const fmtDay = (d) => new Date(`${d}T12:00:00`).toLocaleDateString('de-DE', { weekday: 'long', day: '2-digit', month: '2-digit' });
 const localDay = (iso) => { const d = new Date(iso); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
@@ -30,14 +32,8 @@ export default function AufgabeDetail() {
   const [files, setFiles] = useState([]); // File[]
   const [busy, setBusy] = useState(false);
 
-  // Audioaufnahme
-  const [recording, setRecording] = useState(false);
-  const [paused, setPaused] = useState(false);
-  const stopResolveRef = useRef(null);
-  const [seconds, setSeconds] = useState(0);
-  const recRef = useRef(null);
-  const chunksRef = useRef([]);
-  const timerRef = useRef(null);
+  // Audioaufnahme: läuft über Seitenwechsel weiter (lib/RecorderContext.jsx).
+  const recorder = useHomeworkRecorder();
   const cameraInputRef = useRef(null);
   const audioInputRef = useRef(null);
   // Dateien hinzufügen – zu große gleich hier abfangen (verständliche Meldung).
@@ -52,68 +48,11 @@ export default function AufgabeDetail() {
   const load = () => api.get(`/assignments/${id}`).then(setData).catch((e) => toast.push(e.message, 'error'));
   useEffect(() => { load(); /* eslint-disable-next-line */ }, [id]);
 
-  const startRec = async () => {
-    try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      // Vom Browser unterstütztes Format wählen (Safari/iOS kann kein webm!).
-      const pick = ['audio/mp4', 'audio/aac', 'audio/webm'].find((t) => typeof MediaRecorder !== 'undefined' && MediaRecorder.isTypeSupported?.(t));
-      const rec = pick ? new MediaRecorder(stream, { mimeType: pick }) : new MediaRecorder(stream);
-      chunksRef.current = [];
-      rec.ondataavailable = (e) => e.data.size && chunksRef.current.push(e.data);
-      rec.onstop = () => {
-        const type = (rec.mimeType || 'audio/mp4').split(';')[0];
-        const ext = type.includes('mp4') || type.includes('aac') || type.includes('m4a') ? 'm4a' : type.includes('ogg') ? 'ogg' : 'webm';
-        const blob = new Blob(chunksRef.current, { type });
-        const file = new File([blob], `aufnahme-${Date.now()}.${ext}`, { type });
-        stream.getTracks().forEach((t) => t.stop());
-        if (stopResolveRef.current) { stopResolveRef.current(file); stopResolveRef.current = null; }
-        else setFiles((f) => [...f, file]);
-      };
-      rec.start();
-      recRef.current = rec;
-      setRecording(true);
-      setPaused(false);
-      setSeconds(0);
-      timerRef.current = setInterval(() => setSeconds((s) => s + 1), 1000);
-    } catch {
-      toast.push('Kein Mikrofonzugriff. Bitte Datei hochladen.', 'error');
-    }
-  };
-  // Wie bei WhatsApp: Aufnahme pausieren und weitermachen.
-  const togglePause = () => {
-    const rec = recRef.current;
-    if (!rec || typeof rec.pause !== 'function') return;
-    if (rec.state === 'recording') {
-      rec.pause();
-      clearInterval(timerRef.current);
-      setPaused(true);
-    } else if (rec.state === 'paused') {
-      rec.resume();
-      timerRef.current = setInterval(() => setSeconds((x) => x + 1), 1000);
-      setPaused(false);
-    }
-  };
-  // Stopp: Aufnahme landet in der Liste (anhören, dann abgeben).
-  // Mit `asFile` liefert sie die Datei direkt zurück (für "Senden").
-  const stopRec = (asFile = false) => new Promise((resolve) => {
-    const rec = recRef.current;
-    clearInterval(timerRef.current);
-    setRecording(false);
-    setPaused(false);
-    if (!rec || rec.state === 'inactive') return resolve(null);
-    if (asFile) stopResolveRef.current = resolve; else resolve(null);
-    rec.stop();
-  });
-  // Senden direkt aus der Aufnahme heraus: stoppen + sofort abgeben.
-  const stopAndSend = async () => {
-    const file = await stopRec(true);
-    if (file) submit([file]);
-  };
-  const canPause = typeof MediaRecorder !== 'undefined' && typeof MediaRecorder.prototype?.pause === 'function';
-  const mmss = (n) => `${Math.floor(n / 60)}:${String(n % 60).padStart(2, '0')}`;
-
-  const submit = async (extra = []) => {
-    const all = [...files, ...(Array.isArray(extra) ? extra : [])];
+  const submit = async () => {
+    // Läuft noch eine Aufnahme für diese Hausaufgabe: erst beenden (wird gesichert).
+    if (recorder.state !== 'idle' && recorder.target?.id === id) await recorder.stop();
+    const takes = recorder.takesFor(id);
+    const all = [...files, ...takes.map((t, i) => recorder.toFile(t, i))];
     if (!text.trim() && all.length === 0) return toast.push('Bitte Text oder Datei hinzufügen', 'error');
     setBusy(true);
     try {
@@ -121,13 +60,13 @@ export default function AufgabeDetail() {
       if (text.trim()) form.set('text', text.trim());
       all.forEach((f) => form.append('files', f));
       await api.upload(`/assignments/${id}/submit`, form);
+      // Erst nach erfolgreichem Senden vom Gerät löschen – bei Fehlern bleibt alles da.
+      await recorder.clearTakes(takes.map((t) => t.id));
       toast.push('Abgabe gesendet', 'success');
       setText('');
       setFiles([]);
       load();
     } catch (err) {
-      // Aufnahme nicht verlieren: bleibt in der Liste für einen neuen Versuch.
-      if (Array.isArray(extra) && extra.length) setFiles((f) => [...f, ...extra]);
       toast.push(err.message, 'error');
     } finally {
       setBusy(false);
@@ -258,39 +197,10 @@ export default function AufgabeDetail() {
             {isAudioType && !blockedToday && (
               <div className="rounded-lg border border-line p-4">
                 <div className="text-sm text-sage mb-2">Audio aufnehmen oder hochladen</div>
-                {!recording ? (
-                  <div className="space-y-2">
-                    <div className="flex flex-wrap gap-2">
-                      <Button onClick={startRec} variant="outline" disabled={busy}><Mic size={18} /> Aufnahme starten</Button>
-                      <Button onClick={() => audioInputRef.current?.click()} variant="outline" disabled={busy}><FolderOpen size={18} /> Audio-Datei wählen</Button>
-                    </div>
-                    <input ref={audioInputRef} type="file" multiple accept={AUDIO_ACCEPT} className="hidden"
-                           onChange={(e) => { addFiles(e.target.files); e.target.value = ''; }} />
-                    <p className="text-caption text-sage-muted leading-snug">
-                      Schon aufgenommen? Wähle die Datei aus der Dateien-App oder den Sprachmemos. Sprachnachricht aus WhatsApp:
-                      Nachricht lange drücken → Teilen → „In Dateien sichern“ und dann hier auswählen.
-                    </p>
-                  </div>
-                ) : (
-                  <div className="space-y-3">
-                    <div className="flex items-center gap-2 text-sm">
-                      <span className={`h-2.5 w-2.5 rounded-full ${paused ? 'bg-gold' : 'bg-status-absent animate-pulse'}`} />
-                      <span className="text-ivory tabular-nums">{mmss(seconds)}</span>
-                      <span className="text-sage-muted">{paused ? 'pausiert' : 'nimmt auf …'}</span>
-                    </div>
-                    {/* Alle drei Knöpfe nebeneinander – Senden direkt neben Stopp. */}
-                    <div className={`grid gap-2 ${canPause ? 'grid-cols-3' : 'grid-cols-2'}`}>
-                      {canPause && (
-                        <Button onClick={togglePause} variant="outline" className="!px-1.5 !gap-1.5" aria-label={paused ? 'Weiter aufnehmen' : 'Pause'}>
-                          {paused ? <><Mic size={16} className="shrink-0" /> Weiter</> : <><Pause size={16} className="shrink-0" /> Pause</>}
-                        </Button>
-                      )}
-                      <Button onClick={() => stopRec(false)} variant="outline" className="!px-1.5 !gap-1.5" aria-label="Stopp"><Square size={16} className="shrink-0" /> Stopp</Button>
-                      <Button onClick={stopAndSend} disabled={busy} className="!px-1.5 !gap-1.5" aria-label="Senden"><Send size={16} className="shrink-0" /> Senden</Button>
-                    </div>
-                    <p className="text-caption text-sage-muted">Stopp = erst anhören, dann abgeben · Senden = sofort abgeben</p>
-                  </div>
-                )}
+                <RecordPanel recorder={recorder} assignment={{ id, title: a.title }} busy={busy}
+                  onPickFile={() => audioInputRef.current?.click()} />
+                <input ref={audioInputRef} type="file" multiple accept={AUDIO_ACCEPT} className="hidden"
+                       onChange={(e) => { addFiles(e.target.files); e.target.value = ''; }} />
               </div>
             )}
 
@@ -334,7 +244,10 @@ export default function AufgabeDetail() {
               </label>
             )}
 
-            <Button onClick={() => submit()} disabled={busy || recording || (blockedToday && files.some(isAudio)) || (blockedWritten && (text.trim() || files.some((f) => !isAudio(f))))}><Upload size={18} /> {busy ? 'Senden …' : 'Abgeben'}</Button>
+            <Button onClick={() => submit()} disabled={busy || (blockedToday && (files.some(isAudio) || recorder.takesFor(id).length > 0)) || (blockedWritten && (text.trim() || files.some((f) => !isAudio(f))))}>
+              <Upload size={18} /> {busy ? 'Senden …' : recorder.state !== 'idle' && recorder.target?.id === id ? 'Aufnahme beenden und abgeben' : 'Abgeben'}
+            </Button>
+            <p className="text-caption text-sage-muted flex items-start gap-1.5"><Lock size={13} className="shrink-0 mt-0.5" aria-hidden="true" /> Abgegebene Aufnahmen können nicht mehr gelöscht werden. Du kannst aber jederzeit weitere Aufnahmen nachreichen, solange die Abgabe offen ist.</p>
           </div>
         </Card>
       ) : (
@@ -357,4 +270,72 @@ function PendingAudio({ file }) {
     return () => URL.revokeObjectURL(u);
   }, [file]);
   return url ? <audio controls src={url} className="w-full h-10" preload="metadata" /> : null;
+}
+
+// Aufnahme-Bereich: starten, pausieren, beenden; darunter alle noch nicht
+// abgegebenen Aufnahmen zum Anhören (und vor dem Abgeben entfernen).
+function RecordPanel({ recorder, assignment, busy, onPickFile }) {
+  const mine = recorder.state !== 'idle' && recorder.target?.id === assignment.id;
+  const otherRunning = recorder.state !== 'idle' && !mine;
+  const takes = recorder.takesFor(assignment.id);
+  const canPause = typeof MediaRecorder !== 'undefined' && typeof MediaRecorder.prototype?.pause === 'function';
+  const remove = (t) => { if (window.confirm('Diese Aufnahme wirklich entfernen? Sie wurde noch nicht abgegeben.')) recorder.removeTake(t.id); };
+  return (
+    <div className="space-y-3">
+      {recorder.notice && (
+        <div className="flex items-start gap-2 rounded-lg border border-gold/50 bg-gold/10 p-3 text-footnote text-sage">
+          <Info size={16} className="shrink-0 mt-0.5 text-gold" aria-hidden="true" />
+          <span className="flex-1">{recorder.notice}</span>
+          <button type="button" onClick={() => recorder.setNotice('')} className="text-sage-muted underline">OK</button>
+        </div>
+      )}
+      {mine ? (
+        <div className="rounded-xl bg-subtle/60 p-4 space-y-3">
+          <div className="flex items-center gap-3">
+            <span className={`h-3 w-3 rounded-full ${recorder.state === 'paused' ? 'bg-gold' : 'bg-status-absent animate-pulse motion-reduce:animate-none'}`} aria-hidden="true" />
+            <span className="text-title2 font-semibold text-ivory tabular-nums">{mmss(recorder.seconds)}</span>
+            <span className="text-subhead text-sage-muted">{recorder.state === 'paused' ? 'pausiert' : 'nimmt auf …'}</span>
+          </div>
+          <div className={`grid gap-2 ${canPause ? 'grid-cols-2' : 'grid-cols-1'}`}>
+            {canPause && (recorder.state === 'recording'
+              ? <Button variant="outline" onClick={recorder.pause}><Pause size={18} /> Pause</Button>
+              : <Button variant="outline" onClick={recorder.resume}><Mic size={18} /> Weiter</Button>)}
+            <Button variant="outline" onClick={() => recorder.stop()}><Square size={16} /> Beenden</Button>
+          </div>
+          <p className="text-caption text-sage-muted leading-snug">
+            Du kannst diese Seite verlassen, z. B. um im Qur'an zu lesen – die Aufnahme läuft weiter (Balken unten).
+            Wenn du die App ganz verlässt oder das Handy sperrst, kann das Handy die Aufnahme anhalten; alles bis dahin bleibt gespeichert.
+          </p>
+        </div>
+      ) : (
+        <div className="space-y-2">
+          <div className="flex flex-wrap gap-2">
+            <Button onClick={() => recorder.start(assignment)} variant="outline" disabled={busy || otherRunning}>
+              <Mic size={18} /> {takes.length ? 'Weitere Aufnahme' : 'Aufnahme starten'}
+            </Button>
+            <Button onClick={onPickFile} variant="outline" disabled={busy}><FolderOpen size={18} /> Audio-Datei wählen</Button>
+          </div>
+          {otherRunning && <p className="text-caption text-status-late">Gerade läuft eine Aufnahme für „{recorder.target?.title}“. Beende sie zuerst.</p>}
+          <p className="text-caption text-sage-muted leading-snug">
+            Schon aufgenommen? Wähle die Datei aus der Dateien-App oder den Sprachmemos. Sprachnachricht aus WhatsApp:
+            Nachricht lange drücken → Teilen → „In Dateien sichern“ und dann hier auswählen.
+          </p>
+        </div>
+      )}
+      {takes.length > 0 && (
+        <div className="space-y-2">
+          <div className="text-footnote font-semibold text-ivory">Noch nicht abgegeben ({takes.length})</div>
+          {takes.map((t, i) => (
+            <div key={t.id} className="rounded-lg border border-line p-2 space-y-1.5">
+              <div className="flex items-center justify-between gap-2 text-footnote text-sage">
+                <span>Aufnahme {i + 1}{t.duration ? ` · ${mmss(t.duration)}` : ''}{t.recovered ? ' · wiederhergestellt' : ''}</span>
+                <button type="button" onClick={() => remove(t)} className="text-status-absent inline-flex items-center gap-1 min-h-9"><Trash2 size={14} /> entfernen</button>
+              </div>
+              <PendingAudio file={t.blob} />
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
 }
