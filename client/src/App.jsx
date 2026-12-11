@@ -1,4 +1,5 @@
 import { Suspense, lazy, useEffect, useState } from 'react';
+import { useRefreshVersion } from './lib/refresh.js';
 import { Routes, Route, Navigate, useLocation } from 'react-router-dom';
 import { useAuth } from './lib/AuthContext.jsx';
 import { api } from './lib/api.js';
@@ -154,13 +155,15 @@ function useWarmTabs(user) {
 }
 
 export default function App() {
+  // Herunterziehen zum Neuladen baut die aktuelle Seite neu auf (lib/refresh.js).
+  const refreshVersion = useRefreshVersion();
   // Bei Rollenwechsel (anderes Konto) alle Seiten frisch aufbauen – keine
   // Daten der vorherigen Rolle bleiben stehen, ohne die ganze App neu zu laden.
   const { user } = useAuth();
   useWarmTabs(user);
   return (
     <Suspense fallback={<PageFallback />}>
-      <Routes key={user?.id || 'anon'}>
+      <Routes key={`${user?.id || 'anon'}:${refreshVersion}`}>
         <Route path="/login" element={<Login />} />
         <Route path="/registrieren" element={<Registrieren />} />
         <Route path="/ausweis/pruefen/:token" element={<AusweisPruefen />} />
