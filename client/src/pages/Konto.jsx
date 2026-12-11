@@ -359,8 +359,34 @@ function NotificationsCard() {
             <Button size="sm" onClick={enable} disabled={busy}><Bell size={16} /> An</Button>
           </div>
         )}
+        <EmailDigestRow />
       </div>
     </Card>
+  );
+}
+
+// Tägliche E-Mail-Zusammenfassung (nur Anzahlen, höchstens einmal am Tag).
+// Nur sichtbar, wenn das Konto eine echte E-Mail-Adresse hat.
+function EmailDigestRow() {
+  const toast = useToast();
+  const [st, setSt] = useState(null);
+  useEffect(() => { api.get('/me/email-digest').then(setSt).catch(() => setSt(null)); }, []);
+  if (!st?.deliverable) return null;
+  const toggle = async (on) => {
+    setSt({ ...st, on });
+    try { setSt(await api.post('/me/email-digest', { on })); toast.push(on ? 'E-Mail-Zusammenfassung eingeschaltet' : 'E-Mail-Zusammenfassung ausgeschaltet'); }
+    catch (err) { setSt({ ...st }); toast.push(err.message, 'error'); }
+  };
+  return (
+    <div className="mt-4 pt-4 border-t border-line flex items-center justify-between gap-3">
+      <div>
+        <div className="text-ivory text-sm">Tägliche Zusammenfassung per E-Mail</div>
+        <div className="text-xs text-sage-muted">
+          {st.service ? 'Höchstens einmal am Tag, nur wenn etwas Neues da ist. Ohne Inhalte, nur die Anzahl.' : 'Höchstens einmal am Tag, nur wenn etwas Neues da ist. Der E-Mail-Versand wird gerade eingerichtet.'}
+        </div>
+      </div>
+      <Switch label="Tägliche Zusammenfassung per E-Mail" checked={st.on} onChange={toggle} />
+    </div>
   );
 }
 

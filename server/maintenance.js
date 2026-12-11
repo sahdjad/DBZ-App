@@ -6,6 +6,7 @@ import path from 'node:path';
 import { db, UPLOAD_DIR, isSupabaseDegraded } from './store.js';
 import { deleteFile } from './files.js';
 import { ensureDailyBackup } from './backup.js';
+import { runEmailDigest } from './emailDigest.js';
 
 
 /**
@@ -116,7 +117,8 @@ export function scheduleMaintenance() {
   const hour = 60 * 60 * 1000;
   ensureDailyBackup();
   runAudioRetention();
-  const t1 = setInterval(ensureDailyBackup, hour);
+  const digest = () => runEmailDigest().catch((err) => console.error('[email] Zusammenfassung:', err.message));
+  const t1 = setInterval(() => { ensureDailyBackup(); digest(); }, hour);
   trimHistory();
   const t2 = setInterval(() => { runAudioRetention(); trimHistory(); purgeFileTrash().catch((err) => console.error('[files] Löschliste:', err.message)); }, 24 * hour);
   purgeFileTrash().catch((err) => console.error('[files] Löschliste:', err.message));

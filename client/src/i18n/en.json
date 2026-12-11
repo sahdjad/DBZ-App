@@ -1,6 +1,11 @@
 {
 "_comment": "Deutsch -> Englisch. Schlüssel = deutscher Originaltext (exakt, ohne Rand-Leerzeichen). patterns: {} = Platzhalter, {1},{2} im Englischen.",
 "words": {
+"Tägliche Zusammenfassung per E-Mail": "Daily email summary",
+"Höchstens einmal am Tag, nur wenn etwas Neues da ist. Ohne Inhalte, nur die Anzahl.": "At most once a day, only when there is something new. No content, just the count.",
+"Höchstens einmal am Tag, nur wenn etwas Neues da ist. Der E-Mail-Versand wird gerade eingerichtet.": "At most once a day, only when there is something new. Email sending is being set up.",
+"E-Mail-Zusammenfassung eingeschaltet": "Email summary turned on",
+"E-Mail-Zusammenfassung ausgeschaltet": "Email summary turned off",
 "Abwesenheit gemeldet – wartet auf deine Entscheidung": "Absence reported – waiting for your decision",
 "Check-in ist offen": "Check-in is open",
 "Chat öffnen": "Open chat",
