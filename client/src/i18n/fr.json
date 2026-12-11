@@ -1,6 +1,11 @@
 {
 "_comment": "Deutsch -> Französisch (gleiche Schlüssel wie en.json).",
 "words": {
+"Tägliche Zusammenfassung per E-Mail": "Résumé quotidien par e-mail",
+"Höchstens einmal am Tag, nur wenn etwas Neues da ist. Ohne Inhalte, nur die Anzahl.": "Au maximum une fois par jour, seulement s’il y a du nouveau. Sans contenu, seulement le nombre.",
+"Höchstens einmal am Tag, nur wenn etwas Neues da ist. Der E-Mail-Versand wird gerade eingerichtet.": "Au maximum une fois par jour, seulement s’il y a du nouveau. L’envoi d’e-mails est en cours de configuration.",
+"E-Mail-Zusammenfassung eingeschaltet": "Résumé par e-mail activé",
+"E-Mail-Zusammenfassung ausgeschaltet": "Résumé par e-mail désactivé",
 "Abwesenheit gemeldet – wartet auf deine Entscheidung": "Absence signalée – en attente de ta décision",
 "Check-in ist offen": "L’enregistrement est ouvert",
 "Chat öffnen": "Ouvrir la discussion",

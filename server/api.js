@@ -50,6 +50,7 @@ import { createLoginThrottle, createRateLimit } from './security.js';
 import { backupNow, listBackups, loadBackup } from './backup.js';
 import { ASR_FILES, ensureAsrFile } from './asr.js';
 import { sendEmail, emailMode } from './providers/emailProvider.js';
+import { isDeliverableEmail, verifyUnsubscribeToken, setDigestForEmail } from './emailDigest.js';
 
 const loginThrottle = createLoginThrottle({ max: 8, windowMs: 10 * 60 * 1000 });
 // Fehlversuche je Konto, unabhängig vom Absender (verteiltes Durchprobieren).
@@ -749,6 +750,42 @@ router.patch('/me', requireAuth, (req, res) => {
     db.commit();
   }
   res.json({ user: publicUser(req.user) });
+});
+
+// Tägliche E-Mail-Zusammenfassung: Stand und Schalter im Konto.
+// Gilt für alle Konten mit derselben Adresse (eine Person, eine E-Mail).
+router.get('/me/email-digest', requireAuth, (req, res) => {
+  res.json({ service: emailMode() === 'http', deliverable: isDeliverableEmail(req.user.email), on: req.user.emailDigest !== false });
+});
+router.post('/me/email-digest', requireAuth, (req, res) => {
+  if (inSandbox()) return res.json({ service: false, deliverable: false, on: req.body?.on !== false });
+  const on = req.body?.on !== false;
+  if (req.user.email) setDigestForEmail(req.user.email, on);
+  else { req.user.emailDigest = on; db.commit(); }
+  res.json({ service: emailMode() === 'http', deliverable: isDeliverableEmail(req.user.email), on });
+});
+
+// Abmeldelink aus der E-Mail (ohne Anmeldung). GET zeigt nur eine Bestätigung
+// mit Knopf (E-Mail-Programme rufen Links teils automatisch ab); POST meldet ab
+// -- auch als „Ein-Klick-Abmeldung“ (List-Unsubscribe-Post) der Postfächer.
+const unsubPage = (title, body, form = '') => `<!doctype html><html lang="de"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${title}</title></head>
+<body style="margin:0;background:#F7F6F2;font-family:-apple-system,Segoe UI,Roboto,Arial,sans-serif;color:#1B2B26">
+<div style="max-width:420px;margin:48px auto;padding:24px;background:#fff;border-radius:16px;border:1px solid #E6E3DA">
+<h1 style="font-size:20px;margin:0 0 12px">${title}</h1><p style="margin:0 0 16px">${body}</p>${form}</div></body></html>`;
+router.get('/email/abmelden', (req, res) => {
+  const email = verifyUnsubscribeToken(req.query.t);
+  res.setHeader('Cache-Control', 'no-store');
+  if (!email) return res.status(400).type('html').send(unsubPage('Link ungültig', 'Bitte melde dich in der App an und schalte die E-Mails unter Konto → Benachrichtigungen aus.'));
+  const t = encodeURIComponent(String(req.query.t));
+  res.type('html').send(unsubPage('E-Mails abbestellen?', 'Du bekommst dann keine tägliche Zusammenfassung mehr. „Passwort vergessen“-E-Mails kommen weiterhin an.',
+    `<form method="post" action="/api/email/abmelden?t=${t}"><button style="background:#07382E;color:#fff;border:0;padding:12px 20px;border-radius:999px;font-size:16px;font-weight:600">Abbestellen</button></form>`));
+});
+router.post('/email/abmelden', (req, res) => {
+  const email = verifyUnsubscribeToken(req.query.t);
+  res.setHeader('Cache-Control', 'no-store');
+  if (!email) return res.status(400).type('html').send(unsubPage('Link ungültig', 'Bitte melde dich in der App an und schalte die E-Mails unter Konto → Benachrichtigungen aus.'));
+  setDigestForEmail(email, false);
+  res.type('html').send(unsubPage('Abbestellt', 'Du bekommst keine tägliche Zusammenfassung mehr. Wieder einschalten kannst du sie in der App unter Konto → Benachrichtigungen.'));
 });
 
 // App-Guide: merken, welche Einführung (je Rolle + Version) schon gesehen wurde,
