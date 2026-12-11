@@ -1,6 +1,11 @@
 {
 "_comment": "Deutsch -> Französisch (gleiche Schlüssel wie en.json).",
 "words": {
+"Umzug nach Cloudflare R2": "Transfert vers Cloudflare R2",
+"Noch nicht eingerichtet. Sobald die R2-Zugangsdaten bei Render eingetragen sind, landen neue Dateien automatisch in R2 (10 GB kostenlos). Danach hier die alten Dateien umziehen.": "Pas encore configuré. Dès que les accès R2 sont saisis sur Render, les nouveaux fichiers vont automatiquement dans R2 (10 Go gratuits). Ensuite, transférez ici les anciens fichiers.",
+"Neue Dateien landen bereits in R2. Schritt 1 kopiert die alten Dateien aus Supabase nach R2 und prüft jede einzelne – es wird nichts gelöscht. Erst Schritt 2 gibt den Platz in Supabase frei, und nur für Dateien, die sicher in R2 liegen.": "Les nouveaux fichiers vont déjà dans R2. L’étape 1 copie les anciens fichiers de Supabase vers R2 et vérifie chacun – rien n’est supprimé. Seule l’étape 2 libère l’espace dans Supabase, et uniquement pour les fichiers bien présents dans R2.",
+"1. Alte Dateien nach R2 kopieren": "1. Copier les anciens fichiers vers R2",
+"2. Platz in Supabase freigeben …": "2. Libérer l’espace dans Supabase …",
 "Tägliche Zusammenfassung per E-Mail": "Résumé quotidien par e-mail",
 "Höchstens einmal am Tag, nur wenn etwas Neues da ist. Ohne Inhalte, nur die Anzahl.": "Au maximum une fois par jour, seulement s’il y a du nouveau. Sans contenu, seulement le nombre.",
 "Höchstens einmal am Tag, nur wenn etwas Neues da ist. Der E-Mail-Versand wird gerade eingerichtet.": "Au maximum une fois par jour, seulement s’il y a du nouveau. L’envoi d’e-mails est en cours de configuration.",

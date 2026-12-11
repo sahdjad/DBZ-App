@@ -135,7 +135,7 @@ Alles, was der Betreiber umgesetzt haben möchte, an einer Stelle. Details stehe
 | ⬜ | Regionen von Render/Supabase bestätigen, Auftragsverarbeitungsverträge abschließen | Betreiber |
 | ⬜ | Verspätungen gezielt nachtragen (heute: Check-in-Verspätungen werden bereits erfasst) | regelmäßige Check-ins |
 | ⬜ | Import von Schülern per Tabelle (mit Einladungslink) | – |
-| ⏸ | Speicher (Zusatzspeicher, Arbeitsspeicher, PDF-Notizen auslagern) | **zurückgestellt** bis der Betreiber es aufruft |
+| ◐ | Speicher: **Cloudflare R2 (10 GB gratis) gebaut 11.12.2026** – neue Dateien in R2, sobald die Zugangsdaten bei Render stehen; Umzug in Verwaltung → Speicher (1. kopieren und prüfen, 2. mit Bestätigung in Supabase freigeben). E-Mail-Versand zurückgestellt, bis mehr Klassen drin sind | Betreiber: Cloudflare-Konto, Bucket (EU), API-Token, 4–5 Werte bei Render; Audios bewerten |
 | ⬜ | App Store (Stufe 7) | nach den Punkten oben |
 
 ## Stufe 5 – Neue Funktionen (4 bis 8 Wochen, in dieser Reihenfolge)
