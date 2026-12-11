@@ -1,10 +1,11 @@
-import { useEffect, useState } from 'react';
-import { CheckSquare, EyeOff, ListChecks, Pin } from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
+import { EyeOff, Pin, ChevronLeft, ChevronUp, ChevronDown, Search, Mic, Inbox as InboxIcon, Clock } from 'lucide-react';
 import AppLayout from '../components/AppLayout.jsx';
 import SameDayWarning from '../components/SameDayWarning.jsx';
 import HomeworkOverview from '../components/HomeworkOverview.jsx';
 import { api, peek } from '../lib/api.js';
-import { Card, CardHeader, Button, StatusBadge, Spinner, useToast, FileAttachment, useSelection, useLongPress, SelectCheck, SelectionBar, Segmented } from '../components/ui.jsx';
+import { filterQueue, groupByDay, nextOpen, dayLabel, isLate, isOpen } from '../lib/reviewQueue.js';
+import { Card, Button, StatusBadge, Spinner, useToast, FileAttachment, Segmented, EmptyState } from '../components/ui.jsx';
 
 const fmt = (iso) => (iso ? new Date(iso).toLocaleString('de-DE', { dateStyle: 'medium', timeStyle: 'short' }) : '');
 
@@ -27,119 +28,78 @@ function KeepToggle({ subId, file }) {
 }
 
 export default function Korrektur() {
-  const [view, setView] = useState('students');
+  const [view, setView] = useState('inbox');
+  // iPhone: in einer geöffneten Abgabe nur die Abgabe zeigen (ohne Reiter).
+  const [focused, setFocused] = useState(false);
   return (
     <AppLayout title="Korrektur" wide>
-      <Segmented className="mb-5 w-full sm:w-auto" options={[['students', 'Nach Schülern'], ['list', 'Alle Abgaben']]} value={view} onChange={setView} />
+      {!focused && <Segmented className="mb-5 w-full sm:w-auto" options={[['inbox', 'Abgaben'], ['students', 'Wochenübersicht']]} value={view} onChange={setView} />}
       {view === 'students'
         ? <HomeworkOverview renderSubmission={(sub, reload) => <ReviewCard sub={sub} onDone={reload} compact />} />
-        : <SubmissionList />}
+        : <Inbox onFocusChange={setFocused} />}
     </AppLayout>
   );
 }
 
-function SubmissionList() {
-  const [list, setList] = useState(() => peek('/review-queue')?.submissions ?? null);
+// Bewertungsformular: Ergebnis zuerst (zwei große Knöpfe), Note und
+// Rückmeldung darunter, Einzelwerte nur bei Bedarf aufgeklappt.
+const EMPTY_FORM = { outcome: 'passed', gradeLabel: '', feedbackText: '', tajwid: '', pronunciation: '', fluency: '', memorization: '', errorCount: '' };
+const SCORES = [['tajwid', 'Tajwid'], ['pronunciation', 'Aussprache'], ['fluency', 'Flüssigkeit'], ['memorization', 'Hifz'], ['errorCount', 'Fehler']];
+
+function ReviewForm({ sub, onSaved, saveLabel = 'Feedback freigeben' }) {
   const toast = useToast();
-  const selection = useSelection();
-  const load = () => api.get('/review-queue').then((d) => setList(d.submissions));
-  const hide = async (ids) => {
-    try {
-      await api.post('/review-queue/hide', { ids });
-      toast.push(`${ids.length} Abgabe(n) ausgeblendet – Bewertungen und Statistiken bleiben erhalten`, 'success');
-      selection.clear();
-      load();
-    } catch (err) { toast.push(err.message, 'error'); }
-  };
-  useEffect(() => { load(); }, []);
-
-  if (!list) return <Spinner />;
-  const open = list.filter((s) => s.status === 'submitted');
-  const done = list.filter((s) => s.status !== 'submitted');
-
-  return (
-    <>
-      <Card className="p-4 sm:p-5 mb-4">
-        <CardHeader title="Offene Abgaben" subtitle={`${open.length} warten auf Korrektur`} icon={CheckSquare} />
-      </Card>
-      <div className="space-y-3">
-        {open.length === 0 && <Card className="p-6 text-sage-muted">Keine offenen Abgaben.</Card>}
-        {open.map((s) => <ReviewCard key={s.id} sub={s} onDone={load} />)}
-      </div>
-
-      {done.length > 0 && (
-        <>
-          <div className="flex flex-wrap items-center justify-between gap-2 mt-8 mb-2">
-            <h3 className="text-sm text-sage-muted">Bereits bewertet ({done.length})</h3>
-            {!selection.active && (
-              <div className="flex gap-2">
-                <Button size="sm" variant="outline" onClick={() => selection.start()}><ListChecks size={15} /> Auswählen</Button>
-                <Button size="sm" variant="ghost" onClick={() => { if (window.confirm(`Alle ${done.length} bewerteten Abgaben aus dieser Liste ausblenden? Bewertungen und Statistiken bleiben erhalten.`)) hide(done.map((s) => s.id)); }}>
-                  <EyeOff size={15} /> Alle ausblenden
-                </Button>
-              </div>
-            )}
-          </div>
-          <div className="space-y-2">
-            {done.map((s) => <DoneRow key={s.id} s={s} selection={selection} />)}
-          </div>
-          <SelectionBar
-            selection={selection}
-            allIds={done.map((s) => s.id)}
-            actions={[{ label: 'Ausblenden', icon: EyeOff, onClick: () => hide([...selection.ids]) }]}
-          />
-        </>
-      )}
-    </>
-  );
-}
-
-function DoneRow({ s, selection }) {
-  const longPress = useLongPress(() => selection.start(s.id));
-  const selected = selection.has(s.id);
-  return (
-    <Card
-      {...longPress.handlers}
-      onClick={() => { if (longPress.wasLongPress()) return; if (selection.active) selection.toggle(s.id); }}
-      className={`p-3 flex items-center justify-between gap-3 select-none ${selection.active ? 'cursor-pointer' : ''} ${selected ? 'border-mint/60 bg-mint/5' : ''}`}
-    >
-      {selection.active && <SelectCheck checked={selected} />}
-      <div className="text-sm min-w-0 flex-1 truncate"><span className="text-ivory">{s.studentName}</span> <span className="text-sage-muted">· {s.assignmentTitle}</span>{s.sameDay?.length > 0 && <span className="ml-2 text-status-absent text-xs">● gleicher Tag</span>}</div>
-      <StatusBadge status={s.status} />
-    </Card>
-  );
-}
-
-function ReviewCard({ sub, onDone, compact = false }) {
-  const toast = useToast();
-  const [open, setOpen] = useState(false);
-  const [form, setForm] = useState({ outcome: 'passed', gradeLabel: '', feedbackText: '', tajwid: '', pronunciation: '', fluency: '', memorization: '', errorCount: '' });
-
+  const [form, setForm] = useState(EMPTY_FORM);
+  const [busy, setBusy] = useState(false);
+  const set = (k) => (e) => setForm({ ...form, [k]: e.target.value });
   const save = async () => {
+    setBusy(true);
     try {
       await api.post(`/submissions/${sub.id}/review`, form);
       toast.push('Bewertung gespeichert', 'success');
-      onDone();
+      onSaved();
     } catch (err) {
       toast.push(err.message, 'error');
+    } finally {
+      setBusy(false);
     }
   };
-
   return (
-    <Card className={compact ? 'p-3 bg-subtle/40' : 'p-4'}>
-      <div className="flex items-start justify-between gap-3">
-        <div className="min-w-0">
-          {!compact && <div className="text-ivory">{sub.studentName}</div>}
-          <div className="text-xs text-sage-muted">{compact ? `Abgegeben ${fmt(sub.submittedAt)}` : `${sub.assignmentTitle} · ${sub.className} · ${fmt(sub.submittedAt)}`}</div>
-          {compact && sub.status !== 'submitted' && <div className="mt-1"><StatusBadge status={sub.status} /></div>}
+    <div className="space-y-4">
+      <Segmented className="w-full" options={[['passed', 'Bestanden'], ['revision', 'Überarbeiten']]} value={form.outcome} onChange={(v) => setForm({ ...form, outcome: v })} />
+      <label className="block">
+        <span className="text-footnote font-medium text-sage">Rückmeldung an den Schüler</span>
+        <textarea className="input mt-1" rows={3} value={form.feedbackText} onChange={set('feedbackText')} placeholder="z. B. Schön gelesen, achte auf die Madd-Längen" />
+      </label>
+      <label className="block">
+        <span className="text-footnote font-medium text-sage">Note (optional)</span>
+        <input className="input mt-1" value={form.gradeLabel} onChange={set('gradeLabel')} placeholder="z. B. sehr gut" />
+      </label>
+      <details className="group rounded-xl border border-line/60 bg-subtle/30 px-3 py-2">
+        <summary className="cursor-pointer text-footnote font-medium text-sage list-none flex items-center justify-between min-h-9">
+          Einzelbewertung (optional)
+          <ChevronDown size={16} className="text-sage-muted transition-transform group-open:rotate-180" aria-hidden="true" />
+        </summary>
+        <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 pt-2 pb-1">
+          {SCORES.map(([k, l]) => (
+            <label key={k} className="block min-w-0">
+              <span className="text-caption text-sage-muted">{l}</span>
+              <input type="number" inputMode="numeric" className="input py-1.5" value={form[k]} onChange={set(k)} />
+            </label>
+          ))}
         </div>
-        <Button size="sm" variant="outline" onClick={() => setOpen((o) => !o)}>{open ? 'Schließen' : 'Bewerten'}</Button>
-      </div>
-      <SameDayWarning sameDay={sub.sameDay} />
+      </details>
+      <Button className="w-full sm:w-auto" onClick={save} loading={busy}>{saveLabel}</Button>
+    </div>
+  );
+}
 
-      {sub.text && <p data-noi18n className="text-sage text-sm mt-3 whitespace-pre-line">{sub.text}</p>}
+// Dateien und Text einer Abgabe.
+function SubmissionContent({ sub }) {
+  return (
+    <>
+      {sub.text && <p data-noi18n className="text-body text-sage whitespace-pre-line">{sub.text}</p>}
       {sub.files?.length > 0 && (
-        <div className="mt-3 space-y-2">
+        <div className="space-y-2">
           {sub.files.map((f) => (
             <div key={f.id}>
               <FileAttachment url={`/api/submissions/${sub.id}/file/${f.id}`} name={f.originalName} mediaType={f.mediaType} />
@@ -148,37 +108,239 @@ function ReviewCard({ sub, onDone, compact = false }) {
           ))}
         </div>
       )}
+      {!sub.text && !sub.files?.length && <p className="text-footnote text-sage-muted">Keine Inhalte (Dateien wurden ggf. bereits aufgeräumt).</p>}
+    </>
+  );
+}
 
-      {open && (
-        <div className="mt-4 border-t border-line pt-4 space-y-3">
-          <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
-            {[['tajwid', 'Tajwid'], ['pronunciation', 'Aussprache'], ['fluency', 'Flüssigkeit'], ['memorization', 'Hifz'], ['errorCount', 'Fehler']].map(([k, l]) => (
-              <label key={k} className="block">
-                <span className="text-caption text-sage-muted">{l}</span>
-                <input type="number" className="input py-1.5" value={form[k]} onChange={(e) => setForm({ ...form, [k]: e.target.value })} />
-              </label>
-            ))}
-          </div>
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <label className="block">
-              <span className="text-sm text-sage">Bewertung/Note (optional)</span>
-              <input className="input mt-1" value={form.gradeLabel} onChange={(e) => setForm({ ...form, gradeLabel: e.target.value })} placeholder="z. B. sehr gut" />
-            </label>
-            <label className="block">
-              <span className="text-sm text-sage">Ergebnis</span>
-              <select className="input mt-1" value={form.outcome} onChange={(e) => setForm({ ...form, outcome: e.target.value })}>
-                <option value="passed">Bestanden</option>
-                <option value="revision">Überarbeiten</option>
-              </select>
-            </label>
-          </div>
-          <label className="block">
-            <span className="text-sm text-sage">Textfeedback</span>
-            <textarea className="input mt-1" rows={3} value={form.feedbackText} onChange={(e) => setForm({ ...form, feedbackText: e.target.value })} />
-          </label>
-          <Button onClick={save}>Feedback freigeben</Button>
+// Kompakte Karte für die Wochenübersicht (unverändertes Verhalten).
+function ReviewCard({ sub, onDone }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <Card className="p-3 bg-subtle/40">
+      <div className="flex items-start justify-between gap-3">
+        <div className="min-w-0">
+          <div className="text-xs text-sage-muted">Abgegeben {fmt(sub.submittedAt)}</div>
+          {sub.status !== 'submitted' && <div className="mt-1"><StatusBadge status={sub.status} /></div>}
+        </div>
+        <Button size="sm" variant="outline" onClick={() => setOpen((o) => !o)}>{open ? 'Schließen' : 'Bewerten'}</Button>
+      </div>
+      <SameDayWarning sameDay={sub.sameDay} />
+      <div className="mt-3 space-y-2"><SubmissionContent sub={sub} /></div>
+      {open && <div className="mt-4 border-t border-line pt-4"><ReviewForm sub={sub} onSaved={onDone} /></div>}
+    </Card>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Abgaben-Eingang: wie ein Postfach. Liste nach Abgabetag gruppiert (älteste
+// zuerst, damit man der Reihe nach abarbeitet), daneben (iPad/Mac) bzw. als
+// eigene Ansicht (iPhone) die gewählte Abgabe. Nach dem Speichern geht es
+// automatisch zur nächsten offenen Abgabe.
+const timeOf = (iso) => (iso ? new Date(iso).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' }) : '');
+const longDate = (iso) => (iso ? new Date(iso).toLocaleString('de-DE', { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : '');
+const audioCount = (s) => (s.files || []).filter((f) => String(f.mediaType || '').startsWith('audio')).length;
+
+function useWide() {
+  const q = '(min-width: 1024px)'; // iPad hochkant wie iPhone, ab Querformat zweispaltig
+  const [wide, setWide] = useState(() => typeof window !== 'undefined' && window.matchMedia?.(q).matches);
+  useEffect(() => {
+    const m = window.matchMedia?.(q);
+    if (!m) return undefined;
+    const on = () => setWide(m.matches);
+    m.addEventListener?.('change', on);
+    return () => m.removeEventListener?.('change', on);
+  }, []);
+  return wide;
+}
+
+function Inbox({ onFocusChange }) {
+  const toast = useToast();
+  const wide = useWide();
+  const [list, setList] = useState(() => peek('/review-queue')?.submissions ?? null);
+  const [status, setStatus] = useState('open');
+  const [classId, setClassId] = useState('');
+  const [assignmentId, setAssignmentId] = useState('');
+  const [query, setQuery] = useState('');
+  const [order, setOrder] = useState('oldest');
+  const [selectedId, setSelectedId] = useState(null);
+  const load = () => api.get('/review-queue').then((d) => setList(d.submissions)).catch((e) => toast.push(e.message, 'error'));
+  useEffect(() => { load(); /* eslint-disable-next-line */ }, []);
+  // iPhone: beim Öffnen einer Abgabe oben beginnen.
+  useEffect(() => { if (!wide) document.querySelector('main.dbz-scroll')?.scrollTo({ top: 0 }); }, [selectedId, wide]);
+  useEffect(() => { onFocusChange?.(!wide && Boolean(selectedId)); return () => onFocusChange?.(false); }, [wide, selectedId, onFocusChange]);
+
+  const classes = useMemo(() => {
+    const m = new Map();
+    (list || []).forEach((s) => s.classId && m.set(s.classId, s.className || 'Klasse'));
+    return [...m].sort((a, b) => a[1].localeCompare(b[1], 'de'));
+  }, [list]);
+  const assignments = useMemo(() => {
+    const m = new Map();
+    (list || []).filter((s) => !classId || s.classId === classId).forEach((s) => m.set(s.assignmentId, s.assignmentTitle || 'Hausaufgabe'));
+    return [...m].sort((a, b) => a[1].localeCompare(b[1], 'de'));
+  }, [list, classId]);
+
+  if (!list) return <Spinner />;
+  const openCount = list.filter(isOpen).length;
+  const groups = groupByDay(filterQueue(list, { status, classId, assignmentId, query }), order);
+  const ordered = groups.flatMap((g) => g.items);
+  const selected = ordered.find((s) => s.id === selectedId) || list.find((s) => s.id === selectedId) || null;
+  // iPad/Mac: ohne Auswahl die erste Abgabe zeigen.
+  const shown = selected || (wide ? ordered[0] : null);
+  const pos = shown ? ordered.findIndex((s) => s.id === shown.id) : -1;
+  const go = (d) => { const s = ordered[pos + d]; if (s) setSelectedId(s.id); };
+
+  const afterSave = async () => {
+    const next = nextOpen(ordered, shown.id);
+    await load();
+    if (next) setSelectedId(next.id);
+    else { setSelectedId(null); toast.push('Alle Abgaben in dieser Auswahl sind bewertet', 'success'); }
+  };
+  const hideDone = async () => {
+    const ids = ordered.filter((s) => !isOpen(s)).map((s) => s.id);
+    if (!ids.length || !window.confirm(`${ids.length} bewertete Abgabe(n) aus dieser Liste ausblenden? Bewertungen und Statistiken bleiben erhalten.`)) return;
+    try { await api.post('/review-queue/hide', { ids }); toast.push('Ausgeblendet', 'success'); setSelectedId(null); load(); }
+    catch (err) { toast.push(err.message, 'error'); }
+  };
+  const resetFilters = () => { setClassId(''); setAssignmentId(''); setQuery(''); };
+
+  const toolbar = (
+    <div className="space-y-2.5">
+      <Segmented className="w-full" options={[['open', 'Offen', openCount], ['done', 'Bewertet'], ['all', 'Alle']]} value={status} onChange={(v) => { setStatus(v); setSelectedId(null); }} />
+      <label className="relative block">
+        <Search size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-sage-muted pointer-events-none" aria-hidden="true" />
+        <input type="search" className="input pl-9" placeholder="Name oder Hausaufgabe suchen" value={query} onChange={(e) => setQuery(e.target.value)} aria-label="Suchen" />
+      </label>
+      <div className="grid grid-cols-2 gap-2">
+        {classes.length > 1 && (
+          <select className="input py-2 min-w-0" value={classId} onChange={(e) => { setClassId(e.target.value); setAssignmentId(''); }} aria-label="Klasse">
+            <option value="">Alle Klassen</option>
+            {classes.map(([id, name]) => <option key={id} value={id} data-noi18n>{name}</option>)}
+          </select>
+        )}
+        <select className="input py-2 min-w-0" value={assignmentId} onChange={(e) => setAssignmentId(e.target.value)} aria-label="Hausaufgabe">
+          <option value="">Alle Hausaufgaben</option>
+          {assignments.map(([id, title]) => <option key={id} value={id}>{title}</option>)}
+        </select>
+        <select className={`input py-2 min-w-0 ${classes.length > 1 ? 'col-span-2' : ''}`} value={order} onChange={(e) => setOrder(e.target.value)} aria-label="Reihenfolge">
+          <option value="oldest">Älteste zuerst</option>
+          <option value="newest">Neueste zuerst</option>
+        </select>
+      </div>
+    </div>
+  );
+
+  const listPane = (
+    <div className="space-y-3">
+      {toolbar}
+      {ordered.length === 0 ? (
+        <Card>
+          <EmptyState icon={InboxIcon} title={status === 'open' ? 'Nichts zu bewerten' : 'Keine Abgaben'}
+            text={classId || assignmentId || query ? 'In dieser Auswahl gibt es keine Abgaben.' : status === 'open' ? 'Alle Abgaben sind bewertet.' : 'Hier erscheinen bewertete Abgaben.'}
+            action={classId || assignmentId || query ? <Button size="sm" variant="ghost" onClick={resetFilters}>Filter zurücksetzen</Button> : null} />
+        </Card>
+      ) : (
+        <div className="bg-card border border-line/70 rounded-2xl shadow-card overflow-hidden">
+          {groups.map((g) => (
+            <section key={g.key} aria-label={g.key === 'ohne-datum' ? 'Ohne Datum' : dayLabel(g.key)}>
+              <h3 className="sticky top-0 z-[1] flex items-baseline justify-between px-4 py-1.5 bg-subtle/95 backdrop-blur border-b border-line/60 text-footnote font-semibold text-sage">
+                <span>{g.key === 'ohne-datum' ? 'Ohne Datum' : dayLabel(g.key)}</span>
+                <span className="text-caption font-normal text-sage-muted tabular-nums">{g.items.length}</span>
+              </h3>
+              <ul className="divide-y divide-line/60">
+                {g.items.map((s) => <InboxRow key={s.id} s={s} active={shown?.id === s.id} onOpen={() => setSelectedId(s.id)} />)}
+              </ul>
+            </section>
+          ))}
         </div>
       )}
+      {status !== 'open' && ordered.some((s) => !isOpen(s)) && (
+        <Button size="sm" variant="ghost" onClick={hideDone}><EyeOff size={15} /> Bewertete aus der Liste ausblenden</Button>
+      )}
+    </div>
+  );
+
+  const detail = shown ? (
+    <Detail key={shown.id} sub={shown} pos={pos} total={ordered.length} onPrev={() => go(-1)} onNext={() => go(1)}
+      onBack={wide ? null : () => setSelectedId(null)} onSaved={afterSave} hasNext={Boolean(nextOpen(ordered, shown.id))} />
+  ) : null;
+
+  if (!wide) return selected ? detail : listPane;
+  return (
+    <div className="grid grid-cols-[minmax(18rem,22rem)_minmax(0,1fr)] xl:grid-cols-[minmax(20rem,25rem)_minmax(0,1fr)] gap-4 items-start">
+      <div className="sticky top-0 max-h-[calc(100dvh-8rem)] overflow-y-auto overscroll-contain pr-1 -mr-1">{listPane}</div>
+      <div className="min-w-0">{detail || <Card><EmptyState icon={InboxIcon} title="Keine Abgabe gewählt" text="Wähle links eine Abgabe aus." /></Card>}</div>
+    </div>
+  );
+}
+
+function InboxRow({ s, active, onOpen }) {
+  const audios = audioCount(s);
+  const late = isLate(s);
+  return (
+    <li>
+      <button type="button" onClick={onOpen} aria-current={active ? 'true' : undefined}
+        className={`w-full text-left px-4 py-3 flex items-start gap-3 transition-colors active:bg-hover ${active ? 'bg-mint/[0.09] dark:bg-mint/[0.12]' : 'hover:bg-hover/60'}`}>
+        <span className={`mt-1.5 h-2 w-2 rounded-full shrink-0 ${isOpen(s) ? 'bg-mint' : 'bg-transparent'}`} aria-hidden="true" />
+        <span className="min-w-0 flex-1">
+          <span className="flex items-baseline justify-between gap-2">
+            <span className={`truncate text-body ${isOpen(s) ? 'font-semibold text-ivory' : 'font-medium text-sage'}`} data-noi18n>{s.studentName}</span>
+            <span className="text-caption text-sage-muted tabular-nums shrink-0">{timeOf(s.submittedAt)}</span>
+          </span>
+          <span className="block truncate text-footnote text-sage" data-noi18n>{s.assignmentTitle}</span>
+          <span className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-caption text-sage-muted">
+            <span data-noi18n>{s.className}</span>
+            {audios > 0 && <span className="inline-flex items-center gap-0.5"><Mic size={12} aria-hidden="true" />{audios}</span>}
+            {late && <span className="inline-flex items-center gap-0.5 text-status-late"><Clock size={12} aria-hidden="true" />verspätet</span>}
+            {!isOpen(s) && <StatusBadge status={s.status} />}
+          </span>
+        </span>
+      </button>
+    </li>
+  );
+}
+
+function Detail({ sub, pos, total, onPrev, onNext, onBack, onSaved, hasNext }) {
+  const late = isLate(sub);
+  const r = sub.review;
+  return (
+    <Card className="p-0 overflow-hidden">
+      <div className="flex items-center justify-between gap-2 px-3 py-2 border-b border-line/60 bg-subtle/40">
+        {onBack ? (
+          <button type="button" onClick={onBack} className="inline-flex items-center gap-0.5 min-h-11 pr-2 text-subhead font-medium text-mint-light dark:text-mint">
+            <ChevronLeft size={20} aria-hidden="true" /> Abgaben
+          </button>
+        ) : <span className="px-1 text-footnote text-sage-muted tabular-nums">{pos + 1} von {total}</span>}
+        <div className="flex items-center gap-1">
+          {onBack && <span className="text-footnote text-sage-muted tabular-nums mr-1">{pos + 1} von {total}</span>}
+          <button type="button" onClick={onPrev} disabled={pos <= 0} aria-label="Vorherige Abgabe" className="grid place-items-center h-11 w-11 rounded-full text-mint-light dark:text-mint hover:bg-hover disabled:opacity-30"><ChevronUp size={20} /></button>
+          <button type="button" onClick={onNext} disabled={pos < 0 || pos >= total - 1} aria-label="Nächste Abgabe" className="grid place-items-center h-11 w-11 rounded-full text-mint-light dark:text-mint hover:bg-hover disabled:opacity-30"><ChevronDown size={20} /></button>
+        </div>
+      </div>
+      <div className="p-4 sm:p-5 space-y-4">
+        <header className="space-y-1">
+          <h2 className="text-title2 font-semibold text-ivory leading-tight" data-noi18n>{sub.studentName}</h2>
+          <p className="text-subhead text-sage"><span data-noi18n>{sub.assignmentTitle}</span> · <span data-noi18n>{sub.className}</span></p>
+          <p className="text-footnote text-sage-muted flex flex-wrap items-center gap-x-2">
+            <span>Abgegeben {longDate(sub.submittedAt)}</span>
+            {late && <span className="inline-flex items-center gap-1 rounded-full bg-status-late/12 text-status-late px-2 py-0.5 text-caption font-semibold"><Clock size={12} aria-hidden="true" />nach der Frist</span>}
+            {!isOpen(sub) && <StatusBadge status={sub.status} />}
+          </p>
+          <SameDayWarning sameDay={sub.sameDay} />
+        </header>
+        <div className="space-y-3"><SubmissionContent sub={sub} /></div>
+        {r && (
+          <div className="rounded-xl bg-subtle/50 border border-line/60 p-3 text-footnote text-sage space-y-1">
+            <div className="font-semibold text-ivory">Bisherige Bewertung{r.gradeLabel ? `: ${r.gradeLabel}` : ''}</div>
+            {r.feedbackText && <p className="whitespace-pre-line" data-noi18n>{r.feedbackText}</p>}
+          </div>
+        )}
+        <div className="border-t border-line/60 pt-4">
+          <h3 className="text-headline font-semibold text-ivory mb-3">{r ? 'Neu bewerten' : 'Bewerten'}</h3>
+          <ReviewForm sub={sub} onSaved={onSaved} saveLabel={hasNext ? 'Speichern und weiter' : 'Speichern'} />
+        </div>
+      </div>
     </Card>
   );
 }
