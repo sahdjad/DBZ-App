@@ -1,6 +1,8 @@
 {
 "_comment": "Deutsch -> Französisch (gleiche Schlüssel wie en.json).",
 "words": {
+"Abwesenheit gemeldet – wartet auf deine Entscheidung": "Absence signalée – en attente de ta décision",
+"Check-in ist offen": "L’enregistrement est ouvert",
 "Chat öffnen": "Ouvrir la discussion",
 "Als gelesen markieren": "Marquer comme lu",
 "Kopiert": "Copié",
@@ -2496,6 +2498,9 @@
 "Audio": "Audio"
 },
 "patterns": [
+["„{}“ abgegeben", "« {1} » rendu"],
+["Prüfung „{}“ abgegeben", "Examen « {1} » rendu"],
+["Hifz-Aufnahme: {}", "Enregistrement hifz : {1}"],
 ["Vorschau: {}", "Aperçu : {1}"],
 ["Reaktion {}", "Réaction {1}"],
 ["Noch nicht abgegeben ({})", "Pas encore rendu ({1})"],

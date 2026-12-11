@@ -1,6 +1,8 @@
 {
 "_comment": "Deutsch -> Englisch. Schlüssel = deutscher Originaltext (exakt, ohne Rand-Leerzeichen). patterns: {} = Platzhalter, {1},{2} im Englischen.",
 "words": {
+"Abwesenheit gemeldet – wartet auf deine Entscheidung": "Absence reported – waiting for your decision",
+"Check-in ist offen": "Check-in is open",
 "Chat öffnen": "Open chat",
 "Als gelesen markieren": "Mark as read",
 "Kopiert": "Copied",
@@ -2495,6 +2497,9 @@
 "Weiße Tage": "White Days"
 },
 "patterns": [
+["„{}“ abgegeben", "“{1}” submitted"],
+["Prüfung „{}“ abgegeben", "Exam “{1}” submitted"],
+["Hifz-Aufnahme: {}", "Hifz recording: {1}"],
 ["Vorschau: {}", "Preview: {1}"],
 ["Reaktion {}", "Reaction {1}"],
 ["Noch nicht abgegeben ({})", "Not yet submitted ({1})"],

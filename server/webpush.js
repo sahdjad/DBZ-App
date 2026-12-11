@@ -197,7 +197,8 @@ export async function pushToUser(userId, payload) {
     const lang = db.all('users').find((u) => u.id === s.userId)?.lang || target?.lang;
     const local = { ...payload, title: translateFor(lang, payload.title), body: translateFor(lang, payload.body) };
     const body = other
-      ? { ...local, title: `${translateFor(lang, ROLE_LABELS[target?.role]) || 'DBZ'}: ${local.title}`, as: userId }
+      // Überschrift bleibt „wer“, die Rolle steht klein vor dem Text.
+      ? { ...local, body: `${translateFor(lang, ROLE_LABELS[target?.role]) || 'DBZ'} · ${local.body || ''}`.replace(/ · $/, ''), as: userId }
       : local;
     try {
       const res = await sendPush(s, body);
