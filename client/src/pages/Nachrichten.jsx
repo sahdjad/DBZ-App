@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useParams, useNavigate } from 'react-router-dom';
-import { MessagesSquare, Plus, Send, ArrowLeft, Paperclip, Mic, Square, X, SmilePlus, FileText, Undo2, CheckCheck, Check, Trash2, ListChecks, Megaphone, Users, Inbox, Search, Copy, MessageCircle } from 'lucide-react';
+import { MessagesSquare, Plus, Send, ArrowLeft, ChevronLeft, Paperclip, Mic, Square, X, SmilePlus, FileText, Undo2, CheckCheck, Check, Trash2, ListChecks, Megaphone, Users, Inbox, Search, Copy, MessageCircle } from 'lucide-react';
 import AppLayout from '../components/AppLayout.jsx';
 import { api, peek } from '../lib/api.js';
 import { useAuth } from '../lib/AuthContext.jsx';
@@ -523,6 +523,8 @@ function Attachment({ threadId, m }) {
 }
 
 function ThreadView({ id, onBack }) {
+  const phone = usePhone();
+  const vv = useVisualViewport();
   const toast = useToast();
   const { user } = useAuth();
   const canRecall = RECALL_ROLES.includes(user?.role);
@@ -538,7 +540,14 @@ function ThreadView({ id, onBack }) {
     return () => clearInterval(t);
     // eslint-disable-next-line
   }, [id]);
-  useEffect(() => { bottomRef.current?.scrollIntoView({ behavior: scrollBehavior() }); }, [data?.messages?.length]);
+  // Immer zur neuesten Nachricht – auch wenn die Tastatur aufgeht (nur der
+  // Nachrichtenbereich scrollt, nie die ganze Seite).
+  const listRef = useRef(null);
+  useEffect(() => {
+    const el = listRef.current;
+    if (el) el.scrollTo({ top: el.scrollHeight, behavior: scrollBehavior() });
+  }, [data?.messages?.length]);
+  useEffect(() => { const el = listRef.current; if (el) el.scrollTop = el.scrollHeight; }, [vv.height]);
 
   const send = async ({ body, file }) => {
     if (file) {
@@ -576,28 +585,43 @@ function ThreadView({ id, onBack }) {
   const meId = data.meId;
   // Namen über Nachrichten: in Gruppen und wenn auf der anderen Seite mehrere schreiben.
   const otherSenders = new Set(data.messages.filter((m) => m.senderId !== meId).map((m) => m.senderId));
-  const showNames = data.group || otherSenders.size > 1;
+  // Namen/Avatare nur, wenn auf der anderen Seite mehrere Personen schreiben
+  // (z. B. Kollegin und Schüler) – im Gespräch mit einer Person wie bei WhatsApp ohne.
+  const showNames = otherSenders.size > 1;
   const items = layoutMessages(data.messages, meId);
   const ROLE = { staff: 'Lehrkraft', student: 'Schüler', parent: 'Eltern' };
 
   return (
-    <Card className="flex flex-col overflow-hidden p-0" style={{ height: 'calc(100dvh - var(--dbz-tabbar-h, 0px) - env(safe-area-inset-top) - 7.5rem)', minHeight: 380 }}>
-      <div className="flex items-center gap-3 px-3 py-2.5 border-b border-line/60 bg-card/90 backdrop-blur">
-        <button onClick={onBack} className="md:hidden grid place-items-center h-11 w-9 -ml-1 text-mint-light dark:text-mint" aria-label="Zurück zur Übersicht"><ArrowLeft size={22} /></button>
-        <Avatar name={data.otherName} size={38} />
-        <div className="min-w-0">
-          <div className="text-body font-semibold text-ivory truncate" data-noi18n>{data.otherName}</div>
-          <div className="text-caption text-sage-muted truncate">
-            {'lastSeenAt' in data ? `zuletzt online: ${lastSeenLabel(data.lastSeenAt)} · ` : ''}{data.subtitle}
+    <ChatFrame phone={phone} vv={vv}>
+      {phone ? (
+        // iPhone: eigene Kopfzeile wie in Messenger-Apps (ganzer Bildschirm).
+        <div className="nav-surface shrink-0 flex items-center gap-2 pl-1 pr-3 pb-1.5" style={{ paddingTop: 'max(env(safe-area-inset-top), 0.5rem)' }}>
+          <button onClick={onBack} className="grid place-items-center h-11 w-10 text-ivory active:opacity-50" aria-label="Zurück zur Übersicht"><ChevronLeft size={28} strokeWidth={2.2} /></button>
+          <Avatar name={data.otherName} size={36} light />
+          <div className="min-w-0 flex-1">
+            <div className="text-body font-semibold text-ivory truncate" data-noi18n>{data.otherName}</div>
+            <div className="text-caption text-ivory/70 truncate">
+              {'lastSeenAt' in data ? `zuletzt online: ${lastSeenLabel(data.lastSeenAt)}` : data.subtitle}
+            </div>
           </div>
         </div>
-      </div>
+      ) : (
+        <div className="flex items-center gap-3 px-3 py-2.5 border-b border-line/60 bg-card/90 backdrop-blur">
+          <Avatar name={data.otherName} size={38} />
+          <div className="min-w-0">
+            <div className="text-body font-semibold text-ivory truncate" data-noi18n>{data.otherName}</div>
+            <div className="text-caption text-sage-muted truncate">
+              {'lastSeenAt' in data ? `zuletzt online: ${lastSeenLabel(data.lastSeenAt)} · ` : ''}{data.subtitle}
+            </div>
+          </div>
+        </div>
+      )}
 
-      <div className="chat-surface flex-1 overflow-y-auto overscroll-contain px-3 sm:px-4 py-3">
+      <div ref={listRef} className="chat-surface flex-1 min-h-0 overflow-y-auto overscroll-contain px-3 sm:px-4 py-3">
         {items.map((it) => {
           if (it.type === 'day') {
             return (
-              <div key={`d${it.key}`} className="sticky top-1 z-[1] flex justify-center my-3">
+              <div key={`d${it.key}`} className="flex justify-center my-3">
                 <span className="rounded-full bg-card/90 dark:bg-elevated/90 backdrop-blur px-3 py-1 text-caption font-medium text-sage shadow-sm ring-1 ring-line/50">{dayLabel(it.key)}</span>
               </div>
             );
@@ -672,9 +696,58 @@ function ThreadView({ id, onBack }) {
         );
       })()}
 
-      <Composer onSend={send} />
+      <div className={phone ? 'shrink-0 bg-card dark:bg-elevated pb-[env(safe-area-inset-bottom)]' : 'shrink-0'}><Composer onSend={send} /></div>
+    </ChatFrame>
+  );
+}
+
+// iPhone: Chat über den ganzen Bildschirm (ohne App-Kopf und Tab-Leiste), Höhe
+// folgt der sichtbaren Fläche – geht die Tastatur auf, bleibt das Eingabefeld
+// direkt darüber. iPad/Mac: als Karte neben der Liste.
+function ChatFrame({ phone, vv, children }) {
+  if (phone) {
+    return createPortal(
+      <div className="fixed inset-x-0 z-[60] flex flex-col bg-bg" style={{ top: vv.top, height: vv.height }} role="region" aria-label="Chat">
+        {children}
+      </div>,
+      document.body,
+    );
+  }
+  return (
+    <Card className="flex flex-col overflow-hidden p-0" style={{ height: 'calc(100dvh - var(--dbz-tabbar-h, 0px) - env(safe-area-inset-top) - 7.5rem)', minHeight: 380 }}>
+      {children}
     </Card>
   );
+}
+
+const PHONE_Q = '(max-width: 767px)';
+function usePhone() {
+  const [phone, setPhone] = useState(() => typeof window !== 'undefined' && window.matchMedia?.(PHONE_Q).matches);
+  useEffect(() => {
+    const m = window.matchMedia?.(PHONE_Q);
+    if (!m) return undefined;
+    const on = () => setPhone(m.matches);
+    m.addEventListener?.('change', on);
+    return () => m.removeEventListener?.('change', on);
+  }, []);
+  return phone;
+}
+// Sichtbare Fläche (ohne Tastatur) – für iOS, wo die Tastatur die Seite nur überdeckt.
+function useVisualViewport() {
+  const read = () => {
+    const v = typeof window !== 'undefined' ? window.visualViewport : null;
+    return v ? { top: v.offsetTop, height: v.height } : { top: 0, height: typeof window !== 'undefined' ? window.innerHeight : 0 };
+  };
+  const [box, setBox] = useState(read);
+  useEffect(() => {
+    const v = window.visualViewport;
+    const on = () => setBox(read());
+    v?.addEventListener('resize', on);
+    v?.addEventListener('scroll', on);
+    window.addEventListener('resize', on);
+    return () => { v?.removeEventListener('resize', on); v?.removeEventListener('scroll', on); window.removeEventListener('resize', on); };
+  }, []);
+  return box;
 }
 
 // Eine Sprechblase: Gedrückt halten (Handy) / Rechtsklick (Mac) öffnet die
