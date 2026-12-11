@@ -2830,3 +2830,16 @@ test('Chat: Klasse in der Liste für Lehrkräfte, Rolle je Nachricht, Vorschau m
   assert.equal(full.messages.at(-1).senderRole, 'staff');
   assert.equal((await teacher('GET', '/threads')).data.threads.find((x) => x.id === t).unread, 0, 'eigene Antwort: gelesen');
 });
+
+test('Mitteilungen: Überschrift = wer, darunter was – ohne „Neue Nachricht von“', async () => {
+  const student = await loginAs('schueler@dbz.de');
+  const teacher = await loginAs('lehrer@dbz.de');
+  const t = (await student('POST', '/threads', { recipientId: 'inbox:klasse', body: 'Kurze Frage' })).data.threadId;
+  await teacher('POST', `/threads/${t}/messages`, { body: 'Gern, frag ruhig' });
+  const n = (await student('GET', '/notifications')).data.items.find((x) => x.type === 'message' && x.body === 'Gern, frag ruhig');
+  assert.ok(n, 'Mitteilung zur Antwort');
+  assert.doesNotMatch(n.title, /Neue Nachricht|from|von/);
+  assert.ok(n.title.length > 0);
+  const teacherNote = (await teacher('GET', '/notifications')).data.items.find((x) => x.type === 'message' && x.body === 'Kurze Frage');
+  assert.ok(teacherNote && !/Neue Nachricht/.test(teacherNote.title), 'Lehrkraft sieht den Namen als Überschrift');
+});

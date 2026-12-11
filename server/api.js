@@ -1333,7 +1333,7 @@ router.post('/sessions/:id/checkin-open', requireAuth, (req, res) => {
   // Schüler der Klasse benachrichtigen (außer man hat schon eingecheckt).
   const klass = findClass(s.classId);
   targetStudentsOfClass(s.classId).forEach((sid) =>
-    notify(sid, { type: 'checkin_open', level: 'info', title: 'Check-in ist offen ✅', body: `Du kannst dich jetzt für ${klass?.name || 'den Unterricht'} einchecken.`, deepLink: '/checkin' }),
+    notify(sid, { type: 'checkin_open', level: 'info', title: 'Check-in ist offen', body: `Du kannst dich jetzt für ${klass?.name || 'den Unterricht'} einchecken.`, deepLink: '/checkin' }),
   );
   res.json({ session: sessionView(s, klass, req.user) });
 });
@@ -2787,8 +2787,8 @@ router.post('/absence-requests', requireAuth, (req, res) => {
       notify(t.id, {
         type: 'absence_pending',
         level: 'warning',
-        title: 'Neue Abwesenheitsmeldung',
-        body: `${student.name} hat eine Abwesenheit gemeldet und wartet auf Entscheidung.`,
+        title: student.name,
+        body: 'Abwesenheit gemeldet – wartet auf deine Entscheidung',
         deepLink: '/entschuldigungen',
       }),
     );
@@ -3490,8 +3490,8 @@ router.post(
         notify(t.id, {
           type: 'submission_new',
           level: 'info',
-          title: 'Neue Abgabe',
-          body: `${req.user.name} hat "${a.title}" abgegeben.`,
+          title: req.user.name,
+          body: `„${a.title}“ abgegeben`,
           deepLink: '/korrektur',
         }),
       );
@@ -4517,8 +4517,8 @@ router.post('/quran-goals/:id/recording', requireAuth, requireRole(STUDENT_ROLES
     .forEach((t) => notify(t.id, {
       type: 'hifz_recording',
       level: 'info',
-      title: 'Neue Audio-Abgabe',
-      body: `${req.user.name}: ${surahByN(goal.surahFrom)?.name} – ${surahByN(goal.surahTo)?.name}`,
+      title: req.user.name,
+      body: `Hifz-Aufnahme: ${surahByN(goal.surahFrom)?.name} – ${surahByN(goal.surahTo)?.name}`,
       deepLink: '/hifz',
     }));
   res.json({ goal: goalView(goal) });
@@ -4894,7 +4894,7 @@ router.post('/exams/:id/submit', requireAuth, requireRole(STUDENT_ROLES), (req, 
   db.commit();
   db.all('users')
     .filter((u) => canManageClass(u, exam.classId) && !isAdmin(u))
-    .forEach((t) => notify(t.id, { type: 'exam_submitted', level: 'info', title: 'Prüfung abgegeben', body: `${req.user.name}: ${exam.title}`, deepLink: '/pruefungen' }));
+    .forEach((t) => notify(t.id, { type: 'exam_submitted', level: 'info', title: req.user.name, body: `Prüfung „${exam.title}“ abgegeben`, deepLink: '/pruefungen' }));
   res.json({ ok: true });
 });
 
@@ -4995,7 +4995,7 @@ router.post('/exams/:id/response', requireAuth, requireRole(STUDENT_ROLES), uplo
     db.commit();
   }
   db.all('users').filter((u) => canManageClass(u, exam.classId) && !isAdmin(u))
-    .forEach((t) => notify(t.id, { type: 'exam_submitted', level: 'info', title: 'Prüfungs-Abgabe', body: `${req.user.name}: ${exam.title}`, deepLink: '/pruefungen' }));
+    .forEach((t) => notify(t.id, { type: 'exam_submitted', level: 'info', title: req.user.name, body: `Prüfung „${exam.title}“ abgegeben`, deepLink: '/pruefungen' }));
   res.json({ ok: true });
 });
 
@@ -5709,7 +5709,7 @@ function notifyThreadMessage(t, msg, sender, only = null) {
     .forEach((id) => {
       const viewer = findUserById(id);
       const from = viewer ? senderLabel(msg, t, viewer) : boxLabel(msg.box);
-      notify(id, { type: 'message', level: 'info', title: `Neue Nachricht von ${from}`, body: msgPreview(msg).slice(0, 100), deepLink: `/nachrichten/${t.id}`, refId: msg.id, groupId: t.id });
+      notify(id, { type: 'message', level: 'info', title: from, body: msgPreview(msg).slice(0, 140), deepLink: `/nachrichten/${t.id}`, refId: msg.id, groupId: t.id });
     });
 }
 
