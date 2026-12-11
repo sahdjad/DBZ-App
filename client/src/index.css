@@ -833,3 +833,6 @@ body {
 @keyframes dbzDrawerOut { from { transform: none; } to { transform: translateX(-100%); } }
 @keyframes dbzFadeOut { from { opacity: 1; } to { opacity: 0; } }
 @media (prefers-reduced-motion: reduce) { .dbz-drawer-out, .dbz-fade-out { animation: none; } }
+/* Chat-Eingabe: ruhige Pille ohne doppelten Fokusrahmen */
+.chat-input { border-radius: 1.4rem; min-height: 2.5rem; padding-top: 0.5rem; padding-bottom: 0.5rem; }
+.chat-input:focus, .chat-input:focus-visible { box-shadow: none; --tw-ring-shadow: 0 0 #0000; outline: none; border-color: rgb(var(--c-mint) / 0.45); }
