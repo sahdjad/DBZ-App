@@ -52,6 +52,8 @@ import { api } from '../lib/api.js';
 import { Avatar, Spinner, CountBadge, useToast } from './ui.jsx';
 import PullToRefresh from './PullToRefresh.jsx';
 import { requestRefresh } from '../lib/refresh.js';
+import { springStep, springAtRest, project, clampRubber, stretch, nearestIndex } from '../lib/liquid.js';
+import { haptic } from '../lib/haptics.js';
 import { ConsentGate } from './Consent.jsx';
 import { GuideGate } from './GuideTour.jsx';
 
@@ -554,6 +556,9 @@ function MobileTabBar({ tabs, badges, pathname }) {
   // -- darauf sitzen z. B. die Seitenleiste im Qur'an, die Auswahlleiste und der
   // Aufnahme-Balken. Ab iPad ist die Leiste ausgeblendet (0).
   const navRef = useRef(null);
+  const innerRef = useRef(null);
+  const lensRef = useRef(null);
+  const navigate = useNavigate();
   useEffect(() => {
     const el = navRef.current;
     if (!el) return undefined;
@@ -573,6 +578,112 @@ function MobileTabBar({ tabs, badges, pathname }) {
   const moreBadge = badges.linkedTotal || 0;
   const activeIndex = Math.max(0, tabs.findIndex((t) => (t.to === '/mehr' ? !inTabs : section === t.to)));
   const n = tabs.length || 1;
+  const [hover, setHover] = useState(null); // Tab unter dem Finger beim Ziehen
+
+  // --- Liquid Touch: Linse folgt dem Finger, dehnt sich wie ein Tropfen, hebt
+  // sich beim Drücken an und schnappt federnd in den nächsten Tab (lib/liquid.js).
+  const st = useRef({ x: 0, v: 0, target: 0, slot: 0, scale: 1, pressScale: 1, raf: 0, drag: null, suppress: false, ready: false });
+  const reduce = typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+  const render = () => {
+    const s = st.current;
+    const lens = lensRef.current;
+    if (!lens) return;
+    const { sx, sy } = stretch(reduce ? 0 : s.v);
+    lens.style.width = `${s.slot}px`;
+    lens.style.transform = `translate3d(${s.x}px,0,0) scale(${sx * s.scale},${sy * s.scale})`;
+  };
+  const animate = (target, opts = {}) => {
+    const s = st.current;
+    cancelAnimationFrame(s.raf);
+    s.target = target;
+    if (opts.v != null) s.v = opts.v;
+    if (reduce) { s.x = target; s.v = 0; s.scale = s.pressScale; render(); return; }
+    let last = performance.now();
+    const step = (now) => {
+      const dt = Math.min(0.032, (now - last) / 1000);
+      last = now;
+      const next = springStep(s, s.target, dt, opts);
+      s.x = next.x; s.v = next.v;
+      s.scale += (s.pressScale - s.scale) * Math.min(1, dt * 16);
+      render();
+      if (springAtRest(s, s.target) && Math.abs(s.scale - s.pressScale) < 0.002) { s.x = s.target; s.v = 0; s.scale = s.pressScale; render(); return; }
+      s.raf = requestAnimationFrame(step);
+    };
+    s.raf = requestAnimationFrame(step);
+  };
+  // Breite eines Tabs messen; beim ersten Mal ohne Animation hinsetzen.
+  useEffect(() => {
+    const el = innerRef.current;
+    if (!el) return undefined;
+    const measure = () => {
+      const s = st.current;
+      s.slot = (el.clientWidth - 12) / n;
+      if (!s.drag) { s.x = activeIndex * s.slot; s.target = s.x; }
+      render();
+      s.ready = true;
+    };
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => { ro.disconnect(); cancelAnimationFrame(st.current.raf); };
+  }, [n]);
+  // Aktiver Bereich hat gewechselt (Tippen, Zurück, Link) -> federnd hingleiten.
+  useEffect(() => {
+    const s = st.current;
+    if (!s.ready || s.drag) return;
+    animate(activeIndex * s.slot);
+  }, [activeIndex]);
+
+  const fingerX = (e) => {
+    const r = innerRef.current.getBoundingClientRect();
+    return e.clientX - r.left - 6 - st.current.slot / 2;
+  };
+  const onPointerDown = (e) => {
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    const s = st.current;
+    s.drag = { x0: e.clientX, moved: false, hist: [[e.clientX, e.timeStamp]], idx: activeIndex };
+    s.pressScale = 1.12; // Tropfen hebt sich
+    animate(clampRubber(fingerX(e), 0, (n - 1) * s.slot, s.slot), { response: 0.3, damping: 0.85 });
+  };
+  const onPointerMove = (e) => {
+    const s = st.current;
+    const d = s.drag;
+    if (!d) return;
+    if (!d.moved && Math.abs(e.clientX - d.x0) > 8) {
+      d.moved = true;
+      try { e.currentTarget.setPointerCapture(e.pointerId); } catch { /* egal */ }
+    }
+    if (!d.moved) return;
+    d.hist.push([e.clientX, e.timeStamp]);
+    if (d.hist.length > 6) d.hist.shift();
+    const [x0, t0] = d.hist[0];
+    const v = ((e.clientX - x0) / Math.max(1, e.timeStamp - t0)) * 1000;
+    cancelAnimationFrame(s.raf);
+    s.x = clampRubber(fingerX(e), 0, (n - 1) * s.slot, s.slot); // 1:1 mit dem Finger
+    s.v = v;
+    s.scale = s.pressScale;
+    render();
+    const idx = nearestIndex(s.x, s.slot, n);
+    if (idx !== d.idx) { d.idx = idx; setHover(idx); haptic(); }
+  };
+  const release = (e, cancelled) => {
+    const s = st.current;
+    const d = s.drag;
+    if (!d) return;
+    s.drag = null;
+    s.pressScale = 1;
+    setHover(null);
+    if (d.moved && !cancelled) {
+      s.suppress = true; // der folgende Klick soll nicht noch einmal navigieren
+      const idx = nearestIndex(s.x + project(s.v) * 0.35, s.slot, n);
+      animate(idx * s.slot, { v: s.v });
+      if (idx !== activeIndex) { haptic(); navigate(tabs[idx].to); }
+      return;
+    }
+    // Tippen: der Link navigiert gleich; die Linse gleitet schon zum angetippten Tab.
+    animate((cancelled ? activeIndex : nearestIndex(fingerX(e), s.slot, n)) * s.slot);
+  };
+
   return (
     <nav
       ref={navRef}
@@ -580,27 +691,31 @@ function MobileTabBar({ tabs, badges, pathname }) {
       style={{ bottom: 'max(calc(env(safe-area-inset-bottom) - 0.35rem), 0.6rem)' }}
       aria-label="Bereiche"
     >
-      <div className="relative flex p-1.5">
-        {/* Gleitende Kapsel hinter dem aktiven Bereich */}
-        <span
-          aria-hidden="true"
-          className="dbz-tab-lens absolute top-1.5 bottom-1.5 rounded-[1.5rem]"
-          style={{ left: `calc(0.375rem + (100% - 0.75rem) * ${activeIndex} / ${n})`, width: `calc((100% - 0.75rem) / ${n})` }}
-        />
+      <div
+        ref={innerRef}
+        className="relative flex p-1.5 touch-none"
+        onPointerDown={onPointerDown}
+        onPointerMove={onPointerMove}
+        onPointerUp={(e) => release(e, false)}
+        onPointerCancel={(e) => release(e, true)}
+      >
+        <span ref={lensRef} aria-hidden="true" className="dbz-tab-lens absolute left-1.5 top-1.5 bottom-1.5 rounded-[1.5rem] origin-center will-change-transform" />
         {tabs.map(({ to, label, icon: Icon }, i) => {
-          const active = i === activeIndex;
+          const active = hover != null ? i === hover : i === activeIndex;
           const count = to === '/mehr' ? moreBadge : badgeFor(to, badges);
           return (
             <NavLink
               key={to}
               to={to}
-              aria-current={active ? 'page' : undefined}
+              draggable={false}
+              onClick={(e) => { if (st.current.suppress) { e.preventDefault(); st.current.suppress = false; } }}
+              aria-current={i === activeIndex ? 'page' : undefined}
               className={[
-                'dbz-tab group relative z-[1] flex-1 min-w-0 flex flex-col items-center gap-[3px] pt-[7px] pb-[6px] rounded-[1.5rem]',
-                active ? 'text-mint-light dark:text-mint' : 'text-[rgb(var(--tab-inactive))]',
+                'dbz-tab relative z-[1] flex-1 min-w-0 flex flex-col items-center gap-[3px] pt-[7px] pb-[6px] rounded-[1.5rem] transition-colors duration-200',
+                active ? 'text-mint dark:text-mint' : 'text-[rgb(var(--tab-inactive))]',
               ].join(' ')}
             >
-              <span className="relative transition-transform duration-200 ease-[cubic-bezier(.32,.72,0,1)] group-active:scale-[0.86]">
+              <span className={`relative transition-transform duration-300 ease-[cubic-bezier(.32,.72,0,1)] ${hover === i ? 'scale-[1.15]' : ''}`}>
                 <Icon size={24} strokeWidth={active ? 2.1 : 1.75} fill={active ? 'currentColor' : 'none'} fillOpacity={active ? 0.16 : 0} aria-hidden="true" />
                 {count > 0 && (
                   <span className="dbz-tab-badge absolute -top-1.5 -right-3 min-w-[19px] h-[19px] px-[5px] grid place-items-center rounded-full bg-[#E5484D] text-white text-[10.5px] font-semibold tabular-nums">
