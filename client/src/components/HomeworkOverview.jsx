@@ -3,10 +3,12 @@
 // orange = weniger als die Hälfte, gelb = mindestens die Hälfte, grün = alles;
 // lib/homeworkProgress.js). Antippen klappt die Abgaben (Audios, Text,
 // Bewerten) des Schülers auf.
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { ChevronLeft, ChevronRight, ChevronDown, ChevronUp, AlertTriangle, CheckCircle2, ClipboardCheck } from 'lucide-react';
 import { api } from '../lib/api.js';
-import { Card, Spinner, EmptyState } from './ui.jsx';
+import { Card, Spinner, EmptyState, Button, useBackToClose } from './ui.jsx';
+import { buildMonths, weekNumbers, schoolYearStart, mondayOfKey, isoWeek } from '../lib/weekPicker.js';
 import { homeworkTone, TONE } from '../lib/homeworkProgress.js';
 
 const addDays = (key, n) => { const d = new Date(`${key}T12:00:00`); d.setDate(d.getDate() + n); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
@@ -34,6 +36,7 @@ export default function HomeworkOverview({ renderSubmission }) {
   const [error, setError] = useState('');
   const [openId, setOpenId] = useState(null);
   const [onlyMissing, setOnlyMissing] = useState(false);
+  const [picking, setPicking] = useState(false);
 
   const load = () => {
     const q = new URLSearchParams();
@@ -49,6 +52,7 @@ export default function HomeworkOverview({ renderSubmission }) {
   const titles = Object.fromEntries(data.assignments.map((a) => [a.id, a.title]));
   const isThisWeek = new Date(`${data.weekStart}T00:00:00`) <= new Date() && new Date() < new Date(`${addDays(data.weekEnd, 1)}T00:00:00`);
 
+  const weekNo = weekNumbers(data.weeks || []);
   const students = data.students.filter((st) => !onlyMissing || st.missed > 0);
   const chip = (it) => {
     const m = CHIP[it.state] || CHIP.open;
@@ -66,12 +70,22 @@ export default function HomeworkOverview({ renderSubmission }) {
         ) : <div className="text-title3 font-semibold text-ivory" data-noi18n>{data.classes[0]?.name}</div>}
         <div className="flex items-center gap-0.5 rounded-full bg-card border border-line/70 shadow-card p-0.5">
           <button type="button" aria-label="Vorige Woche" onClick={() => { setWeek(addDays(data.weekStart, -7)); setOpenId(null); }} className="grid place-items-center h-9 w-9 rounded-full hover:bg-hover text-mint-light dark:text-mint"><ChevronLeft size={18} /></button>
-          <button type="button" onClick={() => { setWeek(''); setOpenId(null); }} className="text-subhead font-medium text-ivory px-2 min-w-[10rem] min-h-11 text-center" title="Zur aktuellen Woche">
-            {isThisWeek ? 'Diese Woche' : 'Woche'} · {fmtDay(data.weekStart)}–{fmtDay(data.weekEnd)}
+          <button type="button" onClick={() => setPicking(true)} className="inline-flex items-center justify-center gap-1 text-subhead font-medium text-ivory px-2 min-w-[10rem] min-h-11 text-center rounded-full hover:bg-hover" aria-haspopup="dialog" title="Woche wählen">
+            {isThisWeek ? 'Diese Woche' : `Woche${weekNo[data.weekStart] ? ` ${weekNo[data.weekStart]}` : ''}`} · {fmtDay(data.weekStart)}–{fmtDay(data.weekEnd)}
+            <ChevronDown size={16} className="text-sage-muted" aria-hidden="true" />
           </button>
           <button type="button" aria-label="Nächste Woche" onClick={() => { setWeek(addDays(data.weekStart, 7)); setOpenId(null); }} className="grid place-items-center h-9 w-9 rounded-full hover:bg-hover text-mint-light dark:text-mint"><ChevronRight size={18} /></button>
         </div>
       </div>
+
+      {picking && (
+        <WeekPickerSheet
+          selected={data.weekStart}
+          weeks={data.weeks || []}
+          onPick={(start) => { setWeek(start); setOpenId(null); setPicking(false); }}
+          onClose={() => setPicking(false)}
+        />
+      )}
 
       {data.assignments.length === 0 ? (
         <Card><EmptyState icon={ClipboardCheck} title="Keine Hausaufgaben" text="In dieser Woche sind keine Hausaufgaben fällig." /></Card>
@@ -213,5 +227,74 @@ function Stat({ label, value, hint, tone }) {
       <div className="text-footnote font-medium text-sage mt-1.5">{label}</div>
       <div className="text-caption text-sage-muted leading-tight">{hint}</div>
     </div>
+  );
+}
+
+// Wochenwahl als Kalender: alle Monate seit Schuljahresbeginn, jede Zeile ist
+// eine Woche (Mo–So). Wochen mit Hausaufgaben sind markiert und als „Woche 1,
+// 2, …“ gezählt; ein Tippen auf die Zeile öffnet die Woche.
+const MONTHS = ['Januar', 'Februar', 'März', 'April', 'Mai', 'Juni', 'Juli', 'August', 'September', 'Oktober', 'November', 'Dezember'];
+function todayKey() { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; }
+function WeekPickerSheet({ selected, weeks, onPick, onClose }) {
+  useBackToClose(true, onClose);
+  const today = todayKey();
+  const thisWeek = mondayOfKey(today);
+  const counts = Object.fromEntries(weeks.map((w) => [w.start, w.count]));
+  const numbers = weekNumbers(weeks);
+  const firstHw = weeks[0]?.start;
+  const from = [schoolYearStart(selected), firstHw].filter(Boolean).sort()[0].slice(0, 8) + '01';
+  const lastHw = weeks[weeks.length - 1]?.start;
+  const to = [today, selected, lastHw].filter(Boolean).sort().at(-1);
+  const months = buildMonths(from, to, counts);
+  const listRef = useRef(null);
+  useEffect(() => {
+    const el = listRef.current?.querySelector('[data-selected="true"]');
+    if (el) el.scrollIntoView({ block: 'center' });
+  }, []);
+  return createPortal(
+    <div className="fixed inset-0 z-[90] flex items-end sm:items-center justify-center sm:p-3" role="dialog" aria-modal="true" aria-label="Woche wählen">
+      <div className="dbz-backdrop absolute inset-0 bg-black/40" onClick={onClose} />
+      <div className="dbz-sheet relative flex w-full max-w-md flex-col rounded-t-3xl sm:rounded-3xl bg-card dark:bg-elevated shadow-float max-h-[85svh]" style={{ paddingBottom: 'env(safe-area-inset-bottom)' }}>
+        <div className="flex items-center gap-2 px-5 pt-4 pb-2">
+          <h3 className="flex-1 text-title3 text-ivory">Woche wählen</h3>
+          <Button size="sm" variant="outline" onClick={() => onPick(thisWeek)}>Diese Woche</Button>
+          <Button size="sm" variant="ghost" onClick={onClose}>Fertig</Button>
+        </div>
+        <div className="grid grid-cols-[2.6rem_repeat(7,1fr)_3.2rem] px-4 pb-1 text-caption font-semibold text-sage-muted text-center">
+          <span>KW</span>{['Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa', 'So'].map((d) => <span key={d}>{d}</span>)}<span />
+        </div>
+        <div ref={listRef} className="overflow-y-auto dbz-scroll px-3 pb-4">
+          {months.map((m) => (
+            <section key={m.key} className="mt-3">
+              <h4 className="px-2 pb-1 text-subhead font-semibold text-ivory">{MONTHS[m.month - 1]} {m.year}</h4>
+              {m.weeks.map((w) => {
+                const isSel = w.start === selected;
+                const has = w.count > 0;
+                return (
+                  <button
+                    key={w.start}
+                    type="button"
+                    data-selected={isSel}
+                    onClick={() => onPick(w.start)}
+                    aria-label={`Kalenderwoche ${w.kw}${numbers[w.start] ? `, Woche ${numbers[w.start]}` : ''}${has ? `, ${w.count} Hausaufgabe(n)` : ''}`}
+                    className={`grid w-full grid-cols-[2.6rem_repeat(7,1fr)_3.2rem] items-center rounded-2xl px-1 py-1.5 text-center transition active:scale-[0.98] ${isSel ? 'bg-mint/15 ring-1 ring-mint/40' : 'hover:bg-hover'}`}
+                  >
+                    <span className="text-caption text-sage-muted tabular-nums">{isoWeek(w.start)}</span>
+                    {w.days.map((d) => (
+                      <span key={d.key} className={`text-subhead tabular-nums ${d.inMonth ? (has ? 'text-ivory font-medium' : 'text-sage') : 'text-sage-muted/40'} ${d.key === today ? 'font-bold text-mint-light dark:text-mint' : ''}`}>{d.day}</span>
+                    ))}
+                    <span className="flex justify-end pr-1">
+                      {has && <span className="rounded-full bg-mint/15 px-2 py-0.5 text-caption font-semibold text-mint-light dark:text-mint tabular-nums" title={`${w.count} Hausaufgabe(n)`}>W{numbers[w.start]}</span>}
+                      {!has && w.start === thisWeek && <span className="text-caption text-sage-muted">heute</span>}
+                    </span>
+                  </button>
+                );
+              })}
+            </section>
+          ))}
+        </div>
+      </div>
+    </div>,
+    document.body,
   );
 }

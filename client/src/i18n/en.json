@@ -1,6 +1,8 @@
 {
 "_comment": "Deutsch -> Englisch. Schlüssel = deutscher Originaltext (exakt, ohne Rand-Leerzeichen). patterns: {} = Platzhalter, {1},{2} im Englischen.",
 "words": {
+"Woche wählen": "Choose week",
+"heute": "today",
 "Umzug nach Cloudflare R2": "Move to Cloudflare R2",
 "Noch nicht eingerichtet. Sobald die R2-Zugangsdaten bei Render eingetragen sind, landen neue Dateien automatisch in R2 (10 GB kostenlos). Danach hier die alten Dateien umziehen.": "Not set up yet. As soon as the R2 credentials are entered on Render, new files go to R2 automatically (10 GB free). Then move the old files here.",
 "Neue Dateien landen bereits in R2. Schritt 1 kopiert die alten Dateien aus Supabase nach R2 und prüft jede einzelne – es wird nichts gelöscht. Erst Schritt 2 gibt den Platz in Supabase frei, und nur für Dateien, die sicher in R2 liegen.": "New files already go to R2. Step 1 copies the old files from Supabase to R2 and checks each one – nothing is deleted. Only step 2 frees the space in Supabase, and only for files that are safely in R2.",

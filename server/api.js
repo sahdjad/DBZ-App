@@ -3632,7 +3632,7 @@ router.get('/homework-overview', requireAuth, requireRole(CLASS_MANAGERS), (req,
   const weekStart = mondayOf(ref);
   const weekEnd = addDays(weekStart, 6);
   const base = { classes: classes.map((c) => ({ id: c.id, name: c.name })), classId: classId || null, weekStart, weekEnd };
-  if (!classId) return res.json({ ...base, assignments: [], students: [], summary: null });
+  if (!classId) return res.json({ ...base, weeks: [], assignments: [], students: [], summary: null });
 
   const weekOf = (a) => mondayOf(localDateKey(new Date(a.dueAt || a.createdAt || Date.now())));
   const assignments = db.all('assignments')
@@ -3668,8 +3668,12 @@ router.get('/homework-overview', requireAuth, requireRole(CLASS_MANAGERS), (req,
         sameDay: items.some((i) => i.submission?.sameDay?.length),
       };
     });
+  // Alle Wochen dieser Klasse mit Hausaufgaben (für die Wochenwahl als Kalender).
+  const weekCounts = {};
+  for (const a of db.all('assignments')) if (a.classId === classId && !a.archived) { const w = weekOf(a); weekCounts[w] = (weekCounts[w] || 0) + 1; }
   res.json({
     ...base,
+    weeks: Object.entries(weekCounts).sort(([x], [y]) => x.localeCompare(y)).map(([start, count]) => ({ start, count })),
     assignments: assignments.map((a) => ({ id: a.id, title: a.title, type: a.type, dueAt: a.dueAt || null })),
     students,
     summary: {
