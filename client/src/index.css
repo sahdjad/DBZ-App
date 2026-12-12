@@ -53,6 +53,7 @@
   --shadow-float: 0 12px 32px -8px rgb(23 35 30 / 0.18), 0 2px 6px rgb(23 35 30 / 0.06);
   --header-bg: 7 56 46;
   --tabbar-bg: 250 250 247;
+  --tab-inactive: 112 124 119;
   color-scheme: light;
 }
 
@@ -86,6 +87,7 @@
   --shadow-float: 0 18px 44px -10px rgb(0 0 0 / 0.65), 0 0 0 1px rgb(255 255 255 / 0.04);
   --header-bg: 12 34 27;
   --tabbar-bg: 17 26 22;
+  --tab-inactive: 140 155 149;
   color-scheme: dark;
 }
 
@@ -855,3 +857,23 @@ body {
 @media (min-width: 1600px) {
   html { font-size: calc(var(--text-scale) * 112.5%); }
 }
+
+/* Schwebende Glas-Tab-Leiste (Handy). Material: durchscheinend mit Unschärfe,
+   heller Rand oben wie Licht auf Glas; die Kapsel gleitet zum aktiven Bereich. */
+.dbz-tabbar {
+  background: rgb(var(--tabbar-bg) / 0.72);
+  -webkit-backdrop-filter: blur(24px) saturate(180%);
+  backdrop-filter: blur(24px) saturate(180%);
+  border: 0.5px solid rgb(255 255 255 / 0.55);
+  box-shadow: 0 1px 1px rgb(0 0 0 / 0.04), 0 10px 30px rgb(7 56 46 / 0.14), inset 0 1px 0 rgb(255 255 255 / 0.5);
+}
+.dark .dbz-tabbar { border-color: rgb(255 255 255 / 0.09); box-shadow: 0 10px 30px rgb(0 0 0 / 0.45), inset 0 1px 0 rgb(255 255 255 / 0.06); }
+.dbz-tab-lens {
+  background: rgb(var(--c-mint) / 0.13);
+  box-shadow: inset 0 0 0 0.5px rgb(var(--c-mint) / 0.18);
+  transition: left 0.5s cubic-bezier(0.32, 0.72, 0, 1);
+}
+.dbz-tab-badge { box-shadow: 0 0 0 2px rgb(var(--tabbar-bg)); }
+.dbz-tab { -webkit-tap-highlight-color: transparent; -webkit-touch-callout: none; user-select: none; }
+@media (prefers-reduced-motion: reduce) { .dbz-tab-lens { transition: none; } }
+@media (prefers-reduced-transparency: reduce) { .dbz-tabbar { background: rgb(var(--tabbar-bg)); -webkit-backdrop-filter: none; backdrop-filter: none; } }

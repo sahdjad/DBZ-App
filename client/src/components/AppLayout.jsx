@@ -4,7 +4,8 @@ import { startUpdateWatcher, applyUpdate } from '../lib/update.js';
 import { attachScrollFeel } from '../lib/scroll.js';
 import { getPushState, enablePush, iosNeedsInstall } from '../lib/push.js';
 import {
-  LayoutDashboard,
+  House,
+  CircleEllipsis,
   BookOpen,
   QrCode,
   CalendarCheck,
@@ -37,7 +38,6 @@ import {
   LifeBuoy,
   ChevronLeft,
   ChevronRight,
-  LayoutGrid,
   Settings,
   ScrollText,
   Trophy,
@@ -57,7 +57,7 @@ import { GuideGate } from './GuideTour.jsx';
 
 // Rollen-abhängige Navigation (docs/INFORMATION_ARCHITECTURE.md).
 const ITEMS = {
-  dashboard: { to: '/dashboard', label: 'Start', icon: LayoutDashboard },
+  dashboard: { to: '/dashboard', label: 'Start', icon: House },
   ankuendigungen: { to: '/ankuendigungen', label: 'Ankündigungen', icon: Megaphone },
   nachrichten: { to: '/nachrichten', label: 'Nachrichten', icon: MessagesSquare },
   aufgaben: { to: '/aufgaben', label: 'Aufgaben', icon: BookOpen },
@@ -86,7 +86,7 @@ const ITEMS = {
   dbzonline: { to: '/dbz-online', label: 'DBZ Online', icon: Share2 },
   konto: { to: '/konto', label: 'Konto & Einstellungen', icon: Settings },
   hilfe: { to: '/hilfe', label: 'Hilfe & Anleitung', icon: LifeBuoy },
-  mehr: { to: '/mehr', label: 'Mehr', icon: LayoutGrid },
+  mehr: { to: '/mehr', label: 'Mehr', icon: CircleEllipsis },
 };
 
 // Gruppen für „Mehr“ und die Seitenleiste am Computer.
@@ -546,17 +546,22 @@ export default function AppLayout({ children, title, back, actions, wide = false
   );
 }
 
-// Untere Leiste (iOS-Tab-Bar) – nur auf dem Handy.
+// Untere Leiste – nur auf dem Handy. Schwebende Glas-Leiste (wie die Tab-Leisten
+// von iOS 26): durchscheinend, Inhalt scrollt darunter durch; eine Glas-Kapsel
+// gleitet weich zum aktiven Bereich. Symbole geben beim Drücken sofort nach.
 function MobileTabBar({ tabs, badges, pathname }) {
-  // Tatsächliche Höhe der Leiste (je nach Gerät/Home-Indikator verschieden)
-  // als CSS-Variable bereitstellen -- darauf sitzen z. B. die Seitenleiste im
-  // Qur'an ohne Lücke auf. Ab iPad ist die Leiste ausgeblendet (Höhe 0).
+  // Platz, den die Leiste unten belegt (inkl. Abstand zum Rand), als CSS-Variable
+  // -- darauf sitzen z. B. die Seitenleiste im Qur'an, die Auswahlleiste und der
+  // Aufnahme-Balken. Ab iPad ist die Leiste ausgeblendet (0).
   const navRef = useRef(null);
   useEffect(() => {
     const el = navRef.current;
     if (!el) return undefined;
     const root = document.documentElement;
-    const set = () => root.style.setProperty('--dbz-tabbar-h', `${Math.floor(el.getBoundingClientRect().height)}px`);
+    const set = () => {
+      const r = el.getBoundingClientRect();
+      root.style.setProperty('--dbz-tabbar-h', `${r.height ? Math.ceil(window.innerHeight - r.top) : 0}px`);
+    };
     set();
     const ro = new ResizeObserver(set);
     ro.observe(el);
@@ -566,38 +571,48 @@ function MobileTabBar({ tabs, badges, pathname }) {
   const section = `/${pathname.split('/')[1] || ''}`;
   const inTabs = tabs.some((t) => t.to === section);
   const moreBadge = badges.linkedTotal || 0;
+  const activeIndex = Math.max(0, tabs.findIndex((t) => (t.to === '/mehr' ? !inTabs : section === t.to)));
+  const n = tabs.length || 1;
   return (
     <nav
       ref={navRef}
-      className="md:hidden fixed bottom-0 inset-x-0 z-30 flex border-t border-line/80 backdrop-blur-xl backdrop-saturate-150"
-      style={{ paddingBottom: 'max(env(safe-area-inset-bottom), 0.375rem)', backgroundColor: 'rgb(var(--tabbar-bg) / 0.88)' }}
+      className="dbz-tabbar md:hidden fixed inset-x-3 z-30 rounded-[1.9rem]"
+      style={{ bottom: 'max(calc(env(safe-area-inset-bottom) - 0.35rem), 0.6rem)' }}
       aria-label="Bereiche"
     >
-      {tabs.map(({ to, label, icon: Icon }) => {
-        const active = to === '/mehr' ? !inTabs : section === to;
-        const count = to === '/mehr' ? moreBadge : badgeFor(to, badges);
-        return (
-          <NavLink
-            key={to}
-            to={to}
-            aria-current={active ? 'page' : undefined}
-            className={[
-              'relative flex-1 min-w-0 flex flex-col items-center gap-[3px] pt-2 pb-0.5 transition-colors duration-150 active:opacity-60',
-              active ? 'text-mint-light dark:text-mint' : 'text-sage-muted',
-            ].join(' ')}
-          >
-            <span className="relative">
-              <Icon size={25} strokeWidth={active ? 2.2 : 1.7} aria-hidden="true" />
-              {count > 0 && (
-                <span className="absolute -top-1 -right-2.5 min-w-[18px] h-[18px] px-1 grid place-items-center rounded-full bg-[#E5484D] text-white text-[10px] font-semibold font-mono">
-                  {count > 99 ? '99+' : count}
-                </span>
-              )}
-            </span>
-            <span className={`text-[10.5px] leading-none truncate max-w-full px-0.5 ${active ? 'font-semibold' : 'font-medium'}`}>{TAB_LABEL[to] || label}</span>
-          </NavLink>
-        );
-      })}
+      <div className="relative flex p-1.5">
+        {/* Gleitende Kapsel hinter dem aktiven Bereich */}
+        <span
+          aria-hidden="true"
+          className="dbz-tab-lens absolute top-1.5 bottom-1.5 rounded-[1.5rem]"
+          style={{ left: `calc(0.375rem + (100% - 0.75rem) * ${activeIndex} / ${n})`, width: `calc((100% - 0.75rem) / ${n})` }}
+        />
+        {tabs.map(({ to, label, icon: Icon }, i) => {
+          const active = i === activeIndex;
+          const count = to === '/mehr' ? moreBadge : badgeFor(to, badges);
+          return (
+            <NavLink
+              key={to}
+              to={to}
+              aria-current={active ? 'page' : undefined}
+              className={[
+                'dbz-tab group relative z-[1] flex-1 min-w-0 flex flex-col items-center gap-[3px] pt-[7px] pb-[6px] rounded-[1.5rem]',
+                active ? 'text-mint-light dark:text-mint' : 'text-[rgb(var(--tab-inactive))]',
+              ].join(' ')}
+            >
+              <span className="relative transition-transform duration-200 ease-[cubic-bezier(.32,.72,0,1)] group-active:scale-[0.86]">
+                <Icon size={24} strokeWidth={active ? 2.1 : 1.75} fill={active ? 'currentColor' : 'none'} fillOpacity={active ? 0.16 : 0} aria-hidden="true" />
+                {count > 0 && (
+                  <span className="dbz-tab-badge absolute -top-1.5 -right-3 min-w-[19px] h-[19px] px-[5px] grid place-items-center rounded-full bg-[#E5484D] text-white text-[10.5px] font-semibold tabular-nums">
+                    {count > 99 ? '99+' : count}
+                  </span>
+                )}
+              </span>
+              <span className={`text-[10.5px] leading-none tracking-[0.01em] truncate max-w-full px-0.5 ${active ? 'font-semibold' : 'font-medium'}`}>{TAB_LABEL[to] || label}</span>
+            </NavLink>
+          );
+        })}
+      </div>
     </nav>
   );
 }
