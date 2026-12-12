@@ -1,5 +1,5 @@
 // Wiederverwendbare, token-basierte UI-Komponenten.
-import { createContext, useContext, useCallback, useEffect, useRef, useState, lazy, Suspense } from 'react';
+import { createContext, useContext, useCallback, useEffect, useLayoutEffect, useRef, useState, lazy, Suspense } from 'react';
 import { createPortal } from 'react-dom';
 import { Link as RouterLink } from 'react-router-dom';
 import { X, CheckCircle2, AlertTriangle, Info, ArrowLeft, Download, Paperclip, ChevronRight, ChevronLeft } from 'lucide-react';
@@ -22,7 +22,7 @@ export function Button({
   ...props
 }) {
   const base =
-    'inline-flex items-center justify-center gap-1.5 font-semibold rounded-xl select-none transition-[background-color,opacity,transform] duration-150 active:scale-[0.97] active:opacity-80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint/50 focus-visible:ring-offset-2 focus-visible:ring-offset-bg disabled:opacity-40 disabled:pointer-events-none';
+    'inline-flex items-center justify-center gap-1.5 font-semibold rounded-xl select-none dbz-btn focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mint/50 focus-visible:ring-offset-2 focus-visible:ring-offset-bg disabled:opacity-40 disabled:pointer-events-none';
   const sizes = {
     sm: 'text-footnote px-3 min-h-[2rem]',
     md: 'text-subhead px-4 min-h-[2.75rem]',
@@ -160,8 +160,33 @@ export function CountBadge({ n, className = '' }) {
 // --- Segmented Control (iOS) -----------------------------------------------
 // options: [[value, label, count?]]
 export function Segmented({ options, value, onChange, className = '', size = 'md' }) {
+  // Liquid: eine Glaskapsel gleitet federnd (leichtes Nachschwingen) zum
+  // gewählten Feld und gibt beim Drücken nach. Gemessen wird das gewählte Feld.
+  const wrapRef = useRef(null);
+  const [thumb, setThumb] = useState(null);
+  const ready = useRef(false);
+  useLayoutEffect(() => {
+    const wrap = wrapRef.current;
+    if (!wrap) return undefined;
+    const measure = () => {
+      const el = wrap.querySelector('[aria-selected="true"]');
+      setThumb(el ? { left: el.offsetLeft, width: el.offsetWidth } : null);
+    };
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(wrap);
+    const t = requestAnimationFrame(() => { ready.current = true; });
+    return () => { ro.disconnect(); cancelAnimationFrame(t); };
+  }, [value, options.length]);
   return (
-    <div className={cx('inline-grid grid-flow-col auto-cols-fr max-w-full rounded-[0.7rem] bg-subtle p-0.5 border border-line/60', className)} role="tablist">
+    <div ref={wrapRef} className={cx('dbz-seg relative inline-grid grid-flow-col auto-cols-fr max-w-full rounded-[0.7rem] bg-subtle p-0.5 border border-line/60', className)} role="tablist">
+      {thumb && (
+        <span
+          aria-hidden="true"
+          className={cx('dbz-seg-thumb absolute top-0.5 bottom-0.5 left-0 rounded-[0.55rem]', ready.current ? '' : 'no-anim')}
+          style={{ transform: `translateX(${thumb.left}px)`, width: thumb.width }}
+        />
+      )}
       {options.map(([v, label, count]) => {
         const on = v === value;
         return (
@@ -172,9 +197,10 @@ export function Segmented({ options, value, onChange, className = '', size = 'md
             aria-selected={on}
             onClick={() => onChange(v)}
             className={cx(
-              'relative min-w-0 rounded-[0.55rem] px-2.5 font-medium leading-tight transition-all duration-200',
+              'relative z-[1] min-w-0 rounded-[0.55rem] px-2.5 font-medium leading-tight transition-colors duration-200',
               size === 'sm' ? 'py-1.5 text-footnote' : 'py-[0.4rem] text-subhead',
-              on ? 'bg-card text-ivory shadow-[0_1px_3px_rgb(0_0_0/0.12),0_0_0_0.5px_rgb(0_0_0/0.04)] dark:bg-moss' : 'text-sage-muted hover:text-ivory',
+              on ? 'text-ivory' : 'text-sage-muted hover:text-ivory',
+              !thumb && on ? 'bg-card' : '',
             )}
           >
             {label}{count ? <span className="ml-1 text-status-absent font-mono">{count}</span> : null}

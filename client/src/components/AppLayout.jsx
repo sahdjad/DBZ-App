@@ -341,6 +341,18 @@ export default function AppLayout({ children, title, back, actions, wide = false
   const [badges, setBadges] = useState({ messages: 0, announcements: 0, total: 0 });
   const scrollRef = useRef(null);
   const pageRef = useRef(null);
+  const headerRef = useRef(null);
+  // Höhe der schwebenden Kopfzeile für den Abstand oben im Inhalt.
+  useEffect(() => {
+    const el = headerRef.current;
+    if (!el) return undefined;
+    const root = document.documentElement;
+    const set = () => root.style.setProperty('--dbz-header-h', `${Math.ceil(el.getBoundingClientRect().height)}px`);
+    set();
+    const ro = new ResizeObserver(set);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
 
   // Eigener Scroll-Bereich für den Hauptinhalt (unabhängig von der Seitenleiste)
   // mit weichem Verhalten & Rand-Abfedern.
@@ -484,9 +496,10 @@ export default function AppLayout({ children, title, back, actions, wide = false
         </div>
       )}
 
-      <div className="flex-1 min-w-0 flex flex-col app-h">
-        {/* Kopfzeile: geht nahtlos unter die Statusleiste (Uhrzeit/Akku). */}
-        <header className="nav-surface shrink-0 relative z-20" style={{ paddingTop: 'calc(env(safe-area-inset-top) + var(--dbz-edge, 0px))' }}>
+      <div className="relative flex-1 min-w-0 flex flex-col app-h">
+        {/* Kopfzeile: grünes Glas, schwebt über dem Inhalt (der Inhalt gleitet
+            darunter durch) und geht nahtlos unter die Statusleiste (Uhrzeit/Akku). */}
+        <header ref={headerRef} className="nav-surface nav-glass absolute top-0 inset-x-0 z-20" style={{ paddingTop: 'calc(env(safe-area-inset-top) + var(--dbz-edge, 0px))' }}>
           <div className="flex items-center gap-1 h-[3.25rem] px-2 md:px-4 lg:px-6">
             {pinned ? (
               <button type="button" onClick={() => setSideMode('auto')} className="hidden md:grid place-items-center h-9 w-9 -ml-1 mr-1 rounded-lg text-sage hover:text-ivory hover:bg-white/[0.08]" aria-label="Seitenleiste lösen (automatisch ausblenden)" title="Seitenleiste lösen">
@@ -507,7 +520,7 @@ export default function AppLayout({ children, title, back, actions, wide = false
             <NavLink to="/benachrichtigungen" className="relative grid place-items-center h-11 w-11 rounded-full text-ivory/90 hover:bg-white/[0.08] active:opacity-60" aria-label="Benachrichtigungen" title="Benachrichtigungen">
               <Bell size={22} strokeWidth={1.9} />
               {unread > 0 && (
-                <span className="absolute top-1.5 right-1 min-w-[18px] h-[18px] px-1 grid place-items-center rounded-full bg-[#E5484D] text-white text-[10px] font-semibold font-mono ring-2 ring-[rgb(var(--header-bg))]">
+                <span className="absolute top-1.5 right-1 min-w-[18px] h-[18px] px-1 grid place-items-center rounded-full bg-[#E5484D] text-white text-[10px] font-semibold font-mono ring-2 ring-[rgb(var(--header-bg)/0.9)]">
                   {unread > 99 ? '99+' : unread}
                 </span>
               )}
@@ -519,20 +532,21 @@ export default function AppLayout({ children, title, back, actions, wide = false
           </div>
         </header>
 
-        {user && !user.demo && <PushNudge user={user} />}
-        <UpdateBanner />
         <RoleFromLink user={user} />
         {user && <ConsentGate user={user} onDone={refresh} />}
         <GuideGate />
-        {user?.demo && (
-          <div className="shrink-0 bg-status-late/12 text-status-late text-footnote px-4 py-1.5 text-center" role="note">
-            Demo-Modus – nur zum Ausprobieren. Nichts wird gespeichert, es gibt keinen Zugriff auf echte Daten.
-          </div>
-        )}
-        {/* Eigener Scroll-Container: scrollt unabhängig von der Navigation. */}
-        <main ref={scrollRef} className="dbz-scroll relative flex-1 overflow-y-auto overscroll-contain">
+        {/* Eigener Scroll-Container: scrollt unabhängig von der Navigation und
+            beginnt unter der schwebenden Kopfzeile (--dbz-header-h). */}
+        <main ref={scrollRef} className="dbz-scroll relative flex-1 overflow-y-auto overscroll-contain" style={{ paddingTop: 'var(--dbz-header-h, 0px)', scrollPaddingTop: 'var(--dbz-header-h, 0px)' }}>
           {/* Hülle ohne eigene Animation: wird beim Herunterziehen verschoben. */}
           <div ref={pageRef}>
+            {user && !user.demo && <PushNudge user={user} />}
+            <UpdateBanner />
+            {user?.demo && (
+              <div className="bg-status-late/12 text-status-late text-footnote px-4 py-1.5 text-center" role="note">
+                Demo-Modus – nur zum Ausprobieren. Nichts wird gespeichert, es gibt keinen Zugriff auf echte Daten.
+              </div>
+            )}
             <div key={pathname} className={`dbz-page px-4 sm:px-6 lg:px-8 xl:px-10 pt-5 md:pt-7 ${wide ? 'max-w-[90rem]' : 'max-w-6xl'} w-full mx-auto pb-[calc(var(--dbz-tabbar-h,0px)+2rem)] md:pb-14`}>{children}</div>
           </div>
           {/* nach dem Inhalt: attachScrollFeel nutzt das erste Kind */}
