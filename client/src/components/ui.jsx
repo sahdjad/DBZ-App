@@ -373,7 +373,7 @@ export function ToastProvider({ children }) {
             <div
               key={t.id}
               role="status"
-              className="dbz-toast pointer-events-auto bg-card/95 dark:bg-elevated/95 backdrop-blur-xl border border-line/70 rounded-2xl px-4 py-3 flex items-start gap-3 shadow-float"
+              className="dbz-toast dbz-glass-sheet pointer-events-auto bg-card/95 dark:bg-elevated/95 backdrop-blur-xl rounded-[1.4rem] px-4 py-3 flex items-start gap-3 shadow-float"
             >
               <Icon size={18} className={cx('mt-0.5 shrink-0', color)} aria-hidden="true" />
               <p className="text-subhead text-ivory flex-1">{t.message}</p>
@@ -726,7 +726,7 @@ export function ChoiceDialog({ title, message, options, onChoose, onClose }) {
   return createPortal(
     <div className="fixed inset-0 z-[90] flex items-end sm:items-center justify-center p-3" role="dialog" aria-modal="true" aria-label={title}>
       <div className="dbz-backdrop absolute inset-0 bg-black/40" onClick={onClose} />
-      <div className="dbz-sheet relative w-full max-w-md rounded-3xl bg-card dark:bg-elevated p-5 shadow-float" style={{ marginBottom: 'env(safe-area-inset-bottom)' }}>
+      <div className="dbz-sheet dbz-glass-sheet relative w-full max-w-md rounded-3xl bg-card dark:bg-elevated p-5 shadow-float" style={{ marginBottom: 'env(safe-area-inset-bottom)' }}>
         <h3 className="text-title3 text-ivory text-center">{title}</h3>
         {message && <p className="mt-1 text-subhead text-sage-muted text-center">{message}</p>}
         <div className="mt-4 grid gap-2">

@@ -342,6 +342,17 @@ export default function AppLayout({ children, title, back, actions, wide = false
   const scrollRef = useRef(null);
   const pageRef = useRef(null);
   const headerRef = useRef(null);
+  // Großer Titel (iOS): oben steht der Titel groß über dem Inhalt; erst beim
+  // Scrollen erscheint er klein in der Glas-Kopfzeile.
+  const [scrolled, setScrolled] = useState(false);
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (!el) return undefined;
+    const on = () => setScrolled(el.scrollTop > 36);
+    on();
+    el.addEventListener('scroll', on, { passive: true });
+    return () => el.removeEventListener('scroll', on);
+  }, []);
   // Höhe der schwebenden Kopfzeile für den Abstand oben im Inhalt.
   useEffect(() => {
     const el = headerRef.current;
@@ -450,7 +461,7 @@ export default function AppLayout({ children, title, back, actions, wide = false
     <div className="app-h flex bg-bg overflow-hidden">
       {/* Angeheftet – iPad hochkant (md): schmale Leiste */}
       {pinned && <aside className="hidden md:flex lg:hidden w-[5.5rem] shrink-0 app-h">
-        <div className="nav-surface flex flex-col h-full w-full" style={{ paddingTop: 'calc(env(safe-area-inset-top) + var(--dbz-edge, 0px))' }}>
+        <div className="nav-surface nav-glass flex flex-col h-full w-full" style={{ paddingTop: 'calc(env(safe-area-inset-top) + var(--dbz-edge, 0px))' }}>
           <Brand compact />
           <Rail tabs={tabs} badges={badges} pathname={pathname} onMore={() => setDrawer(true)} />
           <div className="shrink-0 p-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] border-t border-white/10">{accountButton(true)}</div>
@@ -459,7 +470,7 @@ export default function AppLayout({ children, title, back, actions, wide = false
 
       {/* Angeheftet – iPad quer / Mac (lg): volle Seitenleiste */}
       {pinned && <aside className="hidden lg:flex shrink-0 app-h w-[17rem]">
-        <div className="nav-surface flex flex-col h-full w-full" style={{ paddingTop: 'calc(env(safe-area-inset-top) + var(--dbz-edge, 0px))' }}>
+        <div className="nav-surface nav-glass flex flex-col h-full w-full" style={{ paddingTop: 'calc(env(safe-area-inset-top) + var(--dbz-edge, 0px))' }}>
           {collapsed ? (
             <>
               <Brand compact />
@@ -481,7 +492,7 @@ export default function AppLayout({ children, title, back, actions, wide = false
         <div className="fixed inset-0 z-50 hidden md:block" role="dialog" aria-modal="true" aria-label="Alle Bereiche">
           <div className={`dbz-backdrop absolute inset-0 bg-black/25 backdrop-blur-[2px] ${drawerOut ? 'dbz-fade-out' : ''}`} onClick={closeDrawer} />
           <div className={`absolute inset-y-0 left-0 w-[19rem] max-w-[85vw] shadow-float ${drawerOut ? 'dbz-drawer-out' : 'dbz-drawer'}`}>
-            <div className="nav-surface flex flex-col h-full" style={{ paddingTop: 'calc(env(safe-area-inset-top) + var(--dbz-edge, 0px))' }}>
+            <div className="nav-surface nav-glass flex flex-col h-full" style={{ paddingTop: 'calc(env(safe-area-inset-top) + var(--dbz-edge, 0px))' }}>
               <div className="flex items-center justify-between pr-3">
                 <Brand />
                 <div className="flex items-center gap-1">
@@ -515,7 +526,7 @@ export default function AppLayout({ children, title, back, actions, wide = false
                 <ChevronLeft size={28} strokeWidth={2.2} />
               </button>
             ) : <span className="w-2 md:hidden" />}
-            <h1 className={`flex-1 min-w-0 truncate text-ivory font-semibold ${showBack ? 'text-[1.0625rem] md:text-title3' : 'text-[1.375rem] tracking-tight md:text-title3'} ${backOnlyPhone ? 'md:pl-1' : ''}`}>{title}</h1>
+            <h1 className={`flex-1 min-w-0 truncate text-ivory font-semibold transition-[opacity,transform] duration-300 ease-[cubic-bezier(.32,.72,0,1)] ${showBack ? 'text-[1.0625rem] md:text-title3' : 'text-[1.0625rem] md:text-title3 md:!opacity-100 md:!translate-y-0'} ${!showBack && !scrolled ? 'opacity-0 translate-y-1' : 'opacity-100'} ${backOnlyPhone ? 'md:pl-1' : ''}`}>{title}</h1>
             {actions}
             <NavLink to="/benachrichtigungen" className="relative grid place-items-center h-11 w-11 rounded-full text-ivory/90 hover:bg-white/[0.08] active:opacity-60" aria-label="Benachrichtigungen" title="Benachrichtigungen">
               <Bell size={22} strokeWidth={1.9} />
@@ -546,6 +557,9 @@ export default function AppLayout({ children, title, back, actions, wide = false
               <div className="bg-status-late/12 text-status-late text-footnote px-4 py-1.5 text-center" role="note">
                 Demo-Modus – nur zum Ausprobieren. Nichts wird gespeichert, es gibt keinen Zugriff auf echte Daten.
               </div>
+            )}
+            {!showBack && pathname !== '/dashboard' && (
+              <div aria-hidden="true" className="md:hidden px-4 pt-3 -mb-2 text-[2.125rem] leading-[1.1] font-bold tracking-[-0.022em] text-ivory">{title}</div>
             )}
             <div key={pathname} className={`dbz-page px-4 sm:px-6 lg:px-8 xl:px-10 pt-5 md:pt-7 ${wide ? 'max-w-[90rem]' : 'max-w-6xl'} w-full mx-auto pb-[calc(var(--dbz-tabbar-h,0px)+2rem)] md:pb-14`}>{children}</div>
           </div>
@@ -847,7 +861,7 @@ function AccountSwitcher({ open, onClose, currentUser, onLogout, collapsed, from
     <div className="fixed inset-0 z-50" role="dialog" aria-modal="true" aria-label="Konto und Rolle">
       <div className="dbz-backdrop absolute inset-0 bg-black/40 md:bg-black/10" onClick={onClose} />
       {/* Handy: Sheet */}
-      <div ref={panelRef} className="md:hidden dbz-sheet absolute inset-x-0 bottom-0 rounded-t-[1.5rem] bg-bg dark:bg-card px-4 pt-2 pb-[calc(1rem+env(safe-area-inset-bottom))] max-h-[85vh] overflow-y-auto shadow-float">
+      <div ref={panelRef} className="md:hidden dbz-sheet dbz-glass-sheet absolute inset-x-0 bottom-0 rounded-t-[1.5rem] bg-bg dark:bg-card px-4 pt-2 pb-[calc(1rem+env(safe-area-inset-bottom))] max-h-[85vh] overflow-y-auto shadow-float">
         <div className="mx-auto mb-3 h-1.5 w-10 rounded-full bg-sage-muted/30" aria-hidden="true" />
         <div className="flex items-center justify-between mb-4 px-1">
           <h2 className="text-title3 text-ivory">Konto</h2>
