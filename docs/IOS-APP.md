@@ -24,7 +24,20 @@ Ordner: `mobile/` (eigenes `package.json`, berührt den Render-Server nicht).
 | Berechtigungstexte | Kamera (QR-Check-in, Fotos), Mikrofon (Aufnahmen), Mediathek |
 | Erlaubte Domain | `dbz-app.onrender.com` (App-Bound Domains) |
 
-## Auf dem eigenen iPhone ausprobieren (kostenlos)
+## Bau in der Cloud (GitHub, kostenlos)
+
+Der Mac des Betreibers (MacBook Pro 2014, Intel) kann das aktuelle Xcode 27 nicht ausführen (nur Apple-Chip,
+macOS Tahoe). Deshalb baut GitHub die App: `.github/workflows/ios.yml`.
+
+- **Bauen** (bei jeder Änderung in `mobile/`): Simulator-Build mit dem neuesten Xcode, App wird im Simulator
+  gestartet, Bildschirmfoto als Artefakt „simulator-bildschirmfoto“. Braucht kein Apple-Konto.
+- **TestFlight** (von Hand: Actions → iOS-App → Run workflow → Häkchen „testflight“): signiert bauen und hochladen.
+  Erst möglich mit dem **Apple Developer Program**. Dann als Repository-Secrets hinterlegen:
+  `APPLE_TEAM_ID`, `ASC_KEY_ID`, `ASC_ISSUER_ID`, `ASC_KEY_P8` (App-Store-Connect-API-Schlüssel, Rolle
+  „App Manager“; Inhalt der .p8-Datei). Die App muss vorher einmal in App Store Connect angelegt sein
+  (Bundle-ID `org.deenbildungszentrum.dbz`).
+
+## Auf dem eigenen iPhone ausprobieren (Mac mit aktuellem Xcode)
 
 Benötigt: Mac mit **Xcode** (kostenlos im Mac App Store) und **Node 22**.
 

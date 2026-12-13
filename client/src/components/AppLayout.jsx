@@ -576,9 +576,9 @@ export default function AppLayout({ children, title, back, actions, wide = false
   );
 }
 
-// Untere Leiste – nur auf dem Handy. Schwebende Glas-Leiste (wie die Tab-Leisten
-// von iOS 26): durchscheinend, Inhalt scrollt darunter durch; eine Glas-Kapsel
-// gleitet weich zum aktiven Bereich. Symbole geben beim Drücken sofort nach.
+// Untere Leiste – nur auf dem Handy. Fest am unteren Rand (wie WhatsApp),
+// mattes Glas, Inhalt scrollt darunter durch; eine Linse gleitet weich zum
+// aktiven Bereich (Liquid Touch). Symbole geben beim Drücken sofort nach.
 function MobileTabBar({ tabs, badges, pathname }) {
   // Platz, den die Leiste unten belegt (inkl. Abstand zum Rand), als CSS-Variable
   // -- darauf sitzen z. B. die Seitenleiste im Qur'an, die Auswahlleiste und der
@@ -645,7 +645,7 @@ function MobileTabBar({ tabs, badges, pathname }) {
     if (!el) return undefined;
     const measure = () => {
       const s = st.current;
-      s.slot = (el.clientWidth - 12) / n;
+      s.slot = (el.clientWidth - 16) / n;
       if (!s.drag) { s.x = activeIndex * s.slot; s.target = s.x; }
       render();
       s.ready = true;
@@ -664,7 +664,7 @@ function MobileTabBar({ tabs, badges, pathname }) {
 
   const fingerX = (e) => {
     const r = innerRef.current.getBoundingClientRect();
-    return e.clientX - r.left - 6 - st.current.slot / 2;
+    return e.clientX - r.left - 8 - st.current.slot / 2;
   };
   const onPointerDown = (e) => {
     if (e.pointerType === 'mouse' && e.button !== 0) return;
@@ -715,19 +715,19 @@ function MobileTabBar({ tabs, badges, pathname }) {
   return (
     <nav
       ref={navRef}
-      className="dbz-tabbar md:hidden fixed inset-x-3 z-30 rounded-[1.9rem]"
-      style={{ bottom: 'max(calc(env(safe-area-inset-bottom) - 0.35rem), 0.6rem)' }}
+      className="dbz-tabbar md:hidden fixed inset-x-0 bottom-0 z-30"
+      style={{ paddingBottom: 'max(env(safe-area-inset-bottom), 0.25rem)' }}
       aria-label="Bereiche"
     >
       <div
         ref={innerRef}
-        className="relative flex p-1.5 touch-none"
+        className="relative flex px-2 pt-1.5 pb-1 touch-none"
         onPointerDown={onPointerDown}
         onPointerMove={onPointerMove}
         onPointerUp={(e) => release(e, false)}
         onPointerCancel={(e) => release(e, true)}
       >
-        <span ref={lensRef} aria-hidden="true" className="dbz-tab-lens absolute left-1.5 top-1.5 bottom-1.5 rounded-[1.5rem] origin-center will-change-transform" />
+        <span ref={lensRef} aria-hidden="true" className="dbz-tab-lens absolute left-2 top-1.5 bottom-1 rounded-[1.1rem] origin-center will-change-transform" />
         {tabs.map(({ to, label, icon: Icon }, i) => {
           const active = hover != null ? i === hover : i === activeIndex;
           const count = to === '/mehr' ? moreBadge : badgeFor(to, badges);
@@ -739,7 +739,7 @@ function MobileTabBar({ tabs, badges, pathname }) {
               onClick={(e) => { if (st.current.suppress) { e.preventDefault(); st.current.suppress = false; } }}
               aria-current={i === activeIndex ? 'page' : undefined}
               className={[
-                'dbz-tab relative z-[1] flex-1 min-w-0 flex flex-col items-center gap-[3px] pt-[7px] pb-[6px] rounded-[1.5rem] transition-colors duration-200',
+                'dbz-tab relative z-[1] flex-1 min-w-0 flex flex-col items-center gap-[3px] pt-[6px] pb-[5px] rounded-[1.1rem] transition-colors duration-200',
                 active ? 'text-mint dark:text-mint' : 'text-[rgb(var(--tab-inactive))]',
               ].join(' ')}
             >

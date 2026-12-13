@@ -1,0 +1,150 @@
+# iPhone-App (mobile/) in der Cloud bauen – auf einem Mac von GitHub mit aktuellem
+# Xcode, kostenlos für öffentliche Projekte. Der Mac des Betreibers wird dafür
+# nicht gebraucht (docs/IOS-APP.md).
+#
+# 1. „bauen“: läuft immer, ohne Apple-Konto. Baut die App für den Simulator,
+#    startet sie und legt ein Bildschirmfoto als Ergebnis ab (Artefakt).
+# 2. „testflight“: nur von Hand (Actions → iOS-App → Run workflow) und nur, wenn
+#    die Zugangsdaten des Apple Developer Program als Secrets hinterlegt sind
+#    (ASC_KEY_ID, ASC_ISSUER_ID, ASC_KEY_P8, APPLE_TEAM_ID). Baut signiert und lädt
+#    zu TestFlight hoch. Vorher nichts davon einrichten -- kostet erst mit Konto.
+name: iOS-App
+
+on:
+  push:
+    branches: [main]
+    paths: ['mobile/**', '.github/workflows/ios.yml']
+  pull_request:
+    paths: ['mobile/**', '.github/workflows/ios.yml']
+  workflow_dispatch:
+    inputs:
+      testflight:
+        description: 'Signiert bauen und zu TestFlight hochladen (braucht Apple-Konto-Secrets)'
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  bauen:
+    runs-on: macos-26
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Neuestes Xcode wählen
+        run: |
+          XC=$(ls -d /Applications/Xcode*.app | grep -v -i beta | sort -V | tail -1)
+          echo "Xcode: $XC"
+          sudo xcode-select -s "$XC"
+          xcodebuild -version
+      - name: Capacitor vorbereiten
+        working-directory: mobile
+        run: |
+          npm ci
+          npx cap sync ios
+      - name: Für den Simulator bauen
+        working-directory: mobile/ios/App
+        run: |
+          xcodebuild -project App.xcodeproj -scheme App -configuration Debug \
+            -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath build CODE_SIGNING_ALLOWED=NO build | tail -40
+      - name: Im Simulator starten und Bildschirmfoto machen
+        working-directory: mobile/ios/App
+        run: |
+          UDID=$(xcrun simctl list devices available -j | python3 -c "import json,sys; d=json.load(sys.stdin)['devices']; print(next(x['udid'] for r in sorted(d, reverse=True) if 'iOS' in r for x in d[r] if x['name'].startswith('iPhone')))")
+          echo "Simulator: $UDID"
+          xcrun simctl boot "$UDID"
+          xcrun simctl bootstatus "$UDID" -b
+          xcrun simctl install "$UDID" build/Build/Products/Debug-iphonesimulator/App.app
+          # Zum Vergleich: Erreicht der Simulator den DBZ-Server in Safari?
+          curl -s -o /dev/null -w "Server: %{http_code} in %{time_total}s\n" https://dbz-app.onrender.com/api/health || true
+          xcrun simctl openurl "$UDID" https://dbz-app.onrender.com/
+          sleep 25
+          xcrun simctl io "$UDID" screenshot "$GITHUB_WORKSPACE/safari.png"
+          xcrun simctl terminate "$UDID" com.apple.mobilesafari || true
+          # App starten, Protokoll mitschreiben (Konsole der Web-Oberfläche in Debug-Builds)
+          xcrun simctl launch --console-pty "$UDID" org.deenbildungszentrum.dbz > "$GITHUB_WORKSPACE/app-konsole.txt" 2>&1 &
+          sleep 15
+          xcrun simctl io "$UDID" screenshot "$GITHUB_WORKSPACE/simulator-15s.png"
+          sleep 30
+          xcrun simctl io "$UDID" screenshot "$GITHUB_WORKSPACE/simulator.png"
+          xcrun simctl spawn "$UDID" log show --last 3m --style compact \
+            --predicate 'process == "App" OR process CONTAINS "WebContent" OR process CONTAINS "WebKit"' \
+            > "$GITHUB_WORKSPACE/app-log.txt" 2>&1 || true
+          tail -60 "$GITHUB_WORKSPACE/app-konsole.txt" || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: simulator-bildschirmfoto
+          path: |
+            simulator.png
+            simulator-15s.png
+            safari.png
+            app-konsole.txt
+            app-log.txt
+
+  testflight:
+    if: github.event_name == 'workflow_dispatch' && inputs.testflight
+    needs: bauen
+    runs-on: macos-26
+    timeout-minutes: 60
+    env:
+      ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+      ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+      ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+      APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+    steps:
+      - name: Zugangsdaten vorhanden?
+        run: |
+          for v in ASC_KEY_ID ASC_ISSUER_ID ASC_KEY_P8 APPLE_TEAM_ID; do
+            if [ -z "${!v}" ]; then echo "::error::Secret $v fehlt (Apple Developer Program einrichten, siehe docs/IOS-APP.md)"; exit 1; fi
+          done
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Neuestes Xcode wählen
+        run: sudo xcode-select -s "$(ls -d /Applications/Xcode*.app | grep -v -i beta | sort -V | tail -1)"
+      - name: Capacitor vorbereiten
+        working-directory: mobile
+        run: |
+          npm ci
+          npx cap sync ios
+      - name: API-Schlüssel ablegen
+        run: |
+          mkdir -p "$RUNNER_TEMP/asc"
+          printf '%s' "$ASC_KEY_P8" > "$RUNNER_TEMP/asc/AuthKey.p8"
+      - name: Signiert bauen (Archiv)
+        working-directory: mobile/ios/App
+        run: |
+          xcodebuild -project App.xcodeproj -scheme App -configuration Release \
+            -destination 'generic/platform=iOS' -archivePath "$RUNNER_TEMP/DBZ.xcarchive" \
+            CURRENT_PROJECT_VERSION=${{ github.run_number }} DEVELOPMENT_TEAM="$APPLE_TEAM_ID" \
+            -allowProvisioningUpdates \
+            -authenticationKeyPath "$RUNNER_TEMP/asc/AuthKey.p8" \
+            -authenticationKeyID "$ASC_KEY_ID" -authenticationKeyIssuerID "$ASC_ISSUER_ID" \
+            archive | tail -40
+      - name: Zu TestFlight hochladen
+        run: |
+          cat > "$RUNNER_TEMP/export.plist" <<EOF
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0"><dict>
+            <key>method</key><string>app-store-connect</string>
+            <key>destination</key><string>upload</string>
+            <key>teamID</key><string>$APPLE_TEAM_ID</string>
+            <key>signingStyle</key><string>automatic</string>
+          </dict></plist>
+          EOF
+          xcodebuild -exportArchive -archivePath "$RUNNER_TEMP/DBZ.xcarchive" \
+            -exportOptionsPlist "$RUNNER_TEMP/export.plist" -exportPath "$RUNNER_TEMP/export" \
+            -allowProvisioningUpdates \
+            -authenticationKeyPath "$RUNNER_TEMP/asc/AuthKey.p8" \
+            -authenticationKeyID "$ASC_KEY_ID" -authenticationKeyIssuerID "$ASC_ISSUER_ID"
+      - name: Schlüssel entfernen
+        if: always()
+        run: rm -rf "$RUNNER_TEMP/asc"
