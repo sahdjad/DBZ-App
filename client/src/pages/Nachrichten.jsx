@@ -602,7 +602,7 @@ function ThreadView({ id, onBack }) {
     <ChatFrame phone={phone} vv={vv}>
       {phone ? (
         // iPhone: eigene Kopfzeile wie in Messenger-Apps (ganzer Bildschirm).
-        <div className="nav-surface shrink-0 relative z-[2] isolate flex items-center gap-2 pl-1 pr-3 pb-1.5" style={{ paddingTop: 'max(calc(env(safe-area-inset-top) + var(--dbz-edge, 0px)), 0.5rem)' }}>
+        <div className="nav-surface nav-glass shrink-0 relative z-[2] isolate flex items-center gap-2 pl-1 pr-3 pb-1.5" style={{ paddingTop: 'max(calc(env(safe-area-inset-top) + var(--dbz-edge, 0px)), 0.5rem)' }}>
           <button onClick={onBack} className="grid place-items-center h-11 w-10 text-ivory active:opacity-50" aria-label="Zurück zur Übersicht"><ChevronLeft size={28} strokeWidth={2.2} /></button>
           <Avatar name={data.otherName} size={36} light />
           <div className="min-w-0 flex-1">

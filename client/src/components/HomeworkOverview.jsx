@@ -254,7 +254,7 @@ function WeekPickerSheet({ selected, weeks, onPick, onClose }) {
   return createPortal(
     <div className="fixed inset-0 z-[90] flex items-end sm:items-center justify-center sm:p-3" role="dialog" aria-modal="true" aria-label="Woche wählen">
       <div className="dbz-backdrop absolute inset-0 bg-black/40" onClick={onClose} />
-      <div className="dbz-sheet relative flex w-full max-w-md flex-col rounded-t-3xl sm:rounded-3xl bg-card dark:bg-elevated shadow-float max-h-[85svh]" style={{ paddingBottom: 'env(safe-area-inset-bottom)' }}>
+      <div className="dbz-sheet dbz-glass-sheet relative flex w-full max-w-md flex-col rounded-t-3xl sm:rounded-3xl bg-card dark:bg-elevated shadow-float max-h-[85svh]" style={{ paddingBottom: 'env(safe-area-inset-bottom)' }}>
         <div className="flex items-center gap-2 px-5 pt-4 pb-2">
           <h3 className="flex-1 text-title3 text-ivory">Woche wählen</h3>
           <Button size="sm" variant="outline" onClick={() => onPick(thisWeek)}>Diese Woche</Button>

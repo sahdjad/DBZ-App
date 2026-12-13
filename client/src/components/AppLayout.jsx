@@ -4,7 +4,8 @@ import { startUpdateWatcher, applyUpdate } from '../lib/update.js';
 import { attachScrollFeel } from '../lib/scroll.js';
 import { getPushState, enablePush, iosNeedsInstall } from '../lib/push.js';
 import {
-  LayoutDashboard,
+  House,
+  CircleEllipsis,
   BookOpen,
   QrCode,
   CalendarCheck,
@@ -37,7 +38,6 @@ import {
   LifeBuoy,
   ChevronLeft,
   ChevronRight,
-  LayoutGrid,
   Settings,
   ScrollText,
   Trophy,
@@ -52,12 +52,14 @@ import { api } from '../lib/api.js';
 import { Avatar, Spinner, CountBadge, useToast } from './ui.jsx';
 import PullToRefresh from './PullToRefresh.jsx';
 import { requestRefresh } from '../lib/refresh.js';
+import { springStep, springAtRest, project, clampRubber, stretch, nearestIndex } from '../lib/liquid.js';
+import { haptic } from '../lib/haptics.js';
 import { ConsentGate } from './Consent.jsx';
 import { GuideGate } from './GuideTour.jsx';
 
 // Rollen-abhängige Navigation (docs/INFORMATION_ARCHITECTURE.md).
 const ITEMS = {
-  dashboard: { to: '/dashboard', label: 'Start', icon: LayoutDashboard },
+  dashboard: { to: '/dashboard', label: 'Start', icon: House },
   ankuendigungen: { to: '/ankuendigungen', label: 'Ankündigungen', icon: Megaphone },
   nachrichten: { to: '/nachrichten', label: 'Nachrichten', icon: MessagesSquare },
   aufgaben: { to: '/aufgaben', label: 'Aufgaben', icon: BookOpen },
@@ -86,7 +88,7 @@ const ITEMS = {
   dbzonline: { to: '/dbz-online', label: 'DBZ Online', icon: Share2 },
   konto: { to: '/konto', label: 'Konto & Einstellungen', icon: Settings },
   hilfe: { to: '/hilfe', label: 'Hilfe & Anleitung', icon: LifeBuoy },
-  mehr: { to: '/mehr', label: 'Mehr', icon: LayoutGrid },
+  mehr: { to: '/mehr', label: 'Mehr', icon: CircleEllipsis },
 };
 
 // Gruppen für „Mehr“ und die Seitenleiste am Computer.
@@ -339,6 +341,29 @@ export default function AppLayout({ children, title, back, actions, wide = false
   const [badges, setBadges] = useState({ messages: 0, announcements: 0, total: 0 });
   const scrollRef = useRef(null);
   const pageRef = useRef(null);
+  const headerRef = useRef(null);
+  // Großer Titel (iOS): oben steht der Titel groß über dem Inhalt; erst beim
+  // Scrollen erscheint er klein in der Glas-Kopfzeile.
+  const [scrolled, setScrolled] = useState(false);
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (!el) return undefined;
+    const on = () => setScrolled(el.scrollTop > 36);
+    on();
+    el.addEventListener('scroll', on, { passive: true });
+    return () => el.removeEventListener('scroll', on);
+  }, []);
+  // Höhe der schwebenden Kopfzeile für den Abstand oben im Inhalt.
+  useEffect(() => {
+    const el = headerRef.current;
+    if (!el) return undefined;
+    const root = document.documentElement;
+    const set = () => root.style.setProperty('--dbz-header-h', `${Math.ceil(el.getBoundingClientRect().height)}px`);
+    set();
+    const ro = new ResizeObserver(set);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
 
   // Eigener Scroll-Bereich für den Hauptinhalt (unabhängig von der Seitenleiste)
   // mit weichem Verhalten & Rand-Abfedern.
@@ -436,7 +461,7 @@ export default function AppLayout({ children, title, back, actions, wide = false
     <div className="app-h flex bg-bg overflow-hidden">
       {/* Angeheftet – iPad hochkant (md): schmale Leiste */}
       {pinned && <aside className="hidden md:flex lg:hidden w-[5.5rem] shrink-0 app-h">
-        <div className="nav-surface flex flex-col h-full w-full" style={{ paddingTop: 'calc(env(safe-area-inset-top) + var(--dbz-edge, 0px))' }}>
+        <div className="nav-surface nav-glass flex flex-col h-full w-full" style={{ paddingTop: 'calc(env(safe-area-inset-top) + var(--dbz-edge, 0px))' }}>
           <Brand compact />
           <Rail tabs={tabs} badges={badges} pathname={pathname} onMore={() => setDrawer(true)} />
           <div className="shrink-0 p-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] border-t border-white/10">{accountButton(true)}</div>
@@ -445,7 +470,7 @@ export default function AppLayout({ children, title, back, actions, wide = false
 
       {/* Angeheftet – iPad quer / Mac (lg): volle Seitenleiste */}
       {pinned && <aside className="hidden lg:flex shrink-0 app-h w-[17rem]">
-        <div className="nav-surface flex flex-col h-full w-full" style={{ paddingTop: 'calc(env(safe-area-inset-top) + var(--dbz-edge, 0px))' }}>
+        <div className="nav-surface nav-glass flex flex-col h-full w-full" style={{ paddingTop: 'calc(env(safe-area-inset-top) + var(--dbz-edge, 0px))' }}>
           {collapsed ? (
             <>
               <Brand compact />
@@ -467,7 +492,7 @@ export default function AppLayout({ children, title, back, actions, wide = false
         <div className="fixed inset-0 z-50 hidden md:block" role="dialog" aria-modal="true" aria-label="Alle Bereiche">
           <div className={`dbz-backdrop absolute inset-0 bg-black/25 backdrop-blur-[2px] ${drawerOut ? 'dbz-fade-out' : ''}`} onClick={closeDrawer} />
           <div className={`absolute inset-y-0 left-0 w-[19rem] max-w-[85vw] shadow-float ${drawerOut ? 'dbz-drawer-out' : 'dbz-drawer'}`}>
-            <div className="nav-surface flex flex-col h-full" style={{ paddingTop: 'calc(env(safe-area-inset-top) + var(--dbz-edge, 0px))' }}>
+            <div className="nav-surface nav-glass flex flex-col h-full" style={{ paddingTop: 'calc(env(safe-area-inset-top) + var(--dbz-edge, 0px))' }}>
               <div className="flex items-center justify-between pr-3">
                 <Brand />
                 <div className="flex items-center gap-1">
@@ -482,9 +507,10 @@ export default function AppLayout({ children, title, back, actions, wide = false
         </div>
       )}
 
-      <div className="flex-1 min-w-0 flex flex-col app-h">
-        {/* Kopfzeile: geht nahtlos unter die Statusleiste (Uhrzeit/Akku). */}
-        <header className="nav-surface shrink-0 relative z-20" style={{ paddingTop: 'calc(env(safe-area-inset-top) + var(--dbz-edge, 0px))' }}>
+      <div className="relative flex-1 min-w-0 flex flex-col app-h">
+        {/* Kopfzeile: grünes Glas, schwebt über dem Inhalt (der Inhalt gleitet
+            darunter durch) und geht nahtlos unter die Statusleiste (Uhrzeit/Akku). */}
+        <header ref={headerRef} className="nav-surface nav-glass absolute top-0 inset-x-0 z-20" style={{ paddingTop: 'calc(env(safe-area-inset-top) + var(--dbz-edge, 0px))' }}>
           <div className="flex items-center gap-1 h-[3.25rem] px-2 md:px-4 lg:px-6">
             {pinned ? (
               <button type="button" onClick={() => setSideMode('auto')} className="hidden md:grid place-items-center h-9 w-9 -ml-1 mr-1 rounded-lg text-sage hover:text-ivory hover:bg-white/[0.08]" aria-label="Seitenleiste lösen (automatisch ausblenden)" title="Seitenleiste lösen">
@@ -500,12 +526,12 @@ export default function AppLayout({ children, title, back, actions, wide = false
                 <ChevronLeft size={28} strokeWidth={2.2} />
               </button>
             ) : <span className="w-2 md:hidden" />}
-            <h1 className={`flex-1 min-w-0 truncate text-ivory font-semibold ${showBack ? 'text-[1.0625rem] md:text-title3' : 'text-[1.375rem] tracking-tight md:text-title3'} ${backOnlyPhone ? 'md:pl-1' : ''}`}>{title}</h1>
+            <h1 className={`flex-1 min-w-0 truncate text-ivory font-semibold transition-[opacity,transform] duration-300 ease-[cubic-bezier(.32,.72,0,1)] ${showBack ? 'text-[1.0625rem] md:text-title3' : 'text-[1.0625rem] md:text-title3 md:!opacity-100 md:!translate-y-0'} ${!showBack && !scrolled ? 'opacity-0 translate-y-1' : 'opacity-100'} ${backOnlyPhone ? 'md:pl-1' : ''}`}>{title}</h1>
             {actions}
             <NavLink to="/benachrichtigungen" className="relative grid place-items-center h-11 w-11 rounded-full text-ivory/90 hover:bg-white/[0.08] active:opacity-60" aria-label="Benachrichtigungen" title="Benachrichtigungen">
               <Bell size={22} strokeWidth={1.9} />
               {unread > 0 && (
-                <span className="absolute top-1.5 right-1 min-w-[18px] h-[18px] px-1 grid place-items-center rounded-full bg-[#E5484D] text-white text-[10px] font-semibold font-mono ring-2 ring-[rgb(var(--header-bg))]">
+                <span className="absolute top-1.5 right-1 min-w-[18px] h-[18px] px-1 grid place-items-center rounded-full bg-[#E5484D] text-white text-[10px] font-semibold font-mono ring-2 ring-[rgb(var(--header-bg)/0.9)]">
                   {unread > 99 ? '99+' : unread}
                 </span>
               )}
@@ -517,20 +543,24 @@ export default function AppLayout({ children, title, back, actions, wide = false
           </div>
         </header>
 
-        {user && !user.demo && <PushNudge user={user} />}
-        <UpdateBanner />
         <RoleFromLink user={user} />
         {user && <ConsentGate user={user} onDone={refresh} />}
         <GuideGate />
-        {user?.demo && (
-          <div className="shrink-0 bg-status-late/12 text-status-late text-footnote px-4 py-1.5 text-center" role="note">
-            Demo-Modus – nur zum Ausprobieren. Nichts wird gespeichert, es gibt keinen Zugriff auf echte Daten.
-          </div>
-        )}
-        {/* Eigener Scroll-Container: scrollt unabhängig von der Navigation. */}
-        <main ref={scrollRef} className="dbz-scroll relative flex-1 overflow-y-auto overscroll-contain">
+        {/* Eigener Scroll-Container: scrollt unabhängig von der Navigation und
+            beginnt unter der schwebenden Kopfzeile (--dbz-header-h). */}
+        <main ref={scrollRef} className="dbz-scroll relative flex-1 overflow-y-auto overscroll-contain" style={{ paddingTop: 'var(--dbz-header-h, 0px)', scrollPaddingTop: 'var(--dbz-header-h, 0px)' }}>
           {/* Hülle ohne eigene Animation: wird beim Herunterziehen verschoben. */}
           <div ref={pageRef}>
+            {user && !user.demo && <PushNudge user={user} />}
+            <UpdateBanner />
+            {user?.demo && (
+              <div className="bg-status-late/12 text-status-late text-footnote px-4 py-1.5 text-center" role="note">
+                Demo-Modus – nur zum Ausprobieren. Nichts wird gespeichert, es gibt keinen Zugriff auf echte Daten.
+              </div>
+            )}
+            {!showBack && pathname !== '/dashboard' && (
+              <div aria-hidden="true" className="md:hidden px-4 pt-3 -mb-2 text-[2.125rem] leading-[1.1] font-bold tracking-[-0.022em] text-ivory">{title}</div>
+            )}
             <div key={pathname} className={`dbz-page px-4 sm:px-6 lg:px-8 xl:px-10 pt-5 md:pt-7 ${wide ? 'max-w-[90rem]' : 'max-w-6xl'} w-full mx-auto pb-[calc(var(--dbz-tabbar-h,0px)+2rem)] md:pb-14`}>{children}</div>
           </div>
           {/* nach dem Inhalt: attachScrollFeel nutzt das erste Kind */}
@@ -546,17 +576,25 @@ export default function AppLayout({ children, title, back, actions, wide = false
   );
 }
 
-// Untere Leiste (iOS-Tab-Bar) – nur auf dem Handy.
+// Untere Leiste – nur auf dem Handy. Schwebende Glas-Leiste (wie die Tab-Leisten
+// von iOS 26): durchscheinend, Inhalt scrollt darunter durch; eine Glas-Kapsel
+// gleitet weich zum aktiven Bereich. Symbole geben beim Drücken sofort nach.
 function MobileTabBar({ tabs, badges, pathname }) {
-  // Tatsächliche Höhe der Leiste (je nach Gerät/Home-Indikator verschieden)
-  // als CSS-Variable bereitstellen -- darauf sitzen z. B. die Seitenleiste im
-  // Qur'an ohne Lücke auf. Ab iPad ist die Leiste ausgeblendet (Höhe 0).
+  // Platz, den die Leiste unten belegt (inkl. Abstand zum Rand), als CSS-Variable
+  // -- darauf sitzen z. B. die Seitenleiste im Qur'an, die Auswahlleiste und der
+  // Aufnahme-Balken. Ab iPad ist die Leiste ausgeblendet (0).
   const navRef = useRef(null);
+  const innerRef = useRef(null);
+  const lensRef = useRef(null);
+  const navigate = useNavigate();
   useEffect(() => {
     const el = navRef.current;
     if (!el) return undefined;
     const root = document.documentElement;
-    const set = () => root.style.setProperty('--dbz-tabbar-h', `${Math.floor(el.getBoundingClientRect().height)}px`);
+    const set = () => {
+      const r = el.getBoundingClientRect();
+      root.style.setProperty('--dbz-tabbar-h', `${r.height ? Math.ceil(window.innerHeight - r.top) : 0}px`);
+    };
     set();
     const ro = new ResizeObserver(set);
     ro.observe(el);
@@ -566,38 +604,158 @@ function MobileTabBar({ tabs, badges, pathname }) {
   const section = `/${pathname.split('/')[1] || ''}`;
   const inTabs = tabs.some((t) => t.to === section);
   const moreBadge = badges.linkedTotal || 0;
+  const activeIndex = Math.max(0, tabs.findIndex((t) => (t.to === '/mehr' ? !inTabs : section === t.to)));
+  const n = tabs.length || 1;
+  const [hover, setHover] = useState(null); // Tab unter dem Finger beim Ziehen
+
+  // --- Liquid Touch: Linse folgt dem Finger, dehnt sich wie ein Tropfen, hebt
+  // sich beim Drücken an und schnappt federnd in den nächsten Tab (lib/liquid.js).
+  const st = useRef({ x: 0, v: 0, target: 0, slot: 0, scale: 1, pressScale: 1, raf: 0, drag: null, suppress: false, ready: false });
+  const reduce = typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+  const render = () => {
+    const s = st.current;
+    const lens = lensRef.current;
+    if (!lens) return;
+    const { sx, sy } = stretch(reduce ? 0 : s.v);
+    lens.style.width = `${s.slot}px`;
+    lens.style.transform = `translate3d(${s.x}px,0,0) scale(${sx * s.scale},${sy * s.scale})`;
+  };
+  const animate = (target, opts = {}) => {
+    const s = st.current;
+    cancelAnimationFrame(s.raf);
+    s.target = target;
+    if (opts.v != null) s.v = opts.v;
+    if (reduce) { s.x = target; s.v = 0; s.scale = s.pressScale; render(); return; }
+    let last = performance.now();
+    const step = (now) => {
+      const dt = Math.min(0.032, (now - last) / 1000);
+      last = now;
+      const next = springStep(s, s.target, dt, opts);
+      s.x = next.x; s.v = next.v;
+      s.scale += (s.pressScale - s.scale) * Math.min(1, dt * 16);
+      render();
+      if (springAtRest(s, s.target) && Math.abs(s.scale - s.pressScale) < 0.002) { s.x = s.target; s.v = 0; s.scale = s.pressScale; render(); return; }
+      s.raf = requestAnimationFrame(step);
+    };
+    s.raf = requestAnimationFrame(step);
+  };
+  // Breite eines Tabs messen; beim ersten Mal ohne Animation hinsetzen.
+  useEffect(() => {
+    const el = innerRef.current;
+    if (!el) return undefined;
+    const measure = () => {
+      const s = st.current;
+      s.slot = (el.clientWidth - 12) / n;
+      if (!s.drag) { s.x = activeIndex * s.slot; s.target = s.x; }
+      render();
+      s.ready = true;
+    };
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => { ro.disconnect(); cancelAnimationFrame(st.current.raf); };
+  }, [n]);
+  // Aktiver Bereich hat gewechselt (Tippen, Zurück, Link) -> federnd hingleiten.
+  useEffect(() => {
+    const s = st.current;
+    if (!s.ready || s.drag) return;
+    animate(activeIndex * s.slot);
+  }, [activeIndex]);
+
+  const fingerX = (e) => {
+    const r = innerRef.current.getBoundingClientRect();
+    return e.clientX - r.left - 6 - st.current.slot / 2;
+  };
+  const onPointerDown = (e) => {
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    const s = st.current;
+    s.drag = { x0: e.clientX, moved: false, hist: [[e.clientX, e.timeStamp]], idx: activeIndex };
+    s.pressScale = 1.12; // Tropfen hebt sich
+    animate(clampRubber(fingerX(e), 0, (n - 1) * s.slot, s.slot), { response: 0.3, damping: 0.85 });
+  };
+  const onPointerMove = (e) => {
+    const s = st.current;
+    const d = s.drag;
+    if (!d) return;
+    if (!d.moved && Math.abs(e.clientX - d.x0) > 8) {
+      d.moved = true;
+      try { e.currentTarget.setPointerCapture(e.pointerId); } catch { /* egal */ }
+    }
+    if (!d.moved) return;
+    d.hist.push([e.clientX, e.timeStamp]);
+    if (d.hist.length > 6) d.hist.shift();
+    const [x0, t0] = d.hist[0];
+    const v = ((e.clientX - x0) / Math.max(1, e.timeStamp - t0)) * 1000;
+    cancelAnimationFrame(s.raf);
+    s.x = clampRubber(fingerX(e), 0, (n - 1) * s.slot, s.slot); // 1:1 mit dem Finger
+    s.v = v;
+    s.scale = s.pressScale;
+    render();
+    const idx = nearestIndex(s.x, s.slot, n);
+    if (idx !== d.idx) { d.idx = idx; setHover(idx); haptic(); }
+  };
+  const release = (e, cancelled) => {
+    const s = st.current;
+    const d = s.drag;
+    if (!d) return;
+    s.drag = null;
+    s.pressScale = 1;
+    setHover(null);
+    if (d.moved && !cancelled) {
+      s.suppress = true; // der folgende Klick soll nicht noch einmal navigieren
+      const idx = nearestIndex(s.x + project(s.v) * 0.35, s.slot, n);
+      animate(idx * s.slot, { v: s.v });
+      if (idx !== activeIndex) { haptic(); navigate(tabs[idx].to); }
+      return;
+    }
+    // Tippen: der Link navigiert gleich; die Linse gleitet schon zum angetippten Tab.
+    animate((cancelled ? activeIndex : nearestIndex(fingerX(e), s.slot, n)) * s.slot);
+  };
+
   return (
     <nav
       ref={navRef}
-      className="md:hidden fixed bottom-0 inset-x-0 z-30 flex border-t border-line/80 backdrop-blur-xl backdrop-saturate-150"
-      style={{ paddingBottom: 'max(env(safe-area-inset-bottom), 0.375rem)', backgroundColor: 'rgb(var(--tabbar-bg) / 0.88)' }}
+      className="dbz-tabbar md:hidden fixed inset-x-3 z-30 rounded-[1.9rem]"
+      style={{ bottom: 'max(calc(env(safe-area-inset-bottom) - 0.35rem), 0.6rem)' }}
       aria-label="Bereiche"
     >
-      {tabs.map(({ to, label, icon: Icon }) => {
-        const active = to === '/mehr' ? !inTabs : section === to;
-        const count = to === '/mehr' ? moreBadge : badgeFor(to, badges);
-        return (
-          <NavLink
-            key={to}
-            to={to}
-            aria-current={active ? 'page' : undefined}
-            className={[
-              'relative flex-1 min-w-0 flex flex-col items-center gap-[3px] pt-2 pb-0.5 transition-colors duration-150 active:opacity-60',
-              active ? 'text-mint-light dark:text-mint' : 'text-sage-muted',
-            ].join(' ')}
-          >
-            <span className="relative">
-              <Icon size={25} strokeWidth={active ? 2.2 : 1.7} aria-hidden="true" />
-              {count > 0 && (
-                <span className="absolute -top-1 -right-2.5 min-w-[18px] h-[18px] px-1 grid place-items-center rounded-full bg-[#E5484D] text-white text-[10px] font-semibold font-mono">
-                  {count > 99 ? '99+' : count}
-                </span>
-              )}
-            </span>
-            <span className={`text-[10.5px] leading-none truncate max-w-full px-0.5 ${active ? 'font-semibold' : 'font-medium'}`}>{TAB_LABEL[to] || label}</span>
-          </NavLink>
-        );
-      })}
+      <div
+        ref={innerRef}
+        className="relative flex p-1.5 touch-none"
+        onPointerDown={onPointerDown}
+        onPointerMove={onPointerMove}
+        onPointerUp={(e) => release(e, false)}
+        onPointerCancel={(e) => release(e, true)}
+      >
+        <span ref={lensRef} aria-hidden="true" className="dbz-tab-lens absolute left-1.5 top-1.5 bottom-1.5 rounded-[1.5rem] origin-center will-change-transform" />
+        {tabs.map(({ to, label, icon: Icon }, i) => {
+          const active = hover != null ? i === hover : i === activeIndex;
+          const count = to === '/mehr' ? moreBadge : badgeFor(to, badges);
+          return (
+            <NavLink
+              key={to}
+              to={to}
+              draggable={false}
+              onClick={(e) => { if (st.current.suppress) { e.preventDefault(); st.current.suppress = false; } }}
+              aria-current={i === activeIndex ? 'page' : undefined}
+              className={[
+                'dbz-tab relative z-[1] flex-1 min-w-0 flex flex-col items-center gap-[3px] pt-[7px] pb-[6px] rounded-[1.5rem] transition-colors duration-200',
+                active ? 'text-mint dark:text-mint' : 'text-[rgb(var(--tab-inactive))]',
+              ].join(' ')}
+            >
+              <span className={`relative transition-transform duration-300 ease-[cubic-bezier(.32,.72,0,1)] ${hover === i ? 'scale-[1.15]' : ''}`}>
+                <Icon size={24} strokeWidth={active ? 2.1 : 1.75} fill={active ? 'currentColor' : 'none'} fillOpacity={active ? 0.16 : 0} aria-hidden="true" />
+                {count > 0 && (
+                  <span className="dbz-tab-badge absolute -top-1.5 -right-3 min-w-[19px] h-[19px] px-[5px] grid place-items-center rounded-full bg-[#E5484D] text-white text-[10.5px] font-semibold tabular-nums">
+                    {count > 99 ? '99+' : count}
+                  </span>
+                )}
+              </span>
+              <span className={`text-[10.5px] leading-none tracking-[0.01em] truncate max-w-full px-0.5 ${active ? 'font-semibold' : 'font-medium'}`}>{TAB_LABEL[to] || label}</span>
+            </NavLink>
+          );
+        })}
+      </div>
     </nav>
   );
 }
@@ -703,7 +861,7 @@ function AccountSwitcher({ open, onClose, currentUser, onLogout, collapsed, from
     <div className="fixed inset-0 z-50" role="dialog" aria-modal="true" aria-label="Konto und Rolle">
       <div className="dbz-backdrop absolute inset-0 bg-black/40 md:bg-black/10" onClick={onClose} />
       {/* Handy: Sheet */}
-      <div ref={panelRef} className="md:hidden dbz-sheet absolute inset-x-0 bottom-0 rounded-t-[1.5rem] bg-bg dark:bg-card px-4 pt-2 pb-[calc(1rem+env(safe-area-inset-bottom))] max-h-[85vh] overflow-y-auto shadow-float">
+      <div ref={panelRef} className="md:hidden dbz-sheet dbz-glass-sheet absolute inset-x-0 bottom-0 rounded-t-[1.5rem] bg-bg dark:bg-card px-4 pt-2 pb-[calc(1rem+env(safe-area-inset-bottom))] max-h-[85vh] overflow-y-auto shadow-float">
         <div className="mx-auto mb-3 h-1.5 w-10 rounded-full bg-sage-muted/30" aria-hidden="true" />
         <div className="flex items-center justify-between mb-4 px-1">
           <h2 className="text-title3 text-ivory">Konto</h2>

@@ -2,7 +2,7 @@
 import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
-  Hand, LifeBuoy, Bell, Smartphone, LayoutDashboard, QrCode, Mic, CalendarClock, CalendarX, MessagesSquare,
+  Hand, LifeBuoy, Bell, Smartphone, House, QrCode, Mic, CalendarClock, CalendarX, MessagesSquare,
   Book, ClipboardList, Lightbulb, Link2, BarChart3, CheckSquare, Users2, ShieldCheck, ChevronLeft, ChevronRight, X,
 } from 'lucide-react';
 import { api } from '../lib/api.js';
@@ -12,7 +12,7 @@ import { deviceSetupDone } from './Consent.jsx';
 import { Button } from './ui.jsx';
 
 const ICONS = {
-  hand: Hand, help: LifeBuoy, bell: Bell, phone: Smartphone, home: LayoutDashboard, qr: QrCode, mic: Mic,
+  hand: Hand, help: LifeBuoy, bell: Bell, phone: Smartphone, home: House, qr: QrCode, mic: Mic,
   calendar: CalendarClock, absence: CalendarX, chat: MessagesSquare, book: Book, protocol: ClipboardList,
   lightbulb: Lightbulb, link: Link2, chart: BarChart3, check: CheckSquare, users: Users2, shield: ShieldCheck,
 };
