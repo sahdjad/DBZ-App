@@ -37,6 +37,24 @@ macOS Tahoe). Deshalb baut GitHub die App: `.github/workflows/ios.yml`.
   „App Manager“; Inhalt der .p8-Datei). Die App muss vorher einmal in App Store Connect angelegt sein
   (Bundle-ID `org.deenbildungszentrum.dbz`).
 
+## Ohne aktuelles Xcode aufs eigene iPhone (xtool, kostenlose Apple-ID)
+
+Für den Mac des Betreibers (Intel, Xcode 27 läuft nicht): Die Cloud baut eine unsignierte `DBZ.ipa`
+(Artefakt „DBZ-ipa-unsigniert“ im Lauf „iOS-App“ unter GitHub → Actions). [xtool](https://github.com/xtool-org/xtool)
+signiert sie mit einer Apple-ID und installiert sie per Kabel – ohne Xcode.
+
+```bash
+brew install xtool-org/tap/xtool   # Homebrew vorausgesetzt
+xtool setup                        # Anmeldung: „Password“ (kostenlose Apple-ID)
+xtool devices                      # iPhone per Kabel verbunden und „Vertrauen“ getippt?
+xtool install ~/Downloads/DBZ.ipa
+```
+
+Einschränkungen mit kostenloser Apple-ID: App läuft 7 Tage (dann erneut installieren), Bundle-ID bekommt einen
+Zusatz, Push-Mitteilungen gehen nicht. Die Anmeldung per Passwort nutzt inoffizielle Apple-Schnittstellen –
+xtool empfiehlt dafür eine eigene Apple-ID. Auf dem iPhone den Entwicklermodus einschalten
+(Einstellungen → Datenschutz & Sicherheit). Nicht geprüft: ob xtool auf Intel-Macs läuft.
+
 ## Auf dem eigenen iPhone ausprobieren (Mac mit aktuellem Xcode)
 
 Benötigt: Mac mit **Xcode** (kostenlos im Mac App Store) und **Node 22**.
