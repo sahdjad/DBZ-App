@@ -1,0 +1,23 @@
+{
+  "name": "dbz-app-ios",
+  "private": true,
+  "version": "1.0.0",
+  "description": "Native iPhone-/iPad-Hülle der DBZ-App (Capacitor). Lädt die Oberfläche vom DBZ-Server, damit Änderungen ohne App-Store-Prüfung live gehen; native Funktionen (Haptik, Push, Kamera, Wallet) kommen über Capacitor-Plugins.",
+  "scripts": {
+    "sync": "cap sync ios",
+    "open": "cap open ios"
+  },
+  "dependencies": {
+    "@capacitor/core": "8.7.1",
+    "@capacitor/ios": "8.7.1",
+    "@capacitor/haptics": "8.0.2",
+    "@capacitor/status-bar": "8.0.4",
+    "@capacitor/splash-screen": "8.0.2"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "8.7.1"
+  },
+  "engines": {
+    "node": ">=22"
+  }
+}

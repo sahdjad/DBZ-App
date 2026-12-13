@@ -1,4 +1,5 @@
 // Leichtes haptisches Feedback (kurzes "Ticken") beim Antippen.
+// - Native iPhone-App (Capacitor): echte Taptic Engine (Haptics-Plugin).
 // - Android (Chrome): Vibrations-Schnittstelle.
 // - iPhone/iPad: Safari kennt keine Vibrations-Schnittstelle. Ab iOS 18 löst
 //   aber das Umschalten eines System-Schalters (<input type=checkbox switch>)
@@ -22,6 +23,15 @@ export function haptic(kind = 'light') {
   if (now - last < 60) return; // nicht doppelt bei einem Tippen
   last = now;
   try {
+    // Native iPhone-App (Capacitor): echte Taptic Engine über das Haptics-Plugin.
+    const cap = typeof window !== 'undefined' ? window.Capacitor : null;
+    if (cap?.isNativePlatform?.() && cap.Plugins?.Haptics) {
+      const H = cap.Plugins.Haptics;
+      if (kind === 'success') H.notification({ type: 'SUCCESS' });
+      else if (kind === 'warning') H.notification({ type: 'WARNING' });
+      else H.impact({ style: kind === 'medium' ? 'MEDIUM' : 'LIGHT' });
+      return;
+    }
     if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
       navigator.vibrate(kind === 'success' ? [10, 50, 10] : kind === 'warning' ? [20, 60, 20] : 8);
       return;

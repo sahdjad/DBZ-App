@@ -1,0 +1,28 @@
+{
+  "appId": "org.deenbildungszentrum.dbz",
+  "appName": "DBZ",
+  "webDir": "www",
+  "server": {
+    "url": "https://dbz-app.onrender.com",
+    "cleartext": false,
+    "allowNavigation": ["dbz-app.onrender.com"]
+  },
+  "ios": {
+    "contentInset": "never",
+    "scheme": "DBZ",
+    "backgroundColor": "#F7F6F2",
+    "limitsNavigationsToAppBoundDomains": true
+  },
+  "plugins": {
+    "SplashScreen": {
+      "launchAutoHide": true,
+      "launchShowDuration": 600,
+      "backgroundColor": "#F7F6F2",
+      "showSpinner": false
+    },
+    "StatusBar": {
+      "overlaysWebView": true,
+      "style": "DARK"
+    }
+  }
+}
