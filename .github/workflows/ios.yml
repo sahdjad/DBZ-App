@@ -3,7 +3,9 @@
 # nicht gebraucht (docs/IOS-APP.md).
 #
 # 1. „bauen“: läuft immer, ohne Apple-Konto. Baut die App für den Simulator,
-#    startet sie und legt ein Bildschirmfoto als Ergebnis ab (Artefakt).
+#    startet sie und legt ein Bildschirmfoto ab; baut außerdem eine unsignierte
+#    DBZ.ipa für echte iPhones (Artefakt „DBZ-ipa-unsigniert“), die sich mit
+#    xtool (github.com/xtool-org/xtool) per Kabel signieren und installieren lässt.
 # 2. „testflight“: nur von Hand (Actions → iOS-App → Run workflow) und nur, wenn
 #    die Zugangsdaten des Apple Developer Program als Secrets hinterlegt sind
 #    (ASC_KEY_ID, ASC_ISSUER_ID, ASC_KEY_P8, APPLE_TEAM_ID). Baut signiert und lädt
@@ -76,6 +78,20 @@ jobs:
             --predicate 'process == "App" OR process CONTAINS "WebContent" OR process CONTAINS "WebKit"' \
             > "$GITHUB_WORKSPACE/app-log.txt" 2>&1 || true
           tail -60 "$GITHUB_WORKSPACE/app-konsole.txt" || true
+      - name: Für echte iPhones bauen (unsigniert, .ipa zum Installieren mit xtool)
+        working-directory: mobile/ios/App
+        run: |
+          xcodebuild -project App.xcodeproj -scheme App -configuration Release \
+            -sdk iphoneos -destination 'generic/platform=iOS' \
+            -derivedDataPath build-device CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" build | tail -20
+          mkdir -p Payload
+          cp -R build-device/Build/Products/Release-iphoneos/App.app Payload/
+          zip -qry "$GITHUB_WORKSPACE/DBZ.ipa" Payload
+          ls -la "$GITHUB_WORKSPACE/DBZ.ipa"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DBZ-ipa-unsigniert
+          path: DBZ.ipa
       - uses: actions/upload-artifact@v4
         if: always()
         with:
