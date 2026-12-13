@@ -90,6 +90,15 @@ jobs:
           xcrun simctl io "$UDID" screenshot "$GITHUB_WORKSPACE/simulator-15s.png"
           sleep 30
           xcrun simctl io "$UDID" screenshot "$GITHUB_WORKSPACE/simulator.png"
+          # Vorführung der echten iOS-Tab-Leiste (Liquid Glass) mit Beispiel-Bereichen, hell und dunkel
+          xcrun simctl terminate "$UDID" org.deenbildungszentrum.dbz || true
+          SIMCTL_CHILD_DBZ_DEMO_TABS=1 xcrun simctl launch "$UDID" org.deenbildungszentrum.dbz
+          sleep 20
+          xcrun simctl io "$UDID" screenshot "$GITHUB_WORKSPACE/tableiste-hell.png"
+          xcrun simctl ui "$UDID" appearance dark
+          sleep 5
+          xcrun simctl io "$UDID" screenshot "$GITHUB_WORKSPACE/tableiste-dunkel.png"
+          xcrun simctl ui "$UDID" appearance light
           xcrun simctl spawn "$UDID" log show --last 3m --style compact \
             --predicate 'process == "App" OR process CONTAINS "WebContent" OR process CONTAINS "WebKit"' \
             > "$GITHUB_WORKSPACE/app-log.txt" 2>&1 || true
@@ -101,6 +110,8 @@ jobs:
           path: |
             simulator.png
             simulator-15s.png
+            tableiste-hell.png
+            tableiste-dunkel.png
             safari.png
             app-konsole.txt
             app-log.txt

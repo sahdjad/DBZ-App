@@ -7,11 +7,10 @@ keine versteckten Anweisungen. Bewusst nur die Skills, die für die DBZ-App auf 
 | Skill | Quelle (Stand) | Lizenz |
 |---|---|---|
 | `hig` (Human Interface Guidelines zum Nachschlagen) | github.com/Prisma-Labs-Dev/apple-skills (4986260) | MIT, siehe `hig/LICENSE` |
-| `mobile-native`, `apple-design`, `break-ui`, `emil-design-eng`, `review-animations`, `remove-animations`, `animation-performance`, `choreograph` (Web-App wie eine native App, Bewegung, Belastungstest der Oberfläche) | github.com/emilkowalski/skills (64eb3de) | MIT, siehe jeweilige `LICENSE` |
+| alle Skills aus emilkowalski/skills (u. a. `mobile-native`, `apple-design`, `break-ui`, `emil-design-eng`, `animate`, `animate-expo`, `gestures`, `interrupt-ui`, `fix-layout-shift`, `write-swift`, `review-animations`, `improve-animations`) | github.com/emilkowalski/skills (8191efe) | MIT, siehe jeweilige `LICENSE` |
+| `apple-design-hig` (HIG-Prüfung mit Apples Richtlinien-Texten, Liquid Glass, Code-Audit; umbenannt wegen Namensgleichheit) | github.com/dickwu/apple-design-skill (244c446) | MIT, siehe `LICENSE` und `NOTICE.md` |
 | `app-store-review`, `app-store-optimization`, `ios-accessibility`, `swiftui-webkit`, `push-notifications`, `authentication`, `passkit`, `ios-localization`, `swift-security` | github.com/dpearson2699/swift-ios-skills (8d90fd1) | PolyForm Perimeter 1.0.0, siehe jeweilige `LICENSE` (Nutzung erlaubt, kein Konkurrenzprodukt zu den Skills) |
 
-Nicht übernommen aus emilkowalski/skills: React-Native/Expo, Swift-Schreibstil, Sonner, Bibliothekswahl, Prototypen,
-Geschmacks-Regeln, Glossar – passen nicht zur DBZ-App oder würden neue Bibliotheken nahelegen.
 `break-ui`: Der Schalter für Extremdaten bleibt nur in der Entwicklung, nie in Produktion, und nutzt nur erfundene Testdaten.
 
 Hinweis: Die Skills sind Anweisungen für Claude. Bei Aktualisierung erneut durchsehen, bevor sie übernommen werden.
@@ -35,3 +34,9 @@ nichts dauerhaft global speichert. Vorher durchgesehen: Text und Referenzen; kei
   nur auf ausdrücklichen Aufruf.
 - Für das Liquid-Design der nativen App besonders wichtig: `ios-liquid-glass`, `swiftui-liquid-glass`,
   `corehaptics`, `usernotifications`, `push-notifications`, `authentication`, `uikit`, `ios-dev`.
+
+## Erweiterung 13.12.2026 (2): emilkowalski/skills komplett, dickwu/apple-design-skill
+
+Auf Wunsch des Betreibers. `apple-design-hig` bringt Node-Skripte mit (`scripts/`: Kontrast-Prüfung, Verweis-Prüfung,
+`pull-hig.mjs` lädt nur Apples HIG-Seiten von developer.apple.com) – durchgesehen, keine weiteren Netzzugriffe, werden
+weder von `npm test` noch vom Linter erfasst und nur bei Bedarf von Hand gestartet.
