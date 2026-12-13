@@ -15,3 +15,23 @@ Geschmacks-Regeln, Glossar – passen nicht zur DBZ-App oder würden neue Biblio
 `break-ui`: Der Schalter für Extremdaten bleibt nur in der Entwicklung, nie in Produktion, und nutzt nur erfundene Testdaten.
 
 Hinweis: Die Skills sind Anweisungen für Claude. Bei Aktualisierung erneut durchsehen, bevor sie übernommen werden.
+
+## Erweiterung 13.12.2026: beide Apple-Pakete vollständig
+
+Auf Wunsch des Betreibers (Weg zur echten iPhone-App, `docs/IOS-APP.md`) sind jetzt **alle** Skills aus beiden
+Paketen im Projekt – statt des globalen Codex-Befehls (`npx skills add … --agent codex -g`), weil die Cloud-Sitzung
+nichts dauerhaft global speichert. Vorher durchgesehen: Text und Referenzen; keine versteckten Anweisungen gefunden.
+
+| Paket | Stand | Lizenz | Skills |
+|---|---|---|---|
+| github.com/dpearson2699/swift-ios-skills | 8d90fd1 | PolyForm Perimeter 1.0.0 | alle 86 unter ihrem Namen |
+| github.com/Prisma-Labs-Dev/apple-skills | 4986260 | MIT | alle 29 aus `skills/` (nicht `disabled-skills/`) |
+
+- Neun Namen gibt es in beiden Paketen (eventkit, healthkit, mapkit, storekit, swift-concurrency, swift-testing,
+  swiftdata, tipkit, widgetkit): Die Fassung von dpearson2699 behält den Namen, die von Prisma-Labs heißt
+  `<name>-apple`.
+- Enthaltene Skripte (`ios-ettrace-performance/scripts`, `ios-memgraph-analysis/scripts`, Vorlagen in
+  `guide-macos-spm-packaging/assets/templates`) sind Werkzeuge für Xcode am Mac. Sie laufen nie automatisch,
+  nur auf ausdrücklichen Aufruf.
+- Für das Liquid-Design der nativen App besonders wichtig: `ios-liquid-glass`, `swiftui-liquid-glass`,
+  `corehaptics`, `usernotifications`, `push-notifications`, `authentication`, `uikit`, `ios-dev`.
