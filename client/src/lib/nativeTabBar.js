@@ -1,0 +1,50 @@
+// Echte iOS-Tab-Leiste in der iPhone-App (mobile/ios/App/App/DBZNative.swift).
+// In der App zeigt Apples UITabBar die Bereiche – mit dem originalen Liquid
+// Glass ab iOS 26. Die Web-Oberfläche liefert nur Titel, SF-Symbol, Pfad und
+// Zähler und navigiert, wenn die native Leiste „dbzTabSelect“ meldet.
+// Im Browser und als Home-Bildschirm-Web-App bleibt die Web-Leiste.
+
+const SYMBOLS = {
+  '/dashboard': 'house',
+  '/unterricht': 'person.3',
+  '/aufgaben': 'book',
+  '/quran': 'book.closed',
+  '/nachrichten': 'bubble.left.and.bubble.right',
+  '/mehr': 'ellipsis.circle',
+  '/checkin': 'qrcode.viewfinder',
+  '/kalender': 'calendar',
+  '/leitung': 'chart.bar',
+  '/admin': 'gearshape',
+  '/abwesenheit': 'calendar.badge.minus',
+  '/protokolle': 'list.clipboard',
+  '/korrektur': 'checkmark.square',
+  '/klassenliste': 'person.2',
+  '/ankuendigungen': 'megaphone',
+};
+
+/** SF-Symbol für einen Bereich (Apple-Symbole; „.fill“ hängt die App beim aktiven Tab an). */
+export const sfSymbol = (path) => SYMBOLS[path] || 'circle';
+
+/** Läuft die Seite in der nativen iPhone-App? */
+export function isNativeShell(win = typeof window !== 'undefined' ? window : undefined) {
+  return Boolean(win?.Capacitor?.isNativePlatform?.() && win.Capacitor.getPlatform?.() === 'ios');
+}
+
+/** Daten für die native Leiste (rein, testbar). */
+export function nativeTabsPayload(tabs, activeIndex, countFor, labelFor = (t) => t.label) {
+  return {
+    active: activeIndex,
+    tabs: tabs.map((t) => ({ title: labelFor(t), symbol: sfSymbol(t.to), path: t.to, badge: Math.max(0, Number(countFor(t)) || 0) })),
+  };
+}
+
+function call(method, options = {}) {
+  const cap = window.Capacitor;
+  if (cap?.nativePromise) return cap.nativePromise('DBZTabBar', method, options);
+  const plugin = cap?.Plugins?.DBZTabBar;
+  return plugin?.[method] ? plugin[method](options) : Promise.reject(new Error('DBZTabBar fehlt'));
+}
+
+/** Bereiche an die native Leiste geben; liefert die belegte Höhe (Punkte). */
+export const setNativeTabs = (payload) => call('setTabs', payload);
+export const hideNativeTabs = () => call('hide');

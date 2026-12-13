@@ -54,6 +54,7 @@ import PullToRefresh from './PullToRefresh.jsx';
 import { requestRefresh } from '../lib/refresh.js';
 import { springStep, springAtRest, project, clampRubber, stretch, nearestIndex } from '../lib/liquid.js';
 import { haptic } from '../lib/haptics.js';
+import { isNativeShell, nativeTabsPayload, setNativeTabs, hideNativeTabs } from '../lib/nativeTabBar.js';
 import { ConsentGate } from './Consent.jsx';
 import { GuideGate } from './GuideTour.jsx';
 
@@ -608,6 +609,44 @@ function MobileTabBar({ tabs, badges, pathname }) {
   const n = tabs.length || 1;
   const [hover, setHover] = useState(null); // Tab unter dem Finger beim Ziehen
 
+  // In der iPhone-App: Apples echte Tab-Leiste (Liquid Glass) statt der Web-Leiste.
+  const native = isNativeShell();
+  const badgeKey = tabs.map((t) => (t.to === '/mehr' ? moreBadge : badgeFor(t.to, badges))).join(',');
+  useEffect(() => {
+    if (!native) return undefined;
+    const root = document.documentElement;
+    // Offene Dialoge/Blätter (aria-modal) liegen in der Webansicht unter der nativen
+    // Leiste – solange einer offen ist, tritt die Leiste zurück (HIG: Modal verdeckt Tabs).
+    let last = '';
+    const sync = (force) => {
+      const modal = Boolean(document.querySelector('[aria-modal="true"]'));
+      const dark = root.classList.contains('dark');
+      const wide = window.innerWidth >= 768;
+      const key = `${modal}|${dark}|${wide}`;
+      if (!force && key === last) return;
+      last = key;
+      if (wide) { hideNativeTabs().catch(() => {}); root.style.setProperty('--dbz-tabbar-h', '0px'); return; }
+      if (modal) { hideNativeTabs().catch(() => {}); return; }
+      const payload = { ...nativeTabsPayload(tabs, activeIndex, (t) => (t.to === '/mehr' ? moreBadge : badgeFor(t.to, badges)), (t) => TAB_LABEL[t.to] || t.label), dark };
+      setNativeTabs(payload).then((r) => root.style.setProperty('--dbz-tabbar-h', `${Math.ceil(Number(r?.height) || 0)}px`)).catch(() => {});
+    };
+    sync(true);
+    const onResize = () => sync(true);
+    const mo = new MutationObserver(() => sync(false));
+    mo.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['aria-modal'] });
+    mo.observe(root, { attributes: true, attributeFilter: ['class'] });
+    window.addEventListener('resize', onResize);
+    return () => { mo.disconnect(); window.removeEventListener('resize', onResize); };
+  }, [native, tabs.map((t) => t.to).join(','), activeIndex, badgeKey]);
+  // Verschwindet die Web-Leiste (Abmelden, Anmeldeseite), verschwindet auch die native.
+  useEffect(() => (native ? () => { hideNativeTabs().catch(() => {}); document.documentElement.style.setProperty('--dbz-tabbar-h', '0px'); } : undefined), [native]);
+  useEffect(() => {
+    if (!native) return undefined;
+    const onSelect = (e) => { if (typeof e.path === 'string') navigate(e.path); };
+    window.addEventListener('dbzTabSelect', onSelect);
+    return () => window.removeEventListener('dbzTabSelect', onSelect);
+  }, [native]);
+
   // --- Liquid Touch: Linse folgt dem Finger, dehnt sich wie ein Tropfen, hebt
   // sich beim Drücken an und schnappt federnd in den nächsten Tab (lib/liquid.js).
   const st = useRef({ x: 0, v: 0, target: 0, slot: 0, scale: 1, pressScale: 1, raf: 0, drag: null, suppress: false, ready: false });
@@ -712,6 +751,7 @@ function MobileTabBar({ tabs, badges, pathname }) {
     animate((cancelled ? activeIndex : nearestIndex(fingerX(e), s.slot, n)) * s.slot);
   };
 
+  if (native) return null;
   return (
     <nav
       ref={navRef}
