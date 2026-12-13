@@ -12,7 +12,7 @@ const relaxed = {
 
 export default [
   { linterOptions: { reportUnusedDisableDirectives: 'off' } },
-  { ignores: ['**/node_modules/**', 'client/dist/**', 'client/public/**', 'server/data/**', 'e2e/**'] },
+  { ignores: ['**/node_modules/**', 'client/dist/**', 'client/public/**', 'server/data/**', 'e2e/**', 'mobile/ios/**', 'mobile/www/**'] },
   {
     files: ['server/**/*.js', 'scripts/**/*.{js,mjs}', '*.js'],
     languageOptions: { ecmaVersion: 2023, sourceType: 'module', globals: { ...globals.node } },
