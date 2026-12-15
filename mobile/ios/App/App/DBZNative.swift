@@ -109,11 +109,9 @@ final class DBZRootController: UIViewController, UITabBarDelegate {
             let badge = tab["badge"] as? Int ?? 0
             tabBar.items?[index].badgeValue = badge > 0 ? (badge > 99 ? "99+" : String(badge)) : nil
         }
-        if active >= 0, active < (tabBar.items?.count ?? 0) {
-            tabBar.selectedItem = tabBar.items?[active]
-        } else {
-            tabBar.selectedItem = nil
-        }
+        // Nur bei echter Änderung neu auswählen – sonst stört es die laufende Druck-Animation.
+        let target = (active >= 0 && active < (tabBar.items?.count ?? 0)) ? tabBar.items?[active] : nil
+        if tabBar.selectedItem !== target { tabBar.selectedItem = target }
         showBar(true)
     }
 
