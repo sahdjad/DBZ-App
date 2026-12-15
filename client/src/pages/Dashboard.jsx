@@ -258,7 +258,9 @@ function ParentHome({ d }) {
       {d.children.length === 0 ? (
         <Card><EmptyState icon={Users2} title="Keine verknüpften Kinder" text="Die DBZ-Leitung verknüpft dein Konto mit deinen Kindern." /></Card>
       ) : (
-        <div className="grid gap-3 sm:grid-cols-2">
+        // Spalten nach verfügbarer Breite (nicht nach Bildschirm): auf dem iPad steht der
+        // Abschnitt in einer halben Spalte – zwei Karten nebeneinander wären dort zu schmal.
+        <div className="grid gap-3 grid-cols-[repeat(auto-fill,minmax(min(100%,17rem),1fr))]">
           {d.children.map((c) => {
             const a = c.attendance;
             const rate = a.sessions ? Math.round(((a.present + a.late) / a.sessions) * 100) : 0;
