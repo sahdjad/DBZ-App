@@ -6,7 +6,7 @@
 #    startet sie und legt ein Bildschirmfoto ab; baut außerdem eine unsignierte
 #    DBZ.ipa für echte iPhones (Artefakt „DBZ-ipa-unsigniert“), die sich mit
 #    xtool (github.com/xtool-org/xtool) per Kabel signieren und installieren lässt.
-# 2. „testflight“: nur von Hand (Actions → iOS-App → Run workflow) und nur, wenn
+# 2. TestFlight (im selben Job): nur von Hand (Actions → iOS-App → Run workflow) und nur, wenn
 #    die Zugangsdaten des Apple Developer Program als Secrets hinterlegt sind
 #    (ASC_KEY_ID, ASC_ISSUER_ID, ASC_KEY_P8, APPLE_TEAM_ID). Baut signiert und lädt
 #    zu TestFlight hoch. Vorher nichts davon einrichten -- kostet erst mit Konto.
@@ -24,14 +24,22 @@ on:
         description: 'Signiert bauen und zu TestFlight hochladen (braucht Apple-Konto-Secrets)'
         type: boolean
         default: false
+      mac:
+        description: 'Mac-Typ von GitHub (bei langer Warteschlange: macos-15-intel)'
+        type: choice
+        options: [macos-26, macos-15-intel]
+        default: macos-26
 
 permissions:
   contents: read
 
 jobs:
   bauen:
-    runs-on: macos-26
+    runs-on: ${{ inputs.mac || 'macos-26' }}
     timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash   # mit pipefail: Fehler von xcodebuild gehen hinter „| tail“ nicht verloren
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -43,6 +51,9 @@ jobs:
           echo "Xcode: $XC"
           sudo xcode-select -s "$XC"
           xcodebuild -version
+          # Apple nimmt nur Builds mit aktuellem SDK an (Xcode 26 oder neuer).
+          MAJOR=$(xcodebuild -version | head -1 | sed -E 's/Xcode ([0-9]+).*/\1/')
+          if [ "$MAJOR" -lt 26 ]; then echo "::error::Xcode $MAJOR ist zu alt (mindestens 26)"; exit 1; fi
       - name: Capacitor vorbereiten
         working-directory: mobile
         run: |
@@ -68,96 +79,62 @@ jobs:
         with:
           name: DBZ-ipa-unsigniert
           path: DBZ.ipa
-      - name: Im Simulator starten und Bildschirmfoto machen
-        continue-on-error: true
-        timeout-minutes: 12
-        working-directory: mobile/ios/App
-        run: |
-          UDID=$(xcrun simctl list devices available -j | python3 -c "import json,sys; d=json.load(sys.stdin)['devices']; print(next(x['udid'] for r in sorted(d, reverse=True) if 'iOS' in r for x in d[r] if x['name'].startswith('iPhone')))")
-          echo "Simulator: $UDID"
-          xcrun simctl boot "$UDID"
-          xcrun simctl bootstatus "$UDID" -b
-          xcrun simctl install "$UDID" build/Build/Products/Debug-iphonesimulator/App.app
-          # Zum Vergleich: Erreicht der Simulator den DBZ-Server in Safari?
-          curl -s -o /dev/null -w "Server: %{http_code} in %{time_total}s\n" https://dbz-app.onrender.com/api/health || true
-          xcrun simctl openurl "$UDID" https://dbz-app.onrender.com/
-          sleep 25
-          xcrun simctl io "$UDID" screenshot "$GITHUB_WORKSPACE/safari.png"
-          xcrun simctl terminate "$UDID" com.apple.mobilesafari || true
-          # App starten, Protokoll mitschreiben (Konsole der Web-Oberfläche in Debug-Builds)
-          xcrun simctl launch --console-pty "$UDID" org.deenbildungszentrum.dbz > "$GITHUB_WORKSPACE/app-konsole.txt" 2>&1 &
-          sleep 15
-          xcrun simctl io "$UDID" screenshot "$GITHUB_WORKSPACE/simulator-15s.png"
-          sleep 30
-          xcrun simctl io "$UDID" screenshot "$GITHUB_WORKSPACE/simulator.png"
-          # Vorführung der echten iOS-Tab-Leiste (Liquid Glass) mit Beispiel-Bereichen, hell und dunkel
-          xcrun simctl terminate "$UDID" org.deenbildungszentrum.dbz || true
-          SIMCTL_CHILD_DBZ_DEMO_TABS=1 xcrun simctl launch "$UDID" org.deenbildungszentrum.dbz
-          sleep 20
-          xcrun simctl io "$UDID" screenshot "$GITHUB_WORKSPACE/tableiste-hell.png"
-          xcrun simctl ui "$UDID" appearance dark
-          sleep 5
-          xcrun simctl io "$UDID" screenshot "$GITHUB_WORKSPACE/tableiste-dunkel.png"
-          xcrun simctl ui "$UDID" appearance light
-          xcrun simctl spawn "$UDID" log show --last 3m --style compact \
-            --predicate 'process == "App" OR process CONTAINS "WebContent" OR process CONTAINS "WebKit"' \
-            > "$GITHUB_WORKSPACE/app-log.txt" 2>&1 || true
-          tail -60 "$GITHUB_WORKSPACE/app-konsole.txt" || true
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: simulator-bildschirmfoto
-          path: |
-            simulator.png
-            simulator-15s.png
-            tableiste-hell.png
-            tableiste-dunkel.png
-            safari.png
-            app-konsole.txt
-            app-log.txt
-
-  testflight:
-    if: github.event_name == 'workflow_dispatch' && inputs.testflight
-    needs: bauen
-    runs-on: macos-26
-    timeout-minutes: 60
-    env:
-      ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
-      ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
-      ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
-      APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
-    steps:
-      - name: Zugangsdaten vorhanden?
+      # TestFlight im selben Lauf wie der Bau: so muss nur EIN Mac von GitHub frei
+      # werden (zweiter Job blieb mehrfach ohne Mac in der Warteschlange hängen).
+      - name: 'TestFlight: Zugangsdaten vorhanden?'
+        if: github.event_name == 'workflow_dispatch' && inputs.testflight
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
         run: |
           for v in ASC_KEY_ID ASC_ISSUER_ID ASC_KEY_P8 APPLE_TEAM_ID; do
             if [ -z "${!v}" ]; then echo "::error::Secret $v fehlt (Apple Developer Program einrichten, siehe docs/IOS-APP.md)"; exit 1; fi
           done
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-      - name: Neuestes Xcode wählen
-        run: sudo xcode-select -s "$(ls -d /Applications/Xcode*.app | grep -v -i beta | sort -V | tail -1)"
-      - name: Capacitor vorbereiten
-        working-directory: mobile
-        run: |
-          npm ci
-          npx cap sync ios
-      - name: API-Schlüssel ablegen
+      - name: 'TestFlight: API-Schlüssel ablegen'
+        if: github.event_name == 'workflow_dispatch' && inputs.testflight
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
         run: |
           mkdir -p "$RUNNER_TEMP/asc"
-          printf '%s' "$ASC_KEY_P8" > "$RUNNER_TEMP/asc/AuthKey.p8"
-      - name: Signiert bauen (Archiv)
+          # Beim Einfügen ins GitHub-Feld gehen leicht Zeilenumbrüche verloren oder
+          # Leerzeichen kommen hinzu: Schlüssel aus dem Base64-Teil neu zusammensetzen.
+          body=$(printf '%s' "$ASC_KEY_P8" | tr -d '\r' \
+            | sed -e 's/-----BEGIN PRIVATE KEY-----//' -e 's/-----END PRIVATE KEY-----//' | tr -d ' \n\t')
+          echo "BEGIN-Zeile vorhanden: $(printf '%s' "$ASC_KEY_P8" | grep -c 'BEGIN PRIVATE KEY' || true), Länge Schlüsselteil: ${#body} (erwartet etwa 184)"
+          { echo '-----BEGIN PRIVATE KEY-----'; printf '%s\n' "$body" | fold -w 64; echo '-----END PRIVATE KEY-----'; } > "$RUNNER_TEMP/asc/AuthKey.p8"
+          if openssl pkey -in "$RUNNER_TEMP/asc/AuthKey.p8" -noout 2>/dev/null; then echo "Schlüssel gültig"; else
+            echo "::error::ASC_KEY_P8 ist kein gültiger privater Schlüssel – den Inhalt der .p8-Datei neu ins Secret einfügen"; exit 1; fi
+      # Archiv unsigniert bauen; signiert wird erst beim Export mit dem App-Store-Profil
+      # (das braucht keine registrierten Geräte, ein Entwicklungsprofil schon).
+      - name: 'TestFlight: Signiert bauen (Archiv)'
+        if: github.event_name == 'workflow_dispatch' && inputs.testflight
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
         working-directory: mobile/ios/App
         run: |
           xcodebuild -project App.xcodeproj -scheme App -configuration Release \
             -destination 'generic/platform=iOS' -archivePath "$RUNNER_TEMP/DBZ.xcarchive" \
             CURRENT_PROJECT_VERSION=${{ github.run_number }} DEVELOPMENT_TEAM="$APPLE_TEAM_ID" \
+            CODE_SIGNING_ALLOWED=NO \
             -allowProvisioningUpdates \
             -authenticationKeyPath "$RUNNER_TEMP/asc/AuthKey.p8" \
             -authenticationKeyID "$ASC_KEY_ID" -authenticationKeyIssuerID "$ASC_ISSUER_ID" \
             archive | tail -40
-      - name: Zu TestFlight hochladen
+      - name: 'TestFlight: Zu TestFlight hochladen'
+        if: github.event_name == 'workflow_dispatch' && inputs.testflight
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
         run: |
           cat > "$RUNNER_TEMP/export.plist" <<EOF
           <?xml version="1.0" encoding="UTF-8"?>
@@ -174,6 +151,56 @@ jobs:
             -allowProvisioningUpdates \
             -authenticationKeyPath "$RUNNER_TEMP/asc/AuthKey.p8" \
             -authenticationKeyID "$ASC_KEY_ID" -authenticationKeyIssuerID "$ASC_ISSUER_ID"
-      - name: Schlüssel entfernen
-        if: always()
+      - name: 'TestFlight: Schlüssel entfernen'
+        if: always() && github.event_name == 'workflow_dispatch' && inputs.testflight
         run: rm -rf "$RUNNER_TEMP/asc"
+      - name: Im Simulator starten und Bildschirmfoto machen
+        if: "!(github.event_name == 'workflow_dispatch' && inputs.testflight)"
+        continue-on-error: true
+        timeout-minutes: 12
+        working-directory: mobile/ios/App
+        run: |
+          UDID=$(xcrun simctl list devices available -j | python3 -c "import json,sys; d=json.load(sys.stdin)['devices']; print(next(x['udid'] for r in sorted(d, reverse=True) if 'iOS' in r for x in d[r] if x['name'].startswith('iPhone')))")
+          echo "Simulator: $UDID"
+          xcrun simctl boot "$UDID"
+          xcrun simctl bootstatus "$UDID" -b
+          xcrun simctl install "$UDID" build/Build/Products/Debug-iphonesimulator/App.app
+          # Zum Vergleich: Erreicht der Simulator den DBZ-Server in Safari?
+          curl -s -o /dev/null -w "Server: %{http_code} in %{time_total}s\n" https://dbz-app.onrender.com/api/health || true
+          xcrun simctl openurl "$UDID" https://dbz-app.onrender.com/
+          sleep 25
+          xcrun simctl io "$UDID" screenshot "$GITHUB_WORKSPACE/safari.png"
+          xcrun simctl terminate "$UDID" com.apple.mobilesafari || true
+          # App starten, Protokoll mitschreiben (Konsole der Web-Oberfläche in Debug-Builds)
+          SIMCTL_CHILD_DBZ_HITTEST=1 xcrun simctl launch --console-pty "$UDID" org.deenbildungszentrum.dbz > "$GITHUB_WORKSPACE/app-konsole.txt" 2>&1 &
+          sleep 15
+          xcrun simctl io "$UDID" screenshot "$GITHUB_WORKSPACE/simulator-15s.png"
+          sleep 30
+          xcrun simctl io "$UDID" screenshot "$GITHUB_WORKSPACE/simulator.png"
+          # Vorführung der echten iOS-Tab-Leiste (Liquid Glass) mit Beispiel-Bereichen, hell und dunkel
+          xcrun simctl terminate "$UDID" org.deenbildungszentrum.dbz || true
+          SIMCTL_CHILD_DBZ_DEMO_TABS=1 xcrun simctl launch "$UDID" org.deenbildungszentrum.dbz
+          sleep 20
+          xcrun simctl io "$UDID" screenshot "$GITHUB_WORKSPACE/tableiste-hell.png"
+          xcrun simctl ui "$UDID" appearance dark
+          sleep 5
+          xcrun simctl io "$UDID" screenshot "$GITHUB_WORKSPACE/tableiste-dunkel.png"
+          xcrun simctl ui "$UDID" appearance light
+          xcrun simctl spawn "$UDID" log show --last 3m --style compact \
+            --predicate 'process == "App" OR process CONTAINS "WebContent" OR process CONTAINS "WebKit"' \
+            > "$GITHUB_WORKSPACE/app-log.txt" 2>&1 || true
+          echo "--- Berührungs-Prüfung (muss web=true zeigen) ---"
+          grep "DBZ-HITTEST" "$GITHUB_WORKSPACE/app-konsole.txt" || echo "keine Ausgabe"
+          tail -60 "$GITHUB_WORKSPACE/app-konsole.txt" || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: simulator-bildschirmfoto
+          path: |
+            simulator.png
+            simulator-15s.png
+            tableiste-hell.png
+            tableiste-dunkel.png
+            safari.png
+            app-konsole.txt
+            app-log.txt

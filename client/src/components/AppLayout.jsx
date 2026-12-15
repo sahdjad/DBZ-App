@@ -615,11 +615,12 @@ function MobileTabBar({ tabs, badges, pathname }) {
   useEffect(() => {
     if (!native) return undefined;
     const root = document.documentElement;
-    // Offene Dialoge/Blätter (aria-modal) liegen in der Webansicht unter der nativen
+    // Offene Dialoge/Blätter (aria-modal) und Vollbild-Ansichten wie der Chat (data-dbz-fullscreen) liegen in der Webansicht unter der nativen
     // Leiste – solange einer offen ist, tritt die Leiste zurück (HIG: Modal verdeckt Tabs).
     let last = '';
     const sync = (force) => {
-      const modal = Boolean(document.querySelector('[aria-modal="true"]'));
+      // Nur sichtbare Dialoge zählen (z. B. „hidden md:block“ ist auf dem Handy unsichtbar).
+      const modal = [...document.querySelectorAll('[aria-modal="true"], [data-dbz-fullscreen]')].some((el) => el.getClientRects().length > 0);
       const dark = root.classList.contains('dark');
       const wide = window.innerWidth >= 768;
       const key = `${modal}|${dark}|${wide}`;
@@ -633,7 +634,7 @@ function MobileTabBar({ tabs, badges, pathname }) {
     sync(true);
     const onResize = () => sync(true);
     const mo = new MutationObserver(() => sync(false));
-    mo.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['aria-modal'] });
+    mo.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['aria-modal', 'data-dbz-fullscreen', 'class'] });
     mo.observe(root, { attributes: true, attributeFilter: ['class'] });
     window.addEventListener('resize', onResize);
     return () => { mo.disconnect(); window.removeEventListener('resize', onResize); };

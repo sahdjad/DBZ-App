@@ -1,42 +1,57 @@
 import UIKit
+import WebKit
 import Capacitor
 
 // Native Teile der DBZ-App (docs/IOS-APP.md).
 //
 // Echte iOS-Tab-Leiste: Die Web-Oberfläche meldet ihre Bereiche (Titel,
 // SF-Symbol, Pfad, Zähler) über das Plugin „DBZTabBar“; angezeigt wird Apples
-// eigene UITabBar in einem UITabBarController. Ab iOS 26 bekommt sie damit
-// automatisch das originale Liquid Glass mit dem Druck-Effekt (wie WhatsApp).
-// Ein Tippen schickt den Pfad als Ereignis „dbzTabSelect“ zurück an die
-// Web-Oberfläche, die dann selbst navigiert. Die Webansicht bleibt eine einzige
-// (kein Neuladen beim Tab-Wechsel).
+// eigene UITabBar. Ab iOS 26 bekommt sie damit das originale Liquid Glass mit
+// dem Druck-Effekt (wie WhatsApp). Ein Tippen schickt den Pfad als Ereignis
+// „dbzTabSelect“ zurück an die Web-Oberfläche, die dann selbst navigiert.
+//
+// Aufbau: Die Webansicht füllt den ganzen Bildschirm; die Leiste liegt nur unten
+// darüber. Bewusst KEIN UITabBarController: dessen Behälter lagen über der
+// Webansicht und haben auf echten Geräten alle Berührungen geschluckt
+// (Anmeldeseite reagierte nicht).
 
-final class DBZRootController: UITabBarController, UITabBarControllerDelegate {
+final class DBZRootController: UIViewController, UITabBarDelegate {
     let bridgeController = DBZBridgeViewController()
+    let tabBar = UITabBar()
     private(set) var paths: [String] = []
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        delegate = self
         view.backgroundColor = UIColor { traits in
             traits.userInterfaceStyle == .dark
                 ? UIColor(red: 0.067, green: 0.102, blue: 0.086, alpha: 1) // #111A16
                 : UIColor(red: 0.969, green: 0.965, blue: 0.949, alpha: 1) // #F7F6F2
         }
+
+        // Webansicht: ganzer Bildschirm
+        addChild(bridgeController)
+        bridgeController.view.frame = view.bounds
+        bridgeController.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        view.addSubview(bridgeController.view)
+        bridgeController.didMove(toParent: self)
+        bridgeController.root = self
+
+        // Tab-Leiste: nur unten, über der Webansicht
+        tabBar.delegate = self
         tabBar.tintColor = UIColor { traits in
             traits.userInterfaceStyle == .dark
                 ? UIColor(red: 0.44, green: 0.77, blue: 0.61, alpha: 1) // #70C49C
                 : UIColor(red: 0.03, green: 0.22, blue: 0.18, alpha: 1) // #07382E
         }
-        // Die Webansicht liegt hinter allen Tabs; die Tab-Inhalte selbst sind leer
-        // und lassen Berührungen durch.
-        addChild(bridgeController)
-        bridgeController.view.frame = view.bounds
-        bridgeController.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-        view.insertSubview(bridgeController.view, at: 0)
-        bridgeController.didMove(toParent: self)
-        bridgeController.root = self
+        tabBar.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(tabBar)
+        NSLayoutConstraint.activate([
+            tabBar.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            tabBar.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            tabBar.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+        ])
         showBar(false)
+
         // Nur für Vorführ-Bildschirmfotos im Cloud-Simulator (Umgebungsvariable
         // DBZ_DEMO_TABS=1, siehe .github/workflows/ios.yml) – in der echten App nie gesetzt.
         if ProcessInfo.processInfo.environment["DBZ_DEMO_TABS"] == "1" {
@@ -50,29 +65,35 @@ final class DBZRootController: UITabBarController, UITabBarControllerDelegate {
         }
     }
 
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        // Prüfung im Cloud-Simulator (DBZ_HITTEST=1, siehe ios.yml): Kommt ein Tippen in der
+        // Bildschirmmitte wirklich bei der Webansicht an? In der echten App nie gesetzt.
+        guard ProcessInfo.processInfo.environment["DBZ_HITTEST"] == "1" else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 5) { [weak self] in
+            guard let self else { return }
+            for (name, y) in [("Mitte", self.view.bounds.midY), ("unten", self.view.bounds.maxY - 150)] {
+                let hit = self.view.hitTest(CGPoint(x: self.view.bounds.midX, y: y), with: nil)
+                var v = hit, web = false
+                while let cur = v { if cur is WKWebView { web = true; break }; v = cur.superview }
+                print("DBZ-HITTEST \(name): web=\(web) view=\(hit.map { String(describing: type(of: $0)) } ?? "nil")")
+            }
+        }
+    }
+
     func showBar(_ visible: Bool) {
         tabBar.isHidden = !visible
     }
 
-    // Der Behälter, in dem UITabBarController die (leeren) Tab-Inhalte zeigt, liegt
-    // über der Webansicht -- ohne Berührungen, sonst wäre die Webansicht nicht bedienbar.
-    override func viewDidLayoutSubviews() {
-        super.viewDidLayoutSubviews()
-        for sub in view.subviews where sub !== tabBar && sub !== bridgeController.view {
-            sub.isUserInteractionEnabled = false
-        }
-    }
-
     /// Bereiche setzen (vom Plugin aufgerufen, Hauptthread).
     func configure(tabs: [[String: Any]], active: Int, dark: Bool? = nil) {
-        // Hell/Dunkel folgt der Wahl in der App (Konto → Darstellung), nicht nur dem System.
-        // Nur die Leiste, nicht die Webansicht – sonst bliebe „System“ in der Web-Oberfläche hängen.
+        // Hell/Dunkel folgt der Wahl in der App (Konto → Darstellung). Nur die Leiste,
+        // nicht die Webansicht – sonst bliebe „System“ in der Web-Oberfläche hängen.
         if let dark { tabBar.overrideUserInterfaceStyle = dark ? .dark : .light }
-        let same = tabs.compactMap { $0["path"] as? String } == paths
-        if !same {
-            paths = tabs.compactMap { $0["path"] as? String }
-            viewControllers = tabs.enumerated().map { index, tab in
-                let vc = PassThroughController()
+        let newPaths = tabs.compactMap { $0["path"] as? String }
+        if newPaths != paths || (tabBar.items?.count ?? 0) != tabs.count {
+            paths = newPaths
+            let items = tabs.enumerated().map { index, tab -> UITabBarItem in
                 let symbol = tab["symbol"] as? String ?? "circle"
                 let item = UITabBarItem(
                     title: tab["title"] as? String ?? "",
@@ -80,20 +101,25 @@ final class DBZRootController: UITabBarController, UITabBarControllerDelegate {
                     selectedImage: UIImage(systemName: symbol + ".fill") ?? UIImage(systemName: symbol)
                 )
                 item.tag = index
-                vc.tabBarItem = item
-                return vc
+                return item
             }
+            tabBar.setItems(items, animated: false)
         }
-        for (index, tab) in tabs.enumerated() where index < (viewControllers?.count ?? 0) {
+        for (index, tab) in tabs.enumerated() where index < (tabBar.items?.count ?? 0) {
             let badge = tab["badge"] as? Int ?? 0
-            viewControllers?[index].tabBarItem.badgeValue = badge > 0 ? (badge > 99 ? "99+" : String(badge)) : nil
+            tabBar.items?[index].badgeValue = badge > 0 ? (badge > 99 ? "99+" : String(badge)) : nil
         }
-        if active >= 0, active < paths.count, selectedIndex != active { selectedIndex = active }
+        if active >= 0, active < (tabBar.items?.count ?? 0) {
+            tabBar.selectedItem = tabBar.items?[active]
+        } else {
+            tabBar.selectedItem = nil
+        }
         showBar(true)
     }
 
-    func tabBarController(_ tabBarController: UITabBarController, didSelect viewController: UIViewController) {
-        guard let index = viewControllers?.firstIndex(of: viewController), index < paths.count else { return }
+    func tabBar(_ tabBar: UITabBar, didSelect item: UITabBarItem) {
+        let index = item.tag
+        guard index >= 0, index < paths.count else { return }
         UISelectionFeedbackGenerator().selectionChanged()
         // Pfad sauber als JSON kodieren (keine Zeichen aus dem Pfad ungeprüft ins JavaScript).
         guard let json = try? JSONSerialization.data(withJSONObject: ["path": paths[index]]),
@@ -105,16 +131,6 @@ final class DBZRootController: UITabBarController, UITabBarControllerDelegate {
     var tabBarHeight: CGFloat {
         view.layoutIfNeeded()
         return tabBar.isHidden ? 0 : view.bounds.height - tabBar.frame.minY
-    }
-}
-
-/// Leerer Tab-Inhalt: durchsichtig und ohne Berührungen, damit die Webansicht dahinter bedienbar bleibt.
-final class PassThroughController: UIViewController {
-    override func loadView() {
-        let v = UIView()
-        v.backgroundColor = .clear
-        v.isUserInteractionEnabled = false
-        view = v
     }
 }
 

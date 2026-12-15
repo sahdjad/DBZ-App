@@ -124,7 +124,7 @@ function ReadersSheet({ a, onClose }) {
   // Portal an <body>: sonst liegt die Ansicht im scrollenden Seitenbereich
   // fest und wird abgeschnitten statt den Bildschirm zu überdecken.
   return createPortal(
-    <div className="fixed inset-0 z-[80]">
+    <div role="dialog" aria-modal="true" className="fixed inset-0 z-[80]">
       <div className="absolute inset-0 bg-black/60" onClick={onClose} />
       <div className="absolute inset-x-0 bottom-0 lg:inset-0 lg:m-auto lg:h-fit lg:max-w-md lg:rounded-2xl rounded-t-2xl bg-card border-t lg:border border-line p-4 pb-[calc(1rem+env(safe-area-inset-bottom))] max-h-[80vh] overflow-y-auto">
         <div className="flex items-center justify-between mb-3">
