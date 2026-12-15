@@ -6,7 +6,7 @@
 #    startet sie und legt ein Bildschirmfoto ab; baut außerdem eine unsignierte
 #    DBZ.ipa für echte iPhones (Artefakt „DBZ-ipa-unsigniert“), die sich mit
 #    xtool (github.com/xtool-org/xtool) per Kabel signieren und installieren lässt.
-# 2. „testflight“: nur von Hand (Actions → iOS-App → Run workflow) und nur, wenn
+# 2. TestFlight (im selben Job): nur von Hand (Actions → iOS-App → Run workflow) und nur, wenn
 #    die Zugangsdaten des Apple Developer Program als Secrets hinterlegt sind
 #    (ASC_KEY_ID, ASC_ISSUER_ID, ASC_KEY_P8, APPLE_TEAM_ID). Baut signiert und lädt
 #    zu TestFlight hoch. Vorher nichts davon einrichten -- kostet erst mit Konto.
@@ -68,7 +68,73 @@ jobs:
         with:
           name: DBZ-ipa-unsigniert
           path: DBZ.ipa
+      # TestFlight im selben Lauf wie der Bau: so muss nur EIN Mac von GitHub frei
+      # werden (zweiter Job blieb mehrfach ohne Mac in der Warteschlange hängen).
+      - name: 'TestFlight: Zugangsdaten vorhanden?'
+        if: github.event_name == 'workflow_dispatch' && inputs.testflight
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          for v in ASC_KEY_ID ASC_ISSUER_ID ASC_KEY_P8 APPLE_TEAM_ID; do
+            if [ -z "${!v}" ]; then echo "::error::Secret $v fehlt (Apple Developer Program einrichten, siehe docs/IOS-APP.md)"; exit 1; fi
+          done
+      - name: 'TestFlight: API-Schlüssel ablegen'
+        if: github.event_name == 'workflow_dispatch' && inputs.testflight
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/asc"
+          printf '%s' "$ASC_KEY_P8" > "$RUNNER_TEMP/asc/AuthKey.p8"
+      - name: 'TestFlight: Signiert bauen (Archiv)'
+        if: github.event_name == 'workflow_dispatch' && inputs.testflight
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        working-directory: mobile/ios/App
+        run: |
+          xcodebuild -project App.xcodeproj -scheme App -configuration Release \
+            -destination 'generic/platform=iOS' -archivePath "$RUNNER_TEMP/DBZ.xcarchive" \
+            CURRENT_PROJECT_VERSION=${{ github.run_number }} DEVELOPMENT_TEAM="$APPLE_TEAM_ID" \
+            -allowProvisioningUpdates \
+            -authenticationKeyPath "$RUNNER_TEMP/asc/AuthKey.p8" \
+            -authenticationKeyID "$ASC_KEY_ID" -authenticationKeyIssuerID "$ASC_ISSUER_ID" \
+            archive | tail -40
+      - name: 'TestFlight: Zu TestFlight hochladen'
+        if: github.event_name == 'workflow_dispatch' && inputs.testflight
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          cat > "$RUNNER_TEMP/export.plist" <<EOF
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0"><dict>
+            <key>method</key><string>app-store-connect</string>
+            <key>destination</key><string>upload</string>
+            <key>teamID</key><string>$APPLE_TEAM_ID</string>
+            <key>signingStyle</key><string>automatic</string>
+          </dict></plist>
+          EOF
+          xcodebuild -exportArchive -archivePath "$RUNNER_TEMP/DBZ.xcarchive" \
+            -exportOptionsPlist "$RUNNER_TEMP/export.plist" -exportPath "$RUNNER_TEMP/export" \
+            -allowProvisioningUpdates \
+            -authenticationKeyPath "$RUNNER_TEMP/asc/AuthKey.p8" \
+            -authenticationKeyID "$ASC_KEY_ID" -authenticationKeyIssuerID "$ASC_ISSUER_ID"
+      - name: 'TestFlight: Schlüssel entfernen'
+        if: always() && github.event_name == 'workflow_dispatch' && inputs.testflight
+        run: rm -rf "$RUNNER_TEMP/asc"
       - name: Im Simulator starten und Bildschirmfoto machen
+        if: "!(github.event_name == 'workflow_dispatch' && inputs.testflight)"
         continue-on-error: true
         timeout-minutes: 12
         working-directory: mobile/ios/App
@@ -115,65 +181,3 @@ jobs:
             safari.png
             app-konsole.txt
             app-log.txt
-
-  testflight:
-    if: github.event_name == 'workflow_dispatch' && inputs.testflight
-    needs: bauen
-    runs-on: macos-26
-    timeout-minutes: 60
-    env:
-      ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
-      ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
-      ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
-      APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
-    steps:
-      - name: Zugangsdaten vorhanden?
-        run: |
-          for v in ASC_KEY_ID ASC_ISSUER_ID ASC_KEY_P8 APPLE_TEAM_ID; do
-            if [ -z "${!v}" ]; then echo "::error::Secret $v fehlt (Apple Developer Program einrichten, siehe docs/IOS-APP.md)"; exit 1; fi
-          done
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-      - name: Neuestes Xcode wählen
-        run: sudo xcode-select -s "$(ls -d /Applications/Xcode*.app | grep -v -i beta | sort -V | tail -1)"
-      - name: Capacitor vorbereiten
-        working-directory: mobile
-        run: |
-          npm ci
-          npx cap sync ios
-      - name: API-Schlüssel ablegen
-        run: |
-          mkdir -p "$RUNNER_TEMP/asc"
-          printf '%s' "$ASC_KEY_P8" > "$RUNNER_TEMP/asc/AuthKey.p8"
-      - name: Signiert bauen (Archiv)
-        working-directory: mobile/ios/App
-        run: |
-          xcodebuild -project App.xcodeproj -scheme App -configuration Release \
-            -destination 'generic/platform=iOS' -archivePath "$RUNNER_TEMP/DBZ.xcarchive" \
-            CURRENT_PROJECT_VERSION=${{ github.run_number }} DEVELOPMENT_TEAM="$APPLE_TEAM_ID" \
-            -allowProvisioningUpdates \
-            -authenticationKeyPath "$RUNNER_TEMP/asc/AuthKey.p8" \
-            -authenticationKeyID "$ASC_KEY_ID" -authenticationKeyIssuerID "$ASC_ISSUER_ID" \
-            archive | tail -40
-      - name: Zu TestFlight hochladen
-        run: |
-          cat > "$RUNNER_TEMP/export.plist" <<EOF
-          <?xml version="1.0" encoding="UTF-8"?>
-          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-          <plist version="1.0"><dict>
-            <key>method</key><string>app-store-connect</string>
-            <key>destination</key><string>upload</string>
-            <key>teamID</key><string>$APPLE_TEAM_ID</string>
-            <key>signingStyle</key><string>automatic</string>
-          </dict></plist>
-          EOF
-          xcodebuild -exportArchive -archivePath "$RUNNER_TEMP/DBZ.xcarchive" \
-            -exportOptionsPlist "$RUNNER_TEMP/export.plist" -exportPath "$RUNNER_TEMP/export" \
-            -allowProvisioningUpdates \
-            -authenticationKeyPath "$RUNNER_TEMP/asc/AuthKey.p8" \
-            -authenticationKeyID "$ASC_KEY_ID" -authenticationKeyIssuerID "$ASC_ISSUER_ID"
-      - name: Schlüssel entfernen
-        if: always()
-        run: rm -rf "$RUNNER_TEMP/asc"
