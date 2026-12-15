@@ -716,7 +716,7 @@ function ThreadView({ id, onBack }) {
 function ChatFrame({ phone, vv, children }) {
   if (phone) {
     return createPortal(
-      <div className="fixed inset-x-0 z-[60] flex flex-col bg-bg" style={{ top: vv.top, height: vv.height }} role="region" aria-label="Chat">
+      <div className="fixed inset-x-0 z-[60] flex flex-col bg-bg" style={{ top: vv.top, height: vv.height }} data-dbz-fullscreen role="region" aria-label="Chat">
         {children}
       </div>,
       document.body,
