@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { sfSymbol, isNativeShell, nativeTabsPayload } from '../nativeTabBar.js';
+import { sfSymbol, isNativeShell, nativeTabsPayload, activeTabIndex } from '../nativeTabBar.js';
 
 test('Nur in der nativen iPhone-App gilt die echte Leiste', () => {
   assert.equal(isNativeShell({}), false);
@@ -17,4 +17,13 @@ test('Bereiche werden mit SF-Symbol, Pfad und Zähler übergeben', () => {
   assert.equal(p.tabs[1].badge, 3);
   assert.equal(p.tabs[2].symbol, 'circle');
   assert.equal(sfSymbol('/quran'), 'book.closed');
+});
+
+test('activeTabIndex: „Mehr“ bleibt aktiv, Unterseiten ohne eigenen Tab zählen zu „Mehr“', () => {
+  const tabs = [{ to: '/dashboard' }, { to: '/unterricht' }, { to: '/aufgaben' }, { to: '/nachrichten' }, { to: '/mehr' }];
+  assert.equal(activeTabIndex(tabs, '/mehr'), 4);
+  assert.equal(activeTabIndex(tabs, '/kalender'), 4);
+  assert.equal(activeTabIndex(tabs, '/aufgaben'), 2);
+  assert.equal(activeTabIndex(tabs, '/dashboard'), 0);
+  assert.equal(activeTabIndex([{ to: '/dashboard' }], '/kalender'), 0);
 });

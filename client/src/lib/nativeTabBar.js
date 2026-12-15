@@ -30,6 +30,14 @@ export function isNativeShell(win = typeof window !== 'undefined' ? window : und
   return Boolean(win?.Capacitor?.isNativePlatform?.() && win.Capacitor.getPlatform?.() === 'ios');
 }
 
+/** Index des aktiven Tabs: der Bereich selbst, sonst „Mehr“ (Seiten ohne eigenen Tab), sonst 0. */
+export function activeTabIndex(tabs, section, inTabs = tabs.some((t) => t.to === section)) {
+  const own = tabs.findIndex((t) => t.to === section);
+  if (own >= 0) return own;
+  const more = tabs.findIndex((t) => t.to === '/mehr');
+  return !inTabs && more >= 0 ? more : 0;
+}
+
 /** Daten für die native Leiste (rein, testbar). */
 export function nativeTabsPayload(tabs, activeIndex, countFor, labelFor = (t) => t.label) {
   return {

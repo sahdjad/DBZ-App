@@ -54,7 +54,7 @@ import PullToRefresh from './PullToRefresh.jsx';
 import { requestRefresh } from '../lib/refresh.js';
 import { springStep, springAtRest, project, clampRubber, stretch, nearestIndex } from '../lib/liquid.js';
 import { haptic } from '../lib/haptics.js';
-import { isNativeShell, nativeTabsPayload, setNativeTabs, hideNativeTabs } from '../lib/nativeTabBar.js';
+import { isNativeShell, nativeTabsPayload, setNativeTabs, hideNativeTabs, activeTabIndex } from '../lib/nativeTabBar.js';
 import { ConsentGate } from './Consent.jsx';
 import { GuideGate } from './GuideTour.jsx';
 
@@ -605,7 +605,9 @@ function MobileTabBar({ tabs, badges, pathname }) {
   const section = `/${pathname.split('/')[1] || ''}`;
   const inTabs = tabs.some((t) => t.to === section);
   const moreBadge = badges.linkedTotal || 0;
-  const activeIndex = Math.max(0, tabs.findIndex((t) => (t.to === '/mehr' ? !inTabs : section === t.to)));
+  // Aktiver Tab: der Bereich selbst; Seiten ohne eigenen Tab gehören zu „Mehr“.
+  // (Vorher landete /mehr selbst auf Index 0 → die iOS-Leiste sprang auf „Start“ zurück.)
+  const activeIndex = activeTabIndex(tabs, section, inTabs);
   const n = tabs.length || 1;
   const [hover, setHover] = useState(null); // Tab unter dem Finger beim Ziehen
 
@@ -618,6 +620,8 @@ function MobileTabBar({ tabs, badges, pathname }) {
     // Offene Dialoge/Blätter (aria-modal) und Vollbild-Ansichten wie der Chat (data-dbz-fullscreen) liegen in der Webansicht unter der nativen
     // Leiste – solange einer offen ist, tritt die Leiste zurück (HIG: Modal verdeckt Tabs).
     let last = '';
+    let sent = '';
+    let raf = 0;
     const sync = (force) => {
       // Nur sichtbare Dialoge zählen (z. B. „hidden md:block“ ist auf dem Handy unsichtbar).
       const modal = [...document.querySelectorAll('[aria-modal="true"], [data-dbz-fullscreen]')].some((el) => el.getClientRects().length > 0);
@@ -629,15 +633,21 @@ function MobileTabBar({ tabs, badges, pathname }) {
       if (wide) { hideNativeTabs().catch(() => {}); root.style.setProperty('--dbz-tabbar-h', '0px'); return; }
       if (modal) { hideNativeTabs().catch(() => {}); return; }
       const payload = { ...nativeTabsPayload(tabs, activeIndex, (t) => (t.to === '/mehr' ? moreBadge : badgeFor(t.to, badges)), (t) => TAB_LABEL[t.to] || t.label), dark };
+      // Nichts Neues → nicht erneut an iOS schicken (jede Meldung setzt die Auswahl neu).
+      const json = JSON.stringify(payload);
+      if (json === sent && root.style.getPropertyValue('--dbz-tabbar-h')) return;
+      sent = json;
       setNativeTabs(payload).then((r) => root.style.setProperty('--dbz-tabbar-h', `${Math.ceil(Number(r?.height) || 0)}px`)).catch(() => {});
     };
     sync(true);
     const onResize = () => sync(true);
-    const mo = new MutationObserver(() => sync(false));
-    mo.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['aria-modal', 'data-dbz-fullscreen', 'class'] });
+    // Höchstens einmal pro Bild prüfen – sonst läuft bei jeder Seitenänderung viel Arbeit
+    // genau dann, wenn die Seite wechselt (fühlte sich beim Tippen „hängend“ an).
+    const mo = new MutationObserver(() => { if (!raf) raf = requestAnimationFrame(() => { raf = 0; sync(false); }); });
+    mo.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['aria-modal', 'data-dbz-fullscreen'] });
     mo.observe(root, { attributes: true, attributeFilter: ['class'] });
     window.addEventListener('resize', onResize);
-    return () => { mo.disconnect(); window.removeEventListener('resize', onResize); };
+    return () => { mo.disconnect(); cancelAnimationFrame(raf); window.removeEventListener('resize', onResize); };
   }, [native, tabs.map((t) => t.to).join(','), activeIndex, badgeKey]);
   // Verschwindet die Web-Leiste (Abmelden, Anmeldeseite), verschwindet auch die native.
   useEffect(() => (native ? () => { hideNativeTabs().catch(() => {}); document.documentElement.style.setProperty('--dbz-tabbar-h', '0px'); } : undefined), [native]);
