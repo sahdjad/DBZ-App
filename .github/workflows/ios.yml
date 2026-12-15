@@ -32,6 +32,9 @@ jobs:
   bauen:
     runs-on: macos-26
     timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash   # mit pipefail: Fehler von xcodebuild gehen hinter „| tail“ nicht verloren
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -90,7 +93,14 @@ jobs:
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
         run: |
           mkdir -p "$RUNNER_TEMP/asc"
-          printf '%s' "$ASC_KEY_P8" > "$RUNNER_TEMP/asc/AuthKey.p8"
+          # Beim Einfügen ins GitHub-Feld gehen leicht Zeilenumbrüche verloren oder
+          # Leerzeichen kommen hinzu: Schlüssel aus dem Base64-Teil neu zusammensetzen.
+          body=$(printf '%s' "$ASC_KEY_P8" | tr -d '\r' \
+            | sed -e 's/-----BEGIN PRIVATE KEY-----//' -e 's/-----END PRIVATE KEY-----//' | tr -d ' \n\t')
+          echo "BEGIN-Zeile vorhanden: $(printf '%s' "$ASC_KEY_P8" | grep -c 'BEGIN PRIVATE KEY' || true), Länge Schlüsselteil: ${#body} (erwartet etwa 184)"
+          { echo '-----BEGIN PRIVATE KEY-----'; printf '%s\n' "$body" | fold -w 64; echo '-----END PRIVATE KEY-----'; } > "$RUNNER_TEMP/asc/AuthKey.p8"
+          if openssl pkey -in "$RUNNER_TEMP/asc/AuthKey.p8" -noout 2>/dev/null; then echo "Schlüssel gültig"; else
+            echo "::error::ASC_KEY_P8 ist kein gültiger privater Schlüssel – den Inhalt der .p8-Datei neu ins Secret einfügen"; exit 1; fi
       - name: 'TestFlight: Signiert bauen (Archiv)'
         if: github.event_name == 'workflow_dispatch' && inputs.testflight
         env:
