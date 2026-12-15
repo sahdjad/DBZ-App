@@ -5,7 +5,9 @@
   "server": {
     "url": "https://dbz-app.onrender.com",
     "cleartext": false,
-    "allowNavigation": ["dbz-app.onrender.com"]
+    "allowNavigation": [
+      "dbz-app.onrender.com"
+    ]
   },
   "ios": {
     "contentInset": "never",
@@ -23,6 +25,10 @@
     "StatusBar": {
       "overlaysWebView": true,
       "style": "DARK"
+    },
+    "Keyboard": {
+      "resize": "native",
+      "resizeOnFullScreen": true
     }
   }
 }
