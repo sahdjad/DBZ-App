@@ -172,7 +172,7 @@ jobs:
           xcrun simctl io "$UDID" screenshot "$GITHUB_WORKSPACE/safari.png"
           xcrun simctl terminate "$UDID" com.apple.mobilesafari || true
           # App starten, Protokoll mitschreiben (Konsole der Web-Oberfläche in Debug-Builds)
-          xcrun simctl launch --console-pty "$UDID" org.deenbildungszentrum.dbz > "$GITHUB_WORKSPACE/app-konsole.txt" 2>&1 &
+          SIMCTL_CHILD_DBZ_HITTEST=1 xcrun simctl launch --console-pty "$UDID" org.deenbildungszentrum.dbz > "$GITHUB_WORKSPACE/app-konsole.txt" 2>&1 &
           sleep 15
           xcrun simctl io "$UDID" screenshot "$GITHUB_WORKSPACE/simulator-15s.png"
           sleep 30
@@ -189,6 +189,8 @@ jobs:
           xcrun simctl spawn "$UDID" log show --last 3m --style compact \
             --predicate 'process == "App" OR process CONTAINS "WebContent" OR process CONTAINS "WebKit"' \
             > "$GITHUB_WORKSPACE/app-log.txt" 2>&1 || true
+          echo "--- Berührungs-Prüfung (muss web=true zeigen) ---"
+          grep "DBZ-HITTEST" "$GITHUB_WORKSPACE/app-konsole.txt" || echo "keine Ausgabe"
           tail -60 "$GITHUB_WORKSPACE/app-konsole.txt" || true
       - uses: actions/upload-artifact@v4
         if: always()
