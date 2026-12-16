@@ -277,9 +277,9 @@ export class HifzEngine {
     // never said, which this engine must never do.
     const INSERTION_LOOKAHEAD = 3;
     let i = offset;
-    const advance = (consumed) => {
+    const advance = (consumed, approximate = false) => {
       if (this.mismatch) this.history.push({ kind: 'recovered', index: this.index });
-      this.history.push({ kind: this.hints.has(this.index) ? 'assisted-match' : 'transcript-match', index: this.index });
+      this.history.push({ kind: this.hints.has(this.index) ? 'assisted-match' : 'transcript-match', index: this.index, approximate });
       this.index++;
       this.mismatch = null;
       this.status = this.index === words.length ? 'complete' : 'following';
@@ -289,9 +289,9 @@ export class HifzEngine {
     const at = (k, w) => k < tokens.length && w < words.length && tokens[k].length >= 2 && wordMatches(tokens[k], words[w]);
     while (i < tokens.length && this.index < words.length) {
       const expected = words[this.index];
-      if (wordMatches(tokens[i], expected)) { advance(1); continue; }
+      if (wordMatches(tokens[i], expected)) { advance(1, !sameWord(tokens[i], expected)); continue; }
       // Von der Erkennung in zwei Teile zerlegtes Wort ("ال" + "فلق").
-      if (i + 1 < tokens.length && [expected.token, expected.alt].some((t) => closeEnough(tokens[i] + tokens[i + 1], t))) { advance(2); continue; }
+      if (i + 1 < tokens.length && [expected.token, expected.alt].some((t) => closeEnough(tokens[i] + tokens[i + 1], t))) { advance(2, !sameWord(tokens[i] + tokens[i + 1], expected)); continue; }
       // Von der Erkennung zusammengezogene Wörter ("قلاعوذ" = قل + أعوذ): der
       // Token entspricht den nächsten 2-3 erwarteten Wörtern hintereinander.
       let merged = 0;
@@ -305,7 +305,7 @@ export class HifzEngine {
       }
       // Störlaut direkt vor dem Wort mitgeschrieben ("اكتبه" für كتبه): das
       // erwartete Wort steht vollständig am Ende des Tokens (mind. 4 Buchstaben).
-      if (expected.token.length >= 4 && tokens[i].length - expected.token.length <= 3 && phonetic(tokens[i]).endsWith(phonetic(expected.token))) { advance(1); continue; }
+      if (expected.token.length >= 4 && tokens[i].length - expected.token.length <= 3 && phonetic(tokens[i]).endsWith(phonetic(expected.token))) { advance(1, true); continue; }
       let resync = -1;
       // Wörter aus dem Gedächtnis zählen nicht gegen das Toleranzfenster.
       const lookahead = INSERTION_LOOKAHEAD + Math.max(0, backlog.length - i);
@@ -362,9 +362,9 @@ export class HifzEngine {
         for (let m = 0; m < skipBy; m++) {
           const w = words[this.index];
           const heardIt = between.some((t) => wordMatches(t, w)
-            || ([w.token, w.alt].some((x) => x.startsWith(t) && t.length >= Math.ceil(x.length / 2))));
+            || (t.length >= 2 && [w.token, w.alt].some((x) => x.startsWith(t) && t.length >= Math.ceil(x.length / 2))));
           if (heardIt) {
-            this.history.push({ kind: this.hints.has(this.index) ? 'assisted-match' : 'transcript-match', index: this.index });
+            this.history.push({ kind: this.hints.has(this.index) ? 'assisted-match' : 'transcript-match', index: this.index, approximate: !between.some(t => sameWord(t,w)) });
           } else {
             this.missed.add(this.index);
             this.history.push({ kind: 'skipped', index: this.index });

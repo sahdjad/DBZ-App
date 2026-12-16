@@ -160,3 +160,11 @@ test('Wiederholung zählt Sitzungen statt Wörter und berücksichtigt eine spät
   assert.deepEqual(reviewAyat([done,attempt],index),[]);
   assert.equal(reviewAyat([attempt,done,attempt],index)[0].count,1);
 });
+
+test('Toleranter Treffer bleibt als unsicher erkennbar, auch nach Abschluss', () => {
+  const [from,to] = index.ayahRange(1,2,2);
+  const tracker = new RecitationTracker(index,{scope:{kind:'focused',from,to}});
+  tracker.accept({id:'a',text:'الحمد لله رب العمين'});
+  assert.equal(tracker.phase,'complete');
+  assert.deepEqual(tracker.summary().approximateWords,['1:2:4']);
+});

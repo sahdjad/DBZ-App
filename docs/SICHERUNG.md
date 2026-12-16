@@ -36,3 +36,17 @@ Der Bestand liegt nicht mehr als ein Dokument in der Tabelle `app_state`, sonder
   stellt die App frisch vom Dokument um.
 - Beim Wiederherstellen von Hand (App startet nicht): den entpackten Inhalt der Sicherung in die Zeile `dbz`
   eintragen **und** die Zeile `dbz:_manifest` löschen; die App teilt beim Start neu auf.
+
+## Verschlüsseltes Archiv mit Anhängen
+
+Der manuelle Export ergänzt die täglichen Datenbanksicherungen. Er liest eine vorhandene Sicherung und lädt deren aktive Dateianhänge aus dem konfigurierten Speicher. Ein fehlender Anhang oder eine abweichende Größe bricht den Export ab. Gelöschte Dateien im Papierkorb sind ausgenommen.
+
+Auf einem geschützten Rechner mit Zugriff auf die Speicher die Umgebungsvariable `DBZ_ARCHIVE_PASSWORD` über einen Passwortmanager setzen. Ein zufälliges Geheimnis mit mindestens 20 Zeichen getrennt vom Archiv aufbewahren. Beispielbefehle mit eigenem Datum und neuen Zielordnern außerhalb des Repositorys verwenden.
+
+```sh
+node scripts/archive.mjs pack /backup/dbz-tag daily-2026-12-16.json.gz
+node scripts/archive.mjs verify /backup/dbz-tag
+node scripts/archive.mjs extract /backup/dbz-tag /geschuetzt/dbz-test
+```
+
+Der letzte Befehl erzeugt Klartextdateien im lokalen Datenbankformat. Bei Fehlern kann ein unvollständiges Verzeichnis zurückbleiben. Nur nach erfolgreicher Prüfung verwenden. Kein automatischer Import in Supabase oder R2. Zugriffsrechte, Löschfristen und Sicherungsintervalle gelten auch für diese Kopien.

@@ -68,3 +68,31 @@ test('Kalender: Monatsraster beginnt montags und umfasst 6 Wochen', () => {
   // Monat, der an einem Montag beginnt
   assert.equal(dateKey(monthGrid(new Date(2026, 5, 15)).from), '2026-06-01');
 });
+
+test('Gleiche parallele Anfragen teilen einen Abruf, ein Kontowechsel trennt sie', async () => {
+  setCacheOwner('a');
+  let release;
+  pending = new Promise(resolve => { release = resolve; });
+  const a = api.get('/dashboard');
+  const b = api.get('/dashboard');
+  assert.equal(calls.length, 1);
+  setCacheOwner('b');
+  const c = api.get('/dashboard');
+  assert.equal(calls.length, 2);
+  release();
+  await Promise.all([a,b,c]);
+  await api.get('/dashboard');
+  assert.equal(calls.length, 3);
+});
+
+test('Eine verspätete Antwort nach einer Änderung füllt den Cache nicht erneut', async () => {
+  setCacheOwner('a');
+  let release;
+  pending = new Promise(resolve => { release = resolve; });
+  const stale = api.get('/dashboard');
+  pending = null;
+  await api.post('/assignments', {title:'Neu'});
+  release();
+  await stale;
+  assert.equal(peek('/dashboard'), null);
+});

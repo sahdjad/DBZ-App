@@ -108,7 +108,7 @@ export async function discardFile(filename) {
  * Zuerst lokaler Cache, dann Supabase. Von Supabase geladene Dateien werden
  * lokal zwischengespeichert, damit der nächste Zugriff schnell ist.
  */
-export async function readFile(filename) {
+export async function readFile(filename, { cacheLocally = true } = {}) {
   const local = path.join(UPLOAD_DIR, filename);
   if (fs.existsSync(local)) {
     try {
@@ -117,7 +117,7 @@ export async function readFile(filename) {
       /* weiter zu Supabase */
     }
   }
-  const cache = (buf) => { try { fs.writeFileSync(local, buf); } catch { /* Cache ist optional */ } return buf; };
+  const cache = (buf) => { if (!cacheLocally) return buf; try { fs.writeFileSync(local, buf); } catch { /* Cache ist optional */ } return buf; };
   if (useR2()) {
     const buf = await r2Get(filename);
     if (buf) return cache(buf);
@@ -128,7 +128,7 @@ export async function readFile(filename) {
     if (!res.ok) return null;
     const buf = Buffer.from(await res.arrayBuffer());
     try {
-      fs.writeFileSync(local, buf);
+      if (cacheLocally) fs.writeFileSync(local, buf);
     } catch {
       /* Cache ist optional */
     }

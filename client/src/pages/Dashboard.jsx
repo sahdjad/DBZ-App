@@ -38,20 +38,26 @@ export default function Dashboard() {
   const [data, setData] = useState(() => peek('/dashboard'));
   const [error, setError] = useState(null);
 
+  const [attempt, setAttempt] = useState(0);
   useEffect(() => {
-    api.get('/dashboard').then(setData).catch((e) => setError(e.message));
-  }, []);
+    let active = true;
+    api.get('/dashboard').then(result => { if (active) setData(result); })
+      .catch(e => { if (active) setError(e.message); });
+    return () => { active = false; };
+  }, [attempt]);
+  const retry = () => { setError(null); setAttempt(n => n + 1); };
+  const problem = error && <Card className="p-4 mb-4" role="alert">
+    <p className="text-status-absent">{error}</p>
+    {data && <p className="text-sage-muted text-footnote">Die angezeigten Daten sind möglicherweise veraltet.</p>}
+    <Button className="mt-3" onClick={retry}>Erneut laden</Button>
+  </Card>;
 
-  if (error)
-    return (
-      <AppLayout title="Start">
-        <Card className="p-6 text-status-absent">{error}</Card>
-      </AppLayout>
-    );
+  if (error && !data) return <AppLayout title="Start">{problem}</AppLayout>;
   if (!data) return <AppLayout title="Start"><Spinner /></AppLayout>;
 
   return (
     <AppLayout title="Start" wide>
+      {problem}
       {data.storageWarning && <p role="alert" className="mb-4 p-4 bg-card rounded-xl border border-status-absent text-ivory">Der letzte Speicherversuch ist fehlgeschlagen. Der Server versucht es erneut. Änderungen sind möglicherweise noch nicht dauerhaft gespeichert.</p>}
       <DayHero name={data.user.name} subtitle={[data.user.roleLabel, data.org?.name].filter(Boolean).join(' · ')} />
       <QuickTiles role={data.role} unread={data.unreadMessages} />

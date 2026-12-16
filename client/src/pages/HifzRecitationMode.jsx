@@ -38,6 +38,8 @@ import { RecitationSessionList, fmtDuration, fmtRange } from '../components/Reci
 const DISPLAY_KEY = 'dbz-hifz-display';
 const fmtMb = (b) => `${(b / 1048576).toFixed(0)} MB`;
 const ERROR_TEXT = {
+  interrupted: 'Mikrofon unterbrochen. Zum Fortsetzen erneut antippen.',
+  timeout: 'Die letzten Wörter konnten nicht vollständig ausgewertet werden.',
   'not-allowed': 'Mikrofonzugriff wurde nicht erlaubt. Bitte in den Browser-Einstellungen erlauben.',
   'audio-capture': 'Kein Mikrofon gefunden.',
 };
@@ -99,6 +101,11 @@ export default function HifzRecitationMode({ surahs }) {
   const [saveState, setSaveState] = useState('idle');
   const metaRef = useRef(null); // { id, startedAt, activeSec, hiddenSec, visibleSec }
   const heardRef = useRef(false);
+  const timing = useRef({});
+  const noteFirstText = () => {
+    const t = timing.current;
+    if (t.listening != null && t.first == null) t.first = Math.round(performance.now() - t.listening);
+  };
 
   const readingNow = display === 'visible' || peek;
   useEffect(() => { trackerRef.current?.setReading(readingNow); }, [readingNow]);
@@ -109,6 +116,7 @@ export default function HifzRecitationMode({ surahs }) {
       heardRef.current = true; setNoAudio(false);
       const tr = trackerRef.current;
       if (!tr || seg.session !== metaRef.current?.id) return;
+      noteFirstText();
       const before = previewRef.current;
       tr.setReading(seg.reading ?? readingNow);
       tr.accept(seg);
@@ -123,7 +131,7 @@ export default function HifzRecitationMode({ surahs }) {
       rerender();
     },
     onInterim: (text) => {
-      if (text) { heardRef.current = true; setNoAudio(false); }
+      if (text) { noteFirstText(); heardRef.current = true; setNoAudio(false); }
       setInterim(text);
       const tr = trackerRef.current;
       if (!tr) return;
@@ -132,11 +140,24 @@ export default function HifzRecitationMode({ surahs }) {
       previewRef.current = { cursor: tr.cursor, n: prev.cursor === tr.cursor && !tr.mismatch ? Math.max(prev.n, n) : n };
     },
     onState: (state, err) => {
+      if (state === 'listening') {
+        timing.current.listening ??= performance.now();
+        setReady(true);
+      }
+      if (state === 'error') {
+        setReady(speechRef.current?.ready || false);
+        if (err === 'timeout') timing.current.timeout = true;
+        if (err === 'interrupted') speechRef.current.stop().then(() => save(true));
+      }
       setCapture(state); setCaptureError(err || null);
       if (state !== 'listening') { setInterim(''); previewRef.current = { cursor: trackerRef.current?.cursor ?? null, n: 0 }; }
     },
     onProgress: (p) => setProgress(p),
-    onPerf: (p) => { if (p.windowSec >= 2) setSlowDevice(p.rtf > 1.1); },
+    onPerf: (p) => {
+      const t = timing.current;
+      t.total = (t.total || 0) + p.rtf * p.windowSec * 1000;
+      t.samples = (t.samples || 0) + 1;
+      if (p.windowSec >= 2) setSlowDevice(p.rtf > 1.1); },
   };
   const speechRef = useRef(null);
   if (!speechRef.current) {
@@ -224,6 +245,8 @@ export default function HifzRecitationMode({ surahs }) {
     setOpen(true);
     if (!globalThis.isSecureContext) { setCapture('error'); setCaptureError('Bitte HTTPS oder localhost verwenden.'); return; }
     if (trackerRef.current && metaRef.current) save();
+    timing.current = { start: performance.now() };
+    setSlowDevice(false);
     const tr = new RecitationTracker(index, { scope, reading: readingNow });
     trackerRef.current = tr;
     metaRef.current = { id: newSessionId(), startedAt: new Date().toISOString(), activeSec: 0, hiddenSec: 0, visibleSec: 0 };
@@ -344,6 +367,7 @@ export default function HifzRecitationMode({ surahs }) {
     const cls = [];
     const hidden = hideMode && !known;
     if (hidden) cls.push('mushaf-word-hidden');
+    if (tracker.approximate.has(g) || tracker.approximate.has(w.gEnd)) cls.push('underline decoration-dotted decoration-status-late underline-offset-4');
     if (kind === KIND.MISSED) cls.push('mushaf-word-missed');
     else if (!hideMode && kind === KIND.ASSISTED) cls.push('text-sage-muted');
     if (tracker.mismatch?.suspected && tracker.mismatch.g === g) cls.push('ring-1 ring-status-absent/60 rounded');
@@ -532,9 +556,17 @@ export default function HifzRecitationMode({ surahs }) {
             <div className="text-caption text-sage-muted text-right pt-1">
               {saveState === 'saving' ? 'Wird gespeichert …' : saveState === 'saved' ? 'Gespeichert' : saveState === 'queued' ? 'Auf diesem Gerät gesichert · Synchronisierung ausstehend' : saveState === 'error' ? 'Nicht gespeichert (offline?)' : ''}
             </div>
+            {timing.current.timeout && <p role="alert" className="text-status-late">{ERROR_TEXT.timeout}</p>}
             {candidates}
             {tracker.phase === 'searching' && !candidates && <p className="text-footnote text-sage">Für die freie Suche waren zu wenige eindeutige Wörter erkennbar. Wähle für kurze Ayat „Gezielt üben“.</p>}
             {candidates ? <p className="text-footnote text-sage">Mehrere Stellen passen. Wähle die rezitierte Stelle, um die Wörter zuzuordnen.</p> : <SummaryStats counts={tracker.counts()} summary={tracker.summary()} meta={metaRef.current} surahName={surahName} />}
+            {timing.current.listening != null && <details className="text-footnote text-sage">
+              <summary className="cursor-pointer py-2">Geschwindigkeit auf diesem Gerät</summary>
+              <p>Start bis Mikrofon bereit · {Math.round(timing.current.listening - timing.current.start)} ms</p>
+              {timing.current.first != null && <p>Erster Text ab Mikrofonstart · {timing.current.first} ms (inkl. Sprechpausen)</p>}
+              {timing.current.samples > 0 && <p>Mittlere Rechenzeit pro Durchlauf · {Math.round(timing.current.total / timing.current.samples)} ms</p>}
+              <p className="mt-1 text-sage-muted">Diese Messwerte bleiben auf deinem Gerät.</p>
+            </details>}
             <p className="text-caption text-sage-muted">Übungshilfe der Spracherkennung – keine Bewertung von Aussprache oder Tadschwid. Deine Lehrkraft sieht diese Übersicht.</p>
             <div className="flex flex-wrap gap-2">
               <Button onClick={() => begin(tracker.scope)}><Mic size={16} /> Neue Übung</Button>
@@ -597,6 +629,9 @@ function SummaryStats({ counts, summary, meta, surahName }) {
           </div>
         ))}
       </div>
+      {summary.approximateWords?.length > 0 && <p className="text-footnote text-sage">
+        Unsicherer Wortabgleich bei {summary.approximateWords.length} {summary.approximateWords.length === 1 ? 'Wort' : 'Wörtern'}. Die markierten Stellen zählen zum Fortschritt. Du kannst sie im Verlauf wiederholen.
+      </p>}
       {(summary.hints + summary.ayahHints + summary.peeks) > 0 && (
         <p className="text-caption text-sage-muted">{`Hilfen: ${summary.hints}× Wort, ${summary.ayahHints}× Ayah, ${summary.peeks}× Seite gezeigt`}</p>
       )}
@@ -682,7 +717,7 @@ function HistoryList({ surahName, index, onReview }) {
   return <>
     {review.length > 0 && <section className="mb-5">
       <h3 className="text-body font-semibold">Zum Wiederholen</h3>
-      <p className="text-footnote text-sage-muted mb-2">Bei diesen Ayat hat Tartil Wörter nicht erkannt. Tippe auf die Stelle, um sie mit Mikrofon zu üben.</p>
+      <p className="text-footnote text-sage-muted mb-2">Bei diesen Ayat war die Worterkennung unvollständig oder unsicher. Tippe auf die Stelle, um sie mit Mikrofon zu üben.</p>
       {review.slice(0, 5).map(({key, surah, ayah, count}) => {
         const label = surahName(surah) + ' · Ayah ' + ayah;
         return <button key={key} className="w-full flex items-center justify-between gap-2 min-h-12 text-mint-light text-left" onClick={() => {

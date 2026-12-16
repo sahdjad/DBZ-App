@@ -44,6 +44,7 @@ export class RecitationTracker {
     this.scope = scope;
     this.range = scope.kind === 'focused' ? [scope.from, scope.to] : [0, index.total];
     this.reading = !!reading; // Text gerade sichtbar (Anzeige „sichtbar" oder „Seite kurz zeigen")
+    this.approximate = new Set();
     this.marks = new Map(); // g -> KIND
     this.hints = new Set(); // g: per Hilfe aufgedeckt
     this.version = 0;
@@ -144,6 +145,8 @@ export class RecitationTracker {
     const s = engine.accept({ session: engine.session, id, final: true, text, reliable: true });
     for (const e of engine.history.slice(histLen)) {
       const g = from + e.index;
+      if (e.approximate && !this.marks.has(g)) this.approximate.add(g);
+      else if (!e.approximate && e.kind === 'transcript-match') this.approximate.delete(g);
       if (e.kind === 'transcript-match') this._mark(g, this.reading ? KIND.READ : KIND.MEMORY);
       else if (e.kind === 'assisted-match') this._mark(g, this.reading ? KIND.READ : KIND.ASSISTED);
       else if (e.kind === 'skipped') this._mark(g, KIND.MISSED);
@@ -283,6 +286,7 @@ export class RecitationTracker {
       relocations: this.stats.relocations,
       suspected: this.stats.suspected,
       missedWords: missed,
+      approximateWords: Array.from(this.approximate).slice(0, MAX_MISSED_LIST).map(g => ix.id(g)),
       complete: this.phase === 'complete',
     };
   }

@@ -173,7 +173,7 @@ export class StreamingTranscriber {
     for (let i = 0; i < chunk.length; i += block) {
       const to = Math.min(chunk.length, i + block);
       const r = rms(chunk, i, to);
-      this.noiseFloor = this.noiseFloor == null ? r : (r < this.noiseFloor ? r : this.noiseFloor * 0.999 + r * 0.001);
+      this.noiseFloor = this.noiseFloor == null ? Math.min(r, this.cfg.minRms / 3) : (r < this.noiseFloor ? r : this.noiseFloor * 0.999 + r * 0.001);
       const speech = r > Math.max(this.cfg.minRms, this.noiseFloor * 3);
       if (speech) {
         this.silentSamples = 0;
@@ -287,7 +287,11 @@ export class StreamingTranscriber {
       this.pendingText = rest.map((w) => w.text).join(' ');
       // Zu lange Äußerung: zwischen dem letzten festen und dem ersten offenen
       // Wort teilen (Mitte der Lücke), damit die Rechenzeit begrenzt bleibt.
-      if ((endAbs - winStart) / SR >= this.cfg.maxUtteranceSec && n > 0) {
+      if (endAbs - winStart >= this.cfg.hardMaxSec * SR && (!n || words[n - 1].endAbs <= winStart + SR)) {
+        // Dauergeräusch ohne verwertbare Wörter darf das Fenster nicht unbegrenzt vergrößern.
+        this._splitAt(endAbs - SR, null);
+        this.prevKeys = [];
+      } else if ((endAbs - winStart) / SR >= this.cfg.maxUtteranceSec && n > 0) {
         const last = words[n - 1];
         const next = words[n];
         const cut = next ? Math.round((last.endAbs + next.startAbs) / 2) : Math.round(last.endAbs + 0.1 * SR);

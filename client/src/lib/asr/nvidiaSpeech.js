@@ -157,9 +157,24 @@ export class NvidiaSpeech {
       node.connect(mute).connect(ctx.destination);
       if (ctx.state === 'suspended') await ctx.resume();
       if (gen !== this.generation) return;
-      this.audio = { ctx, stream, node, source };
+      const interrupt = () => {
+        if (gen !== this.generation) return;
+        this.stop();
+        this.onState('error', 'interrupted');
+      };
+      const stateChanged = () => {
+        if (ctx.state === 'interrupted' || ctx.state === 'suspended') interrupt();
+      };
+      const track = stream.getAudioTracks()[0];
+      track?.addEventListener('ended', interrupt);
+      ctx.addEventListener('statechange', stateChanged);
+      this.audio = { ctx, stream, node, source, detach() {
+        track?.removeEventListener('ended', interrupt);
+        ctx.removeEventListener('statechange', stateChanged);
+      } };
       this.worker.postMessage({ type: 'reset', runId: this.runId });
-      this.onState('listening');
+      if (track?.readyState === 'ended' || ctx.state !== 'running') interrupt();
+      else this.onState('listening');
     } catch (err) {
       if (gen !== this.generation) return;
       this._stopAudio();
@@ -172,6 +187,7 @@ export class NvidiaSpeech {
     const a = this.audio;
     this.audio = null;
     if (!a) return;
+    a.detach?.();
     try { a.node.port.onmessage = null; a.source.disconnect(); a.node.disconnect(); } catch { /* egal */ }
     a.stream.getTracks().forEach((t) => t.stop());
     a.ctx?.close().catch(() => {});

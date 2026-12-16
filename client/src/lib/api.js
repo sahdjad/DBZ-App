@@ -29,13 +29,26 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 // sieht man nie einen veralteten Stand der eigenen Aktion.
 const MAX_CACHED = 150;
 const getCache = new Map();
+const reads = new Map();
+let epoch = 0;
+// Nur gleichzeitig laufende, rein lesende Anfragen derselben Sitzung teilen.
+const shareable = new Set(['/dashboard', '/quran/surahs', '/quran/me', '/me/linked-accounts', '/threads', '/badges']);
+function get(path) {
+  if (!cacheOwner || !shareable.has(path)) return request('GET', path);
+  if (reads.has(path)) return reads.get(path);
+  const task = request('GET', path).finally(() => {
+    if (reads.get(path) === task) reads.delete(path);
+  });
+  reads.set(path, task);
+  return task;
+}
 let cacheOwner = null;
 // Reine Lese-Markierungen (und die einmalige Zustimmung / Einführung) ändern
 // keine angezeigten Daten -> leeren den Speicher nicht.
 const KEEPS_CACHE = /^\/(notifications\/read-route|quran\/last-read|push\/|recitation-sessions|me\/(consent|guide)$)/;
 export function setCacheOwner(id) {
   const next = id || null;
-  if (next !== cacheOwner) { getCache.clear(); cacheOwner = next; }
+  if (next !== cacheOwner) { clearCache(); cacheOwner = next; }
 }
 /** Letzter geladener Stand eines GET-Pfads der aktuellen Person (oder null). */
 export function peek(path) {
@@ -45,7 +58,7 @@ export function peek(path) {
 }
 function remember(method, path, data, owner) {
   if (method !== 'GET') {
-    if (!KEEPS_CACHE.test(path)) getCache.clear();
+    if (!KEEPS_CACHE.test(path)) clearCache();
     return;
   }
   // Nur speichern, wenn die Anfrage noch von derselben Person stammt (eine
@@ -67,7 +80,7 @@ export function whenIdle(maxMs = 15000) {
   return new Promise((resolve) => { idleWaiters.add(resolve); setTimeout(resolve, maxMs); });
 }
 /** Kurzzeit-Speicher leeren (z. B. vor dem Neuladen einer Seite). */
-export function clearCache() { getCache.clear(); }
+export function clearCache() { epoch++; reads.clear(); getCache.clear(); }
 
 async function request(method, path, body, isForm = false) {
   if (method === 'GET') inflight++;
@@ -80,6 +93,7 @@ async function request(method, path, body, isForm = false) {
 
 async function doRequest(method, path, body, isForm = false) {
   const owner = cacheOwner;
+  const started = epoch;
   const opts = {
     method,
     credentials: 'include',
@@ -130,12 +144,12 @@ async function doRequest(method, path, body, isForm = false) {
     if ([502, 503, 504].includes(res.status)) e.network = true;
     throw e;
   }
-  remember(method, path, data, owner);
+  if (method !== 'GET' || started === epoch) remember(method, path, data, owner);
   return data;
 }
 
 export const api = {
-  get: (p) => request('GET', p),
+  get,
   post: (p, b) => request('POST', p, b),
   patch: (p, b) => request('PATCH', p, b),
   del: (p, b) => request('DELETE', p, b),

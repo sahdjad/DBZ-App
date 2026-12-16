@@ -4645,6 +4645,7 @@ function cleanRecitationSession(body) {
     peeks: intIn(b.peeks, 100000),
     relocations: intIn(b.relocations, 100000),
     suspected: intIn(b.suspected, 100000),
+    approximateWords: Array.isArray(b.approximateWords) ? b.approximateWords.filter(x => typeof x === 'string' && WORD_KEY.test(x)).slice(0, 60) : [],
     missedWords: Array.isArray(b.missedWords) ? b.missedWords.filter((x) => typeof x === 'string' && WORD_KEY.test(x)).slice(0, 60) : [],
     complete: b.complete === true,
   };

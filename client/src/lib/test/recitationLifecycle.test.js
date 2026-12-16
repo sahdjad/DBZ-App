@@ -74,3 +74,14 @@ test('Ein Buchstabe allein bestätigt رب nicht', async () => {
   const { matchesWord } = await import('../hifzEngine.js');
   assert.equal(matchesWord('ر', {token:'رب',alt:'رب'}),false);
 });
+
+test('Sofortiger Stimmeinsatz und begrenztes Fenster ohne erkennbare Wörter', async () => {
+  const windows = [];
+  const t = new StreamingTranscriber({run: async audio => {
+    windows.push(audio.length);
+    return {timeSteps:0,logprobs:[],vocabSize:1};
+  },vocab:{blankId:0,tokens:[]}});
+  for (let i=0;i<300;i++) await t.push(new Float32Array(1600).fill(0.1));
+  assert.equal(windows[0],6400);
+  assert.ok(Math.max(...windows) <= 16000 * 10);
+});
