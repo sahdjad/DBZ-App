@@ -139,6 +139,7 @@ export class StreamingTranscriber {
     this.prevKeys = []; // komplette Hypothese des vorigen Durchlaufs (Vergleichsform)
     this.dropLead = null; // nach einer Teilung: zuletzt festes Wort
     this.lastDecodeAt = 0;
+    this.windowLimit = this.cfg.maxUtteranceSec;
     this.busy = null;
     this.noiseFloor = null;
     this.silentSamples = 0;
@@ -222,7 +223,13 @@ export class StreamingTranscriber {
       const out = await this.run(audio);
       if (gen !== this.generation) return; // zwischenzeitlich zurückgesetzt/gestoppt
       const windowSec = audio.length / SR;
-      this.onPerf({ rtf: (Date.now() - t0) / 1000 / windowSec, windowSec });
+      const elapsed = (Date.now() - t0) / 1000;
+      // Bei langsamer Inferenz kürzere Abschnitte verwenden. Nur an bestätigten
+      // Wortgrenzen trennen, die Regeln für endgültige Treffer bleiben gleich.
+      if (windowSec >= 1.5 && elapsed > this.cfg.stepSec) {
+        this.windowLimit = Math.min(this.windowLimit, 3.2);
+      }
+      this.onPerf({ rtf: elapsed / windowSec, windowSec });
       const spf = audio.length / out.timeSteps; // Samples je Frame
       words = tokensToWords(greedyCtc(out.logprobs, out.timeSteps, out.vocabSize, this.vocab.blankId), this.vocab)
         .map((w) => ({ text: w.text, key: bare(w.text), startAbs: winStart + w.start * spf, endAbs: winStart + (w.end + 1) * spf }));
@@ -291,7 +298,7 @@ export class StreamingTranscriber {
         // Dauergeräusch ohne verwertbare Wörter darf das Fenster nicht unbegrenzt vergrößern.
         this._splitAt(endAbs - SR, null);
         this.prevKeys = [];
-      } else if ((endAbs - winStart) / SR >= this.cfg.maxUtteranceSec && n > 0) {
+      } else if ((endAbs - winStart) / SR >= this.windowLimit && n > 0) {
         const last = words[n - 1];
         const next = words[n];
         const cut = next ? Math.round((last.endAbs + next.startAbs) / 2) : Math.round(last.endAbs + 0.1 * SR);

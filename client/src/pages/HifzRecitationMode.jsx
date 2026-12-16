@@ -309,7 +309,8 @@ export default function HifzRecitationMode({ surahs }) {
 
   // ---- Seite folgt der Rezitation -----------------------------------------
   const active = !!tracker && !ended;
-  const trackPage = tracker && index && tracker.phase === 'tracking' && tracker.cursor != null ? index.pageOf(Math.min(tracker.cursor, index.total - 1)) : null;
+  const provisional = listening && tracker?.phase === 'searching' ? tracker.provisional(interim) : null;
+  const trackPage = provisional ? index.pageOf(provisional.end - 1) : tracker && index && tracker.phase === 'tracking' && tracker.cursor != null ? index.pageOf(Math.min(tracker.cursor, index.total - 1)) : null;
   useEffect(() => {
     if (!active || !following || trackPage == null || trackPage === page) return;
     setPage(trackPage);
@@ -363,9 +364,11 @@ export default function HifzRecitationMode({ surahs }) {
     // 37:130 „إِلْ يَاسِينَ": ein Wort auf der Seite, zwei im Index (g … gEnd).
     const kind = tracker.marks.get(g) ?? (w.gEnd != null ? tracker.marks.get(w.gEnd) : undefined);
     if (g < range[0] || g >= range[1]) return { className: 'opacity-40' };
-    const known = !!kind || tracker.hints.has(g) || (tracking && g >= tracker.cursor && g < tracker.cursor + previewN);
+    const previewMatch = provisional && g >= provisional.start && g < provisional.end;
+    const known = previewMatch || !!kind || tracker.hints.has(g) || (tracking && g >= tracker.cursor && g < tracker.cursor + previewN);
     const cls = [];
     const hidden = hideMode && !known;
+    if (previewMatch) cls.push('opacity-60');
     if (hidden) cls.push('mushaf-word-hidden');
     if (tracker.approximate.has(g) || tracker.approximate.has(w.gEnd)) cls.push('underline decoration-dotted decoration-status-late underline-offset-4');
     if (kind === KIND.MISSED) cls.push('mushaf-word-missed');
@@ -374,11 +377,16 @@ export default function HifzRecitationMode({ surahs }) {
     if ((g === current || (w.gEnd != null && current > g && current <= w.gEnd)) && !ended) cls.push(hideMode ? 'is-recite-next' : 'is-recite-current');
     return { className: cls.join(' '), hidden };
   };
-  const version = `${tracker?.version ?? 'x'}|${display}|${peek}|${previewN}|${ended}|${current}|${!!tracker}`;
+  const version = `${provisional?.start}|${provisional?.end}|${tracker?.version ?? 'x'}|${display}|${peek}|${previewN}|${ended}|${current}|${!!tracker}`;
 
   // ---- Statuszeile -----------------------------------------------------------
   const cur = tracking && index ? Math.min(tracker.cursor, index.total - 1) : null;
   const where = cur != null ? `${surahName(index.surah[cur])}, Ayah ${index.ayah[cur]}` : null;
+  const review = active ? Array.from(tracker.gaps.size ? tracker.gaps : tracker.approximate).slice(-2) : [];
+  const reviewLabel = review.map((g,i) => {
+    if (i && index.ayahNo[g] === index.ayahNo[review[i-1]]) return ' und ' + index.pos[g];
+    return (i ? ' · ' : '') + surahName(index.surah[g]) + ', Ayah ' + index.ayah[g] + ', Wort ' + index.pos[g];
+  }).join('');
   let status;
   if (!tracker) status = index ? 'Mikrofon antippen und einfach losrezitieren – die App findet die Stelle selbst.' : 'Qur\'an-Index wird geladen …';
   else if (ended) status = 'Übung beendet.';
@@ -388,8 +396,9 @@ export default function HifzRecitationMode({ surahs }) {
   else if (capture === 'error') status = ERROR_TEXT[captureError] || 'Die Spracherkennung konnte nicht starten. Bitte erneut auf das Mikrofon tippen.';
   else if (capture === 'unsupported') status = 'Dieser Browser unterstützt die Spracherkennung nicht.';
   else if (capture === 'paused' || capture === 'idle') status = `Pausiert${where ? ` · ${where}` : ''}. Der Stand bleibt erhalten.`;
+  else if (provisional) status = 'Vorschau · ' + surahName(index.surah[provisional.start]) + ', Ayah ' + index.ayah[provisional.start];
   else if (tracker.phase === 'searching') status = tracker.candidates.length ? 'Mehrere Stellen passen – weiter rezitieren oder unten wählen.' : 'Hört zu · sucht die Stelle …';
-  else if (tracker.mismatch?.suspected) status = 'Mögliche Abweichung – bitte die Stelle wiederholen.';
+  else if (tracker.mismatch) status = where + ', Wort ' + index.pos[tracker.mismatch.g] + ' · ' + (tracker.mismatch.suspected ? 'Bitte wiederholen' : 'Nicht sicher erkannt');
   else status = `Hört zu · ${where}`;
   const micState = !tracker || ended ? 'off' : capture === 'listening' ? (tracker.phase === 'searching' ? 'search' : 'on') : micBusy ? 'busy' : capture === 'error' ? 'error' : 'paused';
   const showReturn = active && !following && trackPage != null && trackPage !== page;
@@ -414,6 +423,9 @@ export default function HifzRecitationMode({ surahs }) {
       {listening && interim && <p className="text-caption text-sage-muted truncate" aria-live="off">Gehört: <span dir="rtl" lang="ar" className="font-arabic-ui">{interim}</span></p>}
       {slowDevice && listening && <p className="text-caption text-status-late">Dieses Gerät kommt kurz nicht hinterher – Wörter erscheinen etwas verzögert.</p>}
       {noAudio && listening && <p className="text-caption text-status-late">Das Mikrofon scheint nichts zu empfangen. Bitte Mikrofonberechtigung prüfen.</p>}
+      {reviewLabel && <p className={tracker.gaps.size ? 'text-footnote text-status-absent' : 'text-footnote text-status-late'} role="status">
+        {tracker.gaps.size ? 'Bitte prüfen' : 'Unsicher'} · {reviewLabel}
+      </p>}
       {active && candidates}
     </div>
   );
@@ -556,6 +568,7 @@ export default function HifzRecitationMode({ surahs }) {
             <div className="text-caption text-sage-muted text-right pt-1">
               {saveState === 'saving' ? 'Wird gespeichert …' : saveState === 'saved' ? 'Gespeichert' : saveState === 'queued' ? 'Auf diesem Gerät gesichert · Synchronisierung ausstehend' : saveState === 'error' ? 'Nicht gespeichert (offline?)' : ''}
             </div>
+            {tracker.mismatch && <p className="text-footnote text-status-late">Zuletzt nicht sicher erkannt · Sure {index.surah[tracker.mismatch.g]}, Ayah {index.ayah[tracker.mismatch.g]}, Wort {index.pos[tracker.mismatch.g]}</p>}
             {timing.current.timeout && <p role="alert" className="text-status-late">{ERROR_TEXT.timeout}</p>}
             {candidates}
             {tracker.phase === 'searching' && !candidates && <p className="text-footnote text-sage">Für die freie Suche waren zu wenige eindeutige Wörter erkennbar. Wähle für kurze Ayat „Gezielt üben“.</p>}

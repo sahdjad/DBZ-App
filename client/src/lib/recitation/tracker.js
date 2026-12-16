@@ -17,11 +17,11 @@
 // Erkennungsergebnisse als erkannt. Hilfen (nächstes Wort, Ayah, Seite kurz
 // zeigen) decken auf, zählen aber nie als auswendig rezitiert.
 import { HifzEngine, normalize } from '../hifzEngine.js';
-import { locate } from './locator.js';
+import { locate, previewLocation } from './locator.js';
 
 const WINDOW_BACK = 30; // Wörter vor der Position (Wiederholungen erkennen)
-const WINDOW_AHEAD = 1500;
-const REBUILD_MARGIN = 300;
+const WINDOW_AHEAD = 480;
+const REBUILD_MARGIN = 100;
 const SEARCH_BUFFER = 24;
 const LOST_TOKENS = 5; // so viele unpassende Wörter -> woanders suchen
 const NEAR_AHEAD = 40; // Anschluss so weit voraus = Lücke, kein Sprung
@@ -44,6 +44,7 @@ export class RecitationTracker {
     this.scope = scope;
     this.range = scope.kind === 'focused' ? [scope.from, scope.to] : [0, index.total];
     this.reading = !!reading; // Text gerade sichtbar (Anzeige „sichtbar" oder „Seite kurz zeigen")
+    this.gaps = new Set();
     this.approximate = new Set();
     this.marks = new Map(); // g -> KIND
     this.hints = new Set(); // g: per Hilfe aufgedeckt
@@ -80,6 +81,11 @@ export class RecitationTracker {
   }
 
   /** Sofort-Vorschau aus dem Zwischenergebnis: so viele Wörter ab cursor (zählt nie). */
+  provisional(text) {
+    if (this.phase !== 'searching') return null;
+    return previewLocation(this.index, this.heard.concat(normalize(text || '').split(' ').filter(Boolean)));
+  }
+
   preview(text) {
     if (this.phase !== 'tracking' || !this.engine || !text) return 0;
     return this.engine.preview(text);
@@ -95,14 +101,26 @@ export class RecitationTracker {
       res.candidates = res.candidates.filter(c => c.score >= 3 && c.words.length >= 4);
       if (res.candidates.length > 1) res.status = 'ambiguous';
     }
-    this.candidates = res.status === 'ambiguous' ? res.candidates.map((c) => ({ start: c.start, end: c.end, words: c.words })) : [];
-    if (res.status === 'found') this._found(res.best, 'search');
+    this.candidates = res.status === 'ambiguous' ? res.candidates.map((c) => ({ start: c.start, end: c.end, words: c.words, uncertain: c.uncertain })) : [];
+    if (res.status === 'found') {
+      const remaining = this.heard.slice(res.best.heardTo);
+      this._found(res.best, 'search');
+      if (remaining.length && this.phase === 'tracking') {
+        this._track('initial-tail', remaining.join(' '), remaining);
+      }
+    }
     this._bump();
     return true;
   }
 
   _found(run, why) {
     const kind = this.reading ? KIND.READ : KIND.MEMORY;
+    // Nur Lücken zwischen bestätigten Treffern, nie den unbekannten Anfang werten.
+    const matched = new Set(run.words);
+    for (let g = run.start; g < run.end; g++) {
+      if (!matched.has(g) && !this.marks.has(g)) this._mark(g, KIND.MISSED);
+    }
+    for (const g of run.uncertain || []) if (!this.marks.has(g)) this.approximate.add(g);
     // Gehörtes, das eindeutig zur gefundenen Stelle passt, gilt als rezitiert.
     for (const g of run.words) if (!this.marks.has(g)) this._mark(g, this.hints.has(g) ? KIND.ASSISTED : kind);
     if (why === 'relocated') this.stats.relocations++;
@@ -179,7 +197,7 @@ export class RecitationTracker {
           this._found(b, 'relocated');
           return true;
         }
-        this.candidates = res.status === 'ambiguous' ? res.candidates.map((c) => ({ start: c.start, end: c.end, words: c.words })) : [];
+        this.candidates = res.status === 'ambiguous' ? res.candidates.map((c) => ({ start: c.start, end: c.end, words: c.words, uncertain: c.uncertain })) : [];
       }
     }
     this._window();
@@ -253,6 +271,7 @@ export class RecitationTracker {
     // Einmal ausgelassen bleibt sichtbar ausgelassen, außer es wird später tatsächlich rezitiert.
     if (prev && prev !== KIND.MISSED) return;
     this.marks.set(g, kind);
+    if (kind === KIND.MISSED) this.gaps.add(g); else this.gaps.delete(g);
     if (this.firstG == null || g < this.firstG) this.firstG = g;
     if (this.lastG == null || g > this.lastG) this.lastG = g;
   }

@@ -85,3 +85,26 @@ test('Sofortiger Stimmeinsatz und begrenztes Fenster ohne erkennbare Wörter', a
   assert.equal(windows[0],6400);
   assert.ok(Math.max(...windows) <= 16000 * 10);
 });
+
+test('Audio-Rückstand wird in Reihenfolge gebündelt und vor dem Stoppen geleert', async () => {
+  const calls = [];
+  globalThis.Worker = class {
+    postMessage(m) { calls.push(m.type === 'audio' ? Array.from(m.data) : m.type); }
+  };
+  const n = new NvidiaSpeech();
+  const ready = n.preload();
+  const emit = data => n.worker.onmessage({ data });
+  emit({type:'ready'});
+  await ready;
+  n.runId = 3;
+  n.audio = {node:{port:{}},stream:{getTracks:()=>[]}};
+  n.queue.push(Float32Array.of(1,2), Float32Array.of(3));
+  emit({type:'consumed',runId:2});
+  assert.deepEqual(calls,['init']);
+  emit({type:'consumed',runId:3});
+  n.queue.push(Float32Array.of(4,5));
+  const end = n.stop();
+  assert.deepEqual(calls,['init',[1,2,3],[4,5],'flush']);
+  emit({type:'flushed',runId:3});
+  await end;
+});
