@@ -91,9 +91,7 @@ function closeEnough(a, b) {
 // hat (z. B. "وم" statt "ومن", "الفل" statt "الفلق"): höchstens ein
 // fehlender Buchstabe am Ende und mindestens zwei erkannte Buchstaben.
 function truncatedOf(token, word) {
-  // Bei Zwei-Buchstaben-Wörtern (z. B. "شي" für شيء) bleibt nach dem
-  // Abschneiden oft nur der erste Buchstabe übrig.
-  return (token.length >= 2 || word.length === 2) && word.length - token.length === 1 && word.startsWith(token);
+  return token.length >= 2 && word.length - token.length === 1 && word.startsWith(token);
 }
 // Angleichung des Artikels an Sonnenbuchstaben: „ولا الضالين" klingt wie
 // „wa-laḍ-ḍāllīn" -- die Erkennung schreibt dann oft „ضالين"/„ولضالين".

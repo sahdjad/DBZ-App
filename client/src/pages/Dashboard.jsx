@@ -95,11 +95,11 @@ function StudentHome({ d, rep = false }) {
     <>
       <Link
         to="/checkin"
-        className="flex items-center gap-4 rounded-2xl bg-mint text-onaccent px-5 py-4 shadow-card active:scale-[0.99] transition-transform"
+        className="dbz-checkin flex items-center gap-4 rounded-2xl bg-mint text-onaccent px-5 py-4 shadow-card active:scale-[0.99] transition-transform"
       >
         <span className="grid place-items-center h-11 w-11 rounded-xl bg-white/15 shrink-0"><QrCode size={22} /></span>
         <span className="min-w-0 flex-1">
-          <span className="block text-body font-semibold">Zum Unterricht einchecken</span>
+          <span className="block text-body font-semibold">Einchecken</span>
           <span className="block text-footnote opacity-80">QR-Code an der Tür scannen</span>
         </span>
         <ChevronRight size={20} className="opacity-70 shrink-0" />

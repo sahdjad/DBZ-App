@@ -5,11 +5,11 @@ import { ensurePageFont, ensureBasmalaFont } from './mushafFont.js';
 
 export const clampPage = (p) => Math.max(1, Math.min(604, Number(p) || 1));
 export const LAST_PAGE_KEY = 'dbz-mushaf-page';
-export function lastPage() {
-  try { return clampPage(localStorage.getItem(LAST_PAGE_KEY) || 1); } catch { return 1; }
+export function lastPage(owner, mode = 'read', fallback = 1) {
+  try { return clampPage(localStorage.getItem([LAST_PAGE_KEY, owner, mode].join(':')) || fallback); } catch { return 1; }
 }
-export function rememberPage(p) {
-  try { localStorage.setItem(LAST_PAGE_KEY, String(p)); } catch { /* egal */ }
+export function rememberPage(p, owner, mode = 'read') {
+  try { localStorage.setItem([LAST_PAGE_KEY, owner, mode].join(':'), String(p)); } catch { /* egal */ }
 }
 
 // ---- Seiten (Muṣḥaf al-Madīnah 1421H, eingebaut: /mushaf/qpc-v2) -----------

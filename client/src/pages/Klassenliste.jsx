@@ -254,7 +254,7 @@ function SchoolRoster({ onBack }) {
           <Search size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-sage-muted" />
           <input className="input pl-9" placeholder="Name oder Klasse …" value={q} onChange={(e) => setQ(e.target.value)} />
         </div>
-        <select aria-label="Art" className="input w-auto" value={type} onChange={(e) => setType(e.target.value)} aria-label="Filter">
+        <select className="input w-auto" value={type} onChange={(e) => setType(e.target.value)} aria-label="Unterrichtsart filtern">
           <option value="">Alle</option>
           <option value="presence">Nur Präsenz</option>
           <option value="online">Nur Online</option>

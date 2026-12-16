@@ -1,3 +1,4 @@
+import { retrySessions } from './recitation/outbox.js';
 import { createContext, useContext, useEffect, useState, useCallback } from 'react';
 import { api, setCacheOwner } from './api.js';
 
@@ -9,6 +10,12 @@ export function AuthProvider({ children }) {
   // Daten-Speicher immer an die gerade angemeldete Person binden -- schon beim
   // Rendern (vor den Seiten), damit nie Daten einer anderen Person aufblitzen.
   setCacheOwner(user?.id);
+  useEffect(() => {
+    const retry = () => retrySessions(user?.id);
+    retry();
+    window.addEventListener('online', retry);
+    return () => window.removeEventListener('online', retry);
+  }, [user?.id]);
 
   const refresh = useCallback(async () => {
     try {
@@ -24,7 +31,7 @@ export function AuthProvider({ children }) {
   // Erst-Start: Marken-Splash nur kurz (gegen Aufblitzen), keine künstliche Wartezeit. Spätere refresh()-Aufrufe
   // (z. B. Kontowechsel) sind davon nicht betroffen.
   useEffect(() => {
-    const start = Date.now();
+
     (async () => {
       try {
         // Server wacht evtl. gerade auf (Kaltstart): bei Verbindungsfehlern
@@ -41,9 +48,7 @@ export function AuthProvider({ children }) {
       } catch {
         setUser(null);
       } finally {
-        // Kurz, aber lang genug für die Logo-Animation (fühlt sich wie eine App an).
-        const wait = Math.max(0, 450 - (Date.now() - start));
-        setTimeout(() => setLoading(false), wait);
+        setLoading(false);
       }
     })();
   }, []);

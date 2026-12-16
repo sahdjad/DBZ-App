@@ -753,7 +753,7 @@ export function Sheet({ title, onClose, children, tall = false }) {
         style={{ paddingBottom: 'env(safe-area-inset-bottom)' }}>
         <div className="flex items-center justify-between px-5 pt-4 pb-3 shrink-0">
           <h3 className="text-title3 text-ivory">{title}</h3>
-          <button onClick={onClose} className="p-1.5 rounded-full text-sage-muted hover:bg-hover" aria-label="Schließen"><X size={18} /></button>
+          <button onClick={onClose} className="grid place-items-center h-11 w-11 rounded-full text-sage-muted hover:bg-hover" aria-label="Schließen"><X size={18} /></button>
         </div>
         <div className="px-5 pb-5 overflow-y-auto min-h-0 flex-1">{children}</div>
       </div>

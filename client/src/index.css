@@ -929,3 +929,49 @@ body {
 @media (prefers-reduced-transparency: reduce) {
   .dbz-glass-sheet.dbz-glass-sheet { background-color: rgb(var(--c-card)); -webkit-backdrop-filter: none; backdrop-filter: none; }
 }
+
+/* DBZ – Glas auf Navigation und Bedienelemente begrenzen. */
+.dbz-reader-entry {
+  color: white;
+  padding: 1.4rem 1.2rem;
+  background: radial-gradient(ellipse at top right,#22644f,transparent 70%),#07382e;
+  border: 0;
+  border-radius: 1.4rem;
+}
+.dbz-reader-entry > svg { color: white }
+@media (max-width:767px) {
+  :root:not(.dark) { --c-bg: 246 249 247; --c-line: 215 228 222; --c-subtle: 233 240 236 }
+  .day-hero h2 { font-size: 2rem; letter-spacing: -.035em }
+  .day-hero h2 .block { letter-spacing: normal; margin-top: .55rem }
+  .day-hero > div:nth-child(2) { border:0; border-radius:0; box-shadow:none; background:none; padding: 1rem .25rem 0; border-top:1px solid rgb(var(--c-line)) }
+  .day-hero figure { border-inline-start: 2px solid rgb(var(--c-mint) / .42); padding-inline-start: .85rem }
+  .dbz-checkin { border-radius: 1.5rem; box-shadow:0 6px 16px #07382e15 }
+  .dbz-tabbar {
+    inset-inline: 10px;
+    bottom: max(10px,env(safe-area-inset-bottom));
+    padding-bottom: 2px !important;
+    border-radius: 2rem;
+    border: 1px solid rgb(255 255 255 / .54);
+    box-shadow: inset 0 1px 2px #ffffff42,0 4px 24px #07382e24,0 0 0 .5px #07382e18;
+  }
+  .dbz-tab-lens { border-radius: 2rem }
+  body:has(.mushaf-immersive) .dbz-tabbar,
+  body:has([data-dbz-fullscreen]) .dbz-tabbar,
+  body:has(input:focus,textarea:focus,[contenteditable=true]:focus) .dbz-tabbar { visibility:hidden; pointer-events:none }
+}
+
+.tartil-mic {
+  display: grid;
+  place-items: center;
+  flex: 0 0 96px;
+  height: 96px;
+  border-radius: 50%;
+  color: white;
+  background: linear-gradient(155deg,#22674e,#07382e 75%);
+  box-shadow: inset 0 2px 3px #ffffff42, 0 0 0 7px rgb(var(--c-mint) / .08), 0 0 0 15px rgb(var(--c-mint) / .04), 0 8px 18px #07382e29;
+  transition: transform .18s ease;
+}
+.tartil-start:active .tartil-mic { transform:scale(.94) }
+.tartil-wave { display:flex; flex:1; justify-content:space-between; max-width:125px; align-items:center }
+.tartil-wave span { width:3px; border-radius:4px; background:rgb(var(--c-mint-light)) }
+@media (prefers-reduced-motion: reduce) { .tartil-mic { transition:none } }

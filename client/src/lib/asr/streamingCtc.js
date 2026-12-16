@@ -17,7 +17,7 @@ export const SAMPLE_RATE = 16000;
 const WORD_PREFIX = '▁';
 
 export const DEFAULT_CONFIG = Object.freeze({
-  stepSec: 0.7, // neues Audio bis zur nächsten Zwischen-Dekodierung
+  stepSec: 0.55, // neues Audio bis zur nächsten Zwischen-Dekodierung
   rightGuardSec: 0.3, // so nah am Audio-Ende gilt ein Wort noch als unsicher
   settledSec: 2.0, // so viel gehörtes Audio dahinter: Wort gilt auch ohne 2. Durchlauf als sicher
   maxUtteranceSec: 6, // längere Äußerung wird zwischen zwei Wörtern geteilt
@@ -202,7 +202,7 @@ export class StreamingTranscriber {
       return null;
     }
     const silent = this.silentSamples >= this.cfg.silenceSec * SAMPLE_RATE;
-    if (!force && !silent && this.total - this.lastDecodeAt < this.cfg.stepSec * SAMPLE_RATE) return null;
+    if (!force && !silent && this.total - this.lastDecodeAt < (this.total - this.uttStart < SAMPLE_RATE ? 0.36 : this.cfg.stepSec) * SAMPLE_RATE) return null;
     const gen = this.generation;
     this.busy = this._decode(force || silent).finally(() => { if (gen === this.generation) this.busy = null; });
     return this.busy;
@@ -270,7 +270,7 @@ export class StreamingTranscriber {
     }
     if (n > from) {
       const fresh = words.slice(from, n);
-      this.onCommit(fresh.map((w) => w.text).join(' '));
+      this.onCommit(fresh.map((w) => w.text).join(' '), fresh.map(({ text, startAbs, endAbs }) => ({ text, startAbs, endAbs })));
       this.committedKeys = words.slice(0, n).map((w) => w.key);
       const last = words[n - 1];
       this.committedEnd = last.endAbs;

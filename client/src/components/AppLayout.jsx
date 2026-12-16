@@ -527,6 +527,10 @@ export default function AppLayout({ children, title, back, actions, wide = false
                 <ChevronLeft size={28} strokeWidth={2.2} />
               </button>
             ) : <span className="w-2 md:hidden" />}
+            {!showBack && !scrolled && <div className="md:hidden flex items-center gap-2 text-white">
+              <img src="/logo.png" alt="" className="w-9 h-9 rounded-xl bg-white object-contain p-1" />
+              <span className="font-semibold tracking-tight text-[15px]">Deen Bildungszentrum</span>
+            </div>}
             <h1 className={`flex-1 min-w-0 truncate text-ivory font-semibold transition-[opacity,transform] duration-300 ease-[cubic-bezier(.32,.72,0,1)] ${showBack ? 'text-[1.0625rem] md:text-title3' : 'text-[1.0625rem] md:text-title3 md:!opacity-100 md:!translate-y-0'} ${!showBack && !scrolled ? 'opacity-0 translate-y-1' : 'opacity-100'} ${backOnlyPhone ? 'md:pl-1' : ''}`}>{title}</h1>
             {actions}
             <NavLink to="/benachrichtigungen" className="relative grid place-items-center h-11 w-11 rounded-full text-ivory/90 hover:bg-white/[0.08] active:opacity-60" aria-label="Benachrichtigungen" title="Benachrichtigungen">
@@ -624,14 +628,15 @@ function MobileTabBar({ tabs, badges, pathname }) {
     let raf = 0;
     const sync = (force) => {
       // Nur sichtbare Dialoge zählen (z. B. „hidden md:block“ ist auf dem Handy unsichtbar).
-      const modal = [...document.querySelectorAll('[aria-modal="true"], [data-dbz-fullscreen]')].some((el) => el.getClientRects().length > 0);
+      const typing = document.activeElement?.matches('textarea, input:not([type=checkbox],[type=radio],[type=range],[type=file]), [contenteditable=true]');
+      const modal = typing || [...document.querySelectorAll('[aria-modal="true"], [data-dbz-fullscreen]')].some((el) => el.getClientRects().length > 0);
       const dark = root.classList.contains('dark');
       const wide = window.innerWidth >= 768;
       const key = `${modal}|${dark}|${wide}`;
       if (!force && key === last) return;
       last = key;
-      if (wide) { hideNativeTabs().catch(() => {}); root.style.setProperty('--dbz-tabbar-h', '0px'); return; }
-      if (modal) { hideNativeTabs().catch(() => {}); return; }
+      if (wide) { sent = null; hideNativeTabs().catch(() => {}); root.style.setProperty('--dbz-tabbar-h', '0px'); return; }
+      if (modal) { sent = null; hideNativeTabs().catch(() => {}); return; }
       const payload = { ...nativeTabsPayload(tabs, activeIndex, (t) => (t.to === '/mehr' ? moreBadge : badgeFor(t.to, badges)), (t) => TAB_LABEL[t.to] || t.label), dark };
       // Nichts Neues → nicht erneut an iOS schicken (jede Meldung setzt die Auswahl neu).
       const json = JSON.stringify(payload);
@@ -641,13 +646,16 @@ function MobileTabBar({ tabs, badges, pathname }) {
     };
     sync(true);
     const onResize = () => sync(true);
+    const onFocus = () => { if (!raf) raf = requestAnimationFrame(() => { raf = 0; sync(false); }); };
+    document.addEventListener('focusin', onFocus);
+    document.addEventListener('focusout', onFocus);
     // Höchstens einmal pro Bild prüfen – sonst läuft bei jeder Seitenänderung viel Arbeit
     // genau dann, wenn die Seite wechselt (fühlte sich beim Tippen „hängend“ an).
     const mo = new MutationObserver(() => { if (!raf) raf = requestAnimationFrame(() => { raf = 0; sync(false); }); });
     mo.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['aria-modal', 'data-dbz-fullscreen'] });
     mo.observe(root, { attributes: true, attributeFilter: ['class'] });
     window.addEventListener('resize', onResize);
-    return () => { mo.disconnect(); cancelAnimationFrame(raf); window.removeEventListener('resize', onResize); };
+    return () => { document.removeEventListener('focusin', onFocus); document.removeEventListener('focusout', onFocus); mo.disconnect(); cancelAnimationFrame(raf); window.removeEventListener('resize', onResize); };
   }, [native, tabs.map((t) => t.to).join(','), activeIndex, badgeKey]);
   // Verschwindet die Web-Leiste (Abmelden, Anmeldeseite), verschwindet auch die native.
   useEffect(() => (native ? () => { hideNativeTabs().catch(() => {}); document.documentElement.style.setProperty('--dbz-tabbar-h', '0px'); } : undefined), [native]);

@@ -58,19 +58,24 @@ export class NvidiaSpeech {
       const worker = new Worker(new URL('./asrWorker.js', import.meta.url), { type: 'module' });
       this.worker = worker;
       worker.onmessage = (e) => {
+        if (worker !== this.worker) return;
         const m = e.data || {};
+        if (m.runId != null && m.runId !== this.runId) return;
+        if (m.type === 'flushed') { this.endFlush?.(); return; }
         if (m.type === 'progress') this.onProgress(m);
         else if (m.type === 'ready') { this.ready = true; resolve(); }
-        else if (m.type === 'commit') this._deliver(m.text);
+        else if (m.type === 'commit') this._deliver(m.text, m.words);
         else if (m.type === 'interim') { if (this.session != null) this.onInterim(m.text); }
         else if (m.type === 'perf') this.onPerf(m);
         else if (m.type === 'error') {
           if (!this.ready) { this.readyPromise = null; this.worker = null; worker.terminate(); reject(new Error(m.message)); }
-          else { this._stopAudio(); this.onState('error', m.message); }
+          else { this.dispose(); this.onState('error', m.message); }
         }
       };
       worker.onerror = (e) => {
         e.preventDefault?.();
+        if (worker !== this.worker) return;
+        if (this.ready) { this.dispose(); this.onState('error', 'model'); return; }
         if (!this.ready) { this.readyPromise = null; this.worker = null; worker.terminate(); reject(new Error(e.message || 'Die Spracherkennung konnte nicht gestartet werden.')); }
       };
       worker.postMessage({ type: 'init', modelUrl: MODEL_URL, vocabUrl: VOCAB_URL, wasmUrl: WASM_URL });
@@ -78,16 +83,37 @@ export class NvidiaSpeech {
     return this.readyPromise;
   }
 
-  _deliver(text) {
+  _deliver(text, words) {
+    // Zeitbasis der Aufnahme verwenden, auch wenn die Erkennung später eintrifft.
+    if (words?.length) {
+      const groups = [];
+      for (const word of words) {
+        const reading = this.modes.some((mode, i) => mode.reading && mode.at < word.endAbs &&
+          (this.modes[i + 1]?.at ?? Infinity) > word.startAbs);
+        if (groups.at(-1)?.reading !== reading) groups.push({ reading, tokens: [] });
+        groups.at(-1).tokens.push(word.text);
+      }
+      for (const group of groups) this._segment(group.tokens.join(' '), group.reading);
+    } else this._segment(text, this.reading);
+  }
+
+  _segment(text, reading) {
     if (this.session == null || !text) return;
-    this.onSegment({ session: this.session, id: `nv${this.generation}:${++this.counter}`, final: true, text, reliable: true });
+    this.onSegment({ session: this.session, reading, id: `nv${this.generation}:${++this.counter}`, final: true, text, reliable: true });
   }
 
   async start(session) {
+    const intent = this.intent = (this.intent || 0) + 1;
+    if (this.flushing) await this.flushing;
+    if (intent !== this.intent) return;
+    this.runId = (this.runId || 0) + 1;
     this._stopAudio();
     if (!this.supported) { this.onState('unsupported'); return; }
     const gen = ++this.generation;
     this.session = session;
+    this.samples = 0;
+    this.modes = [];
+    let pending;
     try {
       if (!this.ready) {
         this.onState('loading');
@@ -99,22 +125,29 @@ export class NvidiaSpeech {
         audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true },
       });
       if (gen !== this.generation) { stream.getTracks().forEach((t) => t.stop()); return; }
+      pending = { stream };
+      this.audio = pending;
       const Ctx = globalThis.AudioContext || globalThis.webkitAudioContext;
       let ctx;
       try { ctx = new Ctx({ sampleRate: SAMPLE_RATE }); } catch { ctx = new Ctx(); }
+      pending.ctx = ctx;
       let source;
       try { source = ctx.createMediaStreamSource(stream); } catch {
         // Manche Browser erlauben keine abweichende Abtastrate -> Standardrate + selbst heruntertakten.
         await ctx.close().catch(() => {});
-        ctx = new Ctx();
+        if (gen !== this.generation) return;
+        pending.ctx = ctx = new Ctx();
         source = ctx.createMediaStreamSource(stream);
       }
       await ctx.audioWorklet.addModule(WORKLET_URL);
+      if (gen !== this.generation) return;
       const node = new AudioWorkletNode(ctx, 'dbz-capture');
       const rate = ctx.sampleRate;
       node.port.onmessage = (e) => {
         if (gen !== this.generation || !this.worker) return;
         const chunk = downsample(e.data, rate);
+        if (this.modes.at(-1)?.reading !== !!this.reading) this.modes.push({ reading: !!this.reading, at: this.samples });
+        this.samples += chunk.length;
         this.worker.postMessage({ type: 'audio', data: chunk }, [chunk.buffer]);
       };
       source.connect(node);
@@ -123,8 +156,9 @@ export class NvidiaSpeech {
       mute.gain.value = 0;
       node.connect(mute).connect(ctx.destination);
       if (ctx.state === 'suspended') await ctx.resume();
+      if (gen !== this.generation) return;
       this.audio = { ctx, stream, node, source };
-      this.worker.postMessage({ type: 'reset' });
+      this.worker.postMessage({ type: 'reset', runId: this.runId });
       this.onState('listening');
     } catch (err) {
       if (gen !== this.generation) return;
@@ -140,21 +174,40 @@ export class NvidiaSpeech {
     if (!a) return;
     try { a.node.port.onmessage = null; a.source.disconnect(); a.node.disconnect(); } catch { /* egal */ }
     a.stream.getTracks().forEach((t) => t.stop());
-    a.ctx.close().catch(() => {});
+    a.ctx?.close().catch(() => {});
   }
 
   /** Mikrofon aus; bereits gesprochene, noch offene Wörter werden noch ausgewertet. */
   stop() {
-    const wasRunning = !!this.audio;
+    this.intent = (this.intent || 0) + 1;
+    if (this.flushing) return this.flushing;
+    const running = !!this.audio?.node;
     this._stopAudio();
     this.onInterim('');
-    if (wasRunning && this.worker) this.worker.postMessage({ type: 'flush' });
-    const gen = ++this.generation;
-    // Späte Ergebnisse des Abschlusses noch zulassen, danach Sitzung lösen.
-    setTimeout(() => { if (gen === this.generation) this.session = null; }, 8000);
+    ++this.generation;
+    if (!running || !this.worker) { this.session = null; return Promise.resolve(); }
+    this.flushing = new Promise((resolve) => {
+      const timer = setTimeout(() => {
+        this.dispose();
+        this.onState('error', 'timeout');
+      }, 8000);
+      this.endFlush = () => {
+        clearTimeout(timer);
+        this.session = null;
+        this.endFlush = this.flushing = null;
+        resolve();
+      };
+    });
+    this.worker.postMessage({ type: 'flush', runId: this.runId });
+    return this.flushing;
   }
 
   dispose() {
+    this.intent = (this.intent || 0) + 1;
+    ++this.generation;
+    this.session = null;
+    this.endFlush?.();
+
     this._stopAudio();
     this.worker?.terminate();
     this.worker = null;

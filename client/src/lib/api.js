@@ -98,7 +98,9 @@ async function doRequest(method, path, body, isForm = false) {
     const retries = method === 'GET' ? 3 : 0;
     for (let attempt = 0; ; attempt++) {
       try {
-        res = await fetch(`/api${path}`, opts);
+        const early = method === 'GET' && path === '/auth/me' && globalThis.dbzStartup;
+        if (early) delete globalThis.dbzStartup;
+        res = (early && await early) || await fetch(`/api${path}`, opts);
         // 502/503/504 = Server wird gerade gestartet/neu ausgerollt
         if (method === 'GET' && [502, 503, 504].includes(res.status) && attempt < retries) {
           if (!marked) { marked = true; setSlow(1); }

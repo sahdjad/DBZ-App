@@ -1,3 +1,4 @@
+import { sendSession } from '../lib/recitation/outbox.js';
 // „Auswendig rezitieren" – KI-Rezitation auf der echten Mushaf-Seite, im
 // selben Vollbild-Leser wie „Lesen" (components/mushaf/MushafShell.jsx).
 //
@@ -21,9 +22,9 @@
 // die Person und die Lehrkräfte ihrer Klasse) -- keine Bewertung.
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
-  Mic, Pause, Eye, EyeOff, Lightbulb, Target, History, Square, AlertTriangle, X, Undo2, Search, Loader2, BookOpen,
+  Mic, Pause, Eye, EyeOff, Lightbulb, Target, History, Square, AlertTriangle, X, Undo2, Search, Loader2, BookOpen, ChevronRight, Info, Download,
 } from 'lucide-react';
-import { Card, Button, Segmented, Spinner } from '../components/ui.jsx';
+import { Button, Segmented, Spinner } from '../components/ui.jsx';
 import MushafShell, { Sheet } from '../components/mushaf/MushafShell.jsx';
 import { api } from '../lib/api.js';
 import { NvidiaSpeech } from '../lib/asr/nvidiaSpeech.js';
@@ -42,7 +43,7 @@ const ERROR_TEXT = {
 const newSessionId = () => `rs_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 10)}`;
 
 function useModelCached() {
-  const [cached, setCached] = useState(true);
+  const [cached, setCached] = useState(null);
   useEffect(() => {
     let alive = true;
     (async () => {
@@ -72,8 +73,8 @@ export default function HifzRecitationMode({ surahs }) {
   }, []);
 
   const [open, setOpen] = useState(false); // Vollbild-Leser offen?
-  const [page, setPageState] = useState(lastPage);
-  const setPage = (p) => { const q = clampPage(p); rememberPage(q); setPageState(q); };
+  const [page, setPageState] = useState(() => lastPage(user.id, 'practice', lastPage(user.id)));
+  const setPage = (p) => { const q = clampPage(p); rememberPage(q, user.id, 'practice'); setPageState(q); };
   const [rangeSheet, setRangeSheet] = useState(false);
 
   // ---- Sitzung --------------------------------------------------------------
@@ -106,9 +107,11 @@ export default function HifzRecitationMode({ surahs }) {
     onSegment: (seg) => {
       heardRef.current = true; setNoAudio(false);
       const tr = trackerRef.current;
-      if (!tr) return;
+      if (!tr || seg.session !== metaRef.current?.id) return;
       const before = previewRef.current;
+      tr.setReading(seg.reading ?? readingNow);
       tr.accept(seg);
+      tr.setReading(readingNow);
       // Diagnose (nur wenn ein Test/Entwickler es ausdrücklich einschaltet): erkannte Segmente mitschreiben.
       if (Array.isArray(globalThis.__dbzAsrLog)) globalThis.__dbzAsrLog.push({ text: seg.text, phase: tr.phase, cursor: tr.cursor, mismatch: tr.mismatch });
       // Schon vorab Aufgedecktes bleibt stehen (kein Flackern), bis das nächste
@@ -145,9 +148,21 @@ export default function HifzRecitationMode({ surahs }) {
     });
   }
   const speech = speechRef.current;
+  speech.reading = readingNow;
   const supported = speech.supported;
+  const [prepFailed, setPrepFailed] = useState(false);
+  const [preparing, setPreparing] = useState(false);
+  const [ready, setReady] = useState(false);
+  const prepare = useCallback(() => {
+    setPrepFailed(false);
+    setPreparing(true);
+    speech.preload().then(() => setReady(true)).catch(() => { setReady(false); setPrepFailed(true); }).finally(() => setPreparing(false));
+  }, [speech]);
+  useEffect(() => {
+    if (modelCached && supported && consent) prepare();
+  }, [modelCached, supported, consent, prepare]);
   const listening = capture === 'listening';
-  const micBusy = capture === 'loading' || capture === 'requesting';
+  const micBusy = capture === 'finishing' || capture === 'loading' || capture === 'requesting';
 
   // Übungszeit mitzählen (nur während das Mikrofon wirklich zuhört).
   const readingRef = useRef(readingNow);
@@ -180,24 +195,23 @@ export default function HifzRecitationMode({ surahs }) {
     const c = s.counts;
     if (!(c.memory + c.read + c.assisted + c.missed) && !s.hints && !s.ayahHints) return;
     const body = { id: m.id, startedAt: m.startedAt, endedAt: new Date().toISOString(), activeSec: m.activeSec, hiddenSec: m.hiddenSec, visibleSec: m.visibleSec, ...s };
-    if (keepalive) {
-      try { fetch('/api/recitation-sessions', { method: 'POST', credentials: 'include', keepalive: true, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }); } catch { /* egal */ }
-      return;
-    }
-    setSaveState('saving');
-    api.post('/recitation-sessions', body).then(() => setSaveState('saved')).catch(() => setSaveState('error'));
-  }, []);
+    const seq = m.seq = (m.seq || 0) + 1;
+    if (!keepalive) setSaveState('saving');
+    sendSession({ ...body, owner: user.id }, keepalive).then(state => {
+      if (metaRef.current === m && seq === m.seq) setSaveState(state);
+    });
+  }, [user.id]);
 
   // Mikrofon zuverlässig stoppen (Tab verlassen/verstecken, Ansicht verlassen) und Stand sichern.
   const hiddenRef = useRef(null);
-  hiddenRef.current = () => { if (speech.audio) { speech.stop(); setCapture('paused'); save(true); } };
+  hiddenRef.current = () => { if (trackerRef.current && !ended) { save(true); pause(true); } };
   useEffect(() => {
     const onHide = () => { if (document.hidden) hiddenRef.current(); };
     document.addEventListener('visibilitychange', onHide);
     return () => {
       document.removeEventListener('visibilitychange', onHide);
-      speech.stop(); speech.dispose?.();
       save(true);
+      speech.stop().then(() => { save(true); speech.dispose(); });
     };
   }, [speech, save]);
 
@@ -219,16 +233,25 @@ export default function HifzRecitationMode({ surahs }) {
     rerender();
   };
   const resume = () => { if (trackerRef.current && !ended) { setCaptureError(null); speech.start(metaRef.current.id); } };
-  const pause = () => { speech.stop(); setCapture('paused'); save(); };
-  function finish() {
-    speech.stop();
+  const pause = (background = false) => {
+    const current = metaRef.current;
+    setCapture('paused');
+    speech.stop().then(() => { if (current === metaRef.current) save(background === true); });
+  };
+  async function finish() {
+    const current = metaRef.current;
+    if (!current || current.finishing) return;
+    current.finishing = true;
+    setCapture('finishing');
+    await speech.stop();
+    if (current !== metaRef.current) return;
     setCapture('idle');
     setEnded(true); setPeek(false); setSheet('summary');
     save();
   }
   const closeSession = () => { speech.stop(); trackerRef.current = null; metaRef.current = null; setEnded(false); setCapture('idle'); setPeek(false); setSheet(null); rerender(); };
-  const closeReader = () => {
-    if (trackerRef.current && !ended) { speech.stop(); save(); }
+  const closeReader = async () => {
+    if (trackerRef.current && !ended) { setCapture('finishing'); await speech.stop(); save(); }
     trackerRef.current = null; metaRef.current = null;
     setEnded(false); setCapture('idle'); setPeek(false); setSheet(null); setOpen(false);
     rerender();
@@ -334,6 +357,7 @@ export default function HifzRecitationMode({ surahs }) {
   let status;
   if (!tracker) status = index ? 'Mikrofon antippen und einfach losrezitieren – die App findet die Stelle selbst.' : 'Qur\'an-Index wird geladen …';
   else if (ended) status = 'Übung beendet.';
+  else if (capture === 'finishing') status = 'Letzte Wörter werden ausgewertet …';
   else if (capture === 'loading') status = progress?.phase === 'init' || !progress?.total ? 'Spracherkennung wird vorbereitet …' : `Spracherkennung wird einmalig geladen … ${fmtMb(progress.loaded)} / ${fmtMb(progress.total)}`;
   else if (capture === 'requesting') status = 'Warte auf Mikrofonfreigabe …';
   else if (capture === 'error') status = ERROR_TEXT[captureError] || 'Die Spracherkennung konnte nicht starten. Bitte erneut auf das Mikrofon tippen.';
@@ -345,6 +369,16 @@ export default function HifzRecitationMode({ surahs }) {
   const micState = !tracker || ended ? 'off' : capture === 'listening' ? (tracker.phase === 'searching' ? 'search' : 'on') : micBusy ? 'busy' : capture === 'error' ? 'error' : 'paused';
   const showReturn = active && !following && trackPage != null && trackPage !== page;
 
+  const candidates = tracker?.candidates.length > 0 && (
+    <div className="flex flex-wrap items-center gap-1.5 pt-1">
+      <span className="text-caption text-sage-muted">Welche Stelle?</span>
+      {tracker.candidates.slice(0, 5).map((c, i) => (
+        <button key={c.end} onClick={() => { choose(i); if (ended) save(); }} className="min-h-11 px-3 py-1 rounded-full border border-line bg-card text-footnote text-ivory hover:bg-hover">
+          {surahName(index.surah[c.start])} {index.ayah[c.start]}
+        </button>
+      ))}
+    </div>
+  );
   const statusBlock = (
     <div className="space-y-1">
       <p className="flex items-center gap-2 text-footnote" role="status" aria-live="polite">
@@ -355,19 +389,14 @@ export default function HifzRecitationMode({ surahs }) {
       {listening && interim && <p className="text-caption text-sage-muted truncate" aria-live="off">Gehört: <span dir="rtl" lang="ar" className="font-arabic-ui">{interim}</span></p>}
       {slowDevice && listening && <p className="text-caption text-status-late">Dieses Gerät kommt kurz nicht hinterher – Wörter erscheinen etwas verzögert.</p>}
       {noAudio && listening && <p className="text-caption text-status-late">Das Mikrofon scheint nichts zu empfangen. Bitte Mikrofonberechtigung prüfen.</p>}
-      {active && tracker.candidates.length > 0 && (
-        <div className="flex flex-wrap items-center gap-1.5 pt-1">
-          <span className="text-caption text-sage-muted">Welche Stelle?</span>
-          {tracker.candidates.slice(0, 5).map((c, i) => (
-            <button key={c.end} onClick={() => choose(i)} className="px-3 py-1 rounded-full border border-line bg-card text-footnote text-ivory hover:bg-hover">
-              {surahName(index.surah[c.start])} {index.ayah[c.start]}
-            </button>
-          ))}
-        </div>
-      )}
+      {active && candidates}
     </div>
   );
 
+  const startPage = () => {
+    const [from, to] = index.pageRange(page);
+    begin({ kind: 'focused', from, to, label: 'Seite ' + page });
+  };
   const controls = (
     <div className="flex items-center justify-center gap-3 sm:gap-5" data-testid="hifz-controls">
       {active
@@ -396,31 +425,53 @@ export default function HifzRecitationMode({ surahs }) {
 
   return (
     <div className="space-y-4">
-      {/* Startkarte im Tab: frei rezitieren, gezielt üben, letzte Übungen */}
-      <Card className="p-5 sm:p-6">
-        <div className="flex items-start gap-4">
-          <span className="grid place-items-center h-12 w-12 rounded-2xl bg-mint/10 text-mint-light shrink-0"><Mic size={24} /></span>
-          <div className="min-w-0">
-            <h2 className="text-title3 text-ivory">Auswendig rezitieren</h2>
-            <p className="text-subhead text-sage-muted mt-1">Einfach losrezitieren – die App findet die Stelle im ganzen Qur'an und deckt die Wörter auf, die du richtig rezitierst. Mit dem Auge wechselst du jederzeit zwischen verstecktem und sichtbarem Text.</p>
-          </div>
+      <section className="max-w-xl mx-auto" aria-label="Tartil">
+        <div className="flex items-center justify-between">
+          <button onClick={() => setSheet('history')} className="flex items-center gap-2 min-h-11 text-footnote text-sage"><History size={17} /> Verlauf</button>
+          <button onClick={() => setSheet('about')} className="flex items-center gap-1.5 min-h-11 text-footnote text-sage" aria-label="Über die DBZ-KI">DBZ · KI <Info size={16} /></button>
         </div>
         {!consent && <div className="mt-4"><Notice>Für die Spracherkennung fehlt noch deine Einwilligung (Konto → Datenschutz).</Notice></div>}
         {!supported && <div className="mt-4"><Notice>Die Spracherkennung läuft in diesem Browser nicht. Bitte Safari oder Chrome aktualisieren.</Notice></div>}
         {indexError && <div className="mt-4"><Notice>{indexError}</Notice></div>}
-        <div className="grid sm:grid-cols-3 gap-2 mt-5">
-          <Button size="lg" onClick={() => begin({ kind: 'free' })} disabled={!index || !consent || !supported} data-testid="start-free"><Mic size={18} /> Frei rezitieren</Button>
-          <Button size="lg" variant="outline" onClick={() => setRangeSheet(true)} disabled={!index || !consent || !supported}><Target size={18} /> Gezielt üben</Button>
-          <Button size="lg" variant="ghost" onClick={() => setOpen(true)} disabled={!index}><BookOpen size={18} /> Seite ansehen</Button>
+
+        <button type="button" className="tartil-start w-full py-4 text-center disabled:opacity-50" onClick={() => begin({ kind: 'free' })} disabled={!index || !consent || !supported} data-testid="start-free">
+          <span className="flex items-center justify-center gap-5 mb-6" aria-hidden="true">
+            <Wave />
+            <span className="tartil-mic"><Mic size={38} strokeWidth={1.7} /></span>
+            <Wave mirrored />
+          </span>
+          <span className="block text-title2 font-semibold tracking-tight text-ivory">Frei rezitieren</span>
+          <span className="block mt-1 text-subhead text-sage-muted">Tippe aufs Mikrofon und beginne mit einer Ayah.</span>
+        </button>
+        <div role="status" className="text-center text-footnote text-mint-light mb-4">
+          {ready ? 'Bereit · Deine Stimme bleibt auf dem Gerät' : preparing ? (progress?.total && !progress.phase ? 'Modell laden · ' + Math.round(100 * progress.loaded / progress.total) + ' %' : 'Spracherkennung startet …') : consent && supported &&
+            <button className="inline-flex items-center gap-2 min-h-11 font-medium" onClick={prepare}><Download size={16} />{prepFailed ? 'Laden fehlgeschlagen · Erneut versuchen' : 'Sprachmodell vorladen · 85 MB'}</button>}
         </div>
-        {!modelCached && supported && (
-          <p className="text-caption text-sage-muted mt-3">Beim ersten Mal lädt die Spracherkennung einmalig (ca. 85 MB) – am besten im WLAN. Audio bleibt auf dem Gerät.</p>
-        )}
-      </Card>
-      <Card className="p-5 sm:p-6">
-        <h3 className="text-body font-semibold text-ivory mb-2">Meine Übungen</h3>
-        <HistoryList surahName={surahName} key={saveState} />
-      </Card>
+        <div className="rounded-3xl border border-line/70 bg-card px-4 divide-y divide-line/70">
+          {[
+            [Target, 'Gezielt üben', 'Sure, Ayat, Seiten oder Juzʾ wählen', () => setRangeSheet(true)],
+            [Mic, 'Seite ' + page + ' üben', 'Direkt ab dem ersten Wort', startPage],
+            [BookOpen, 'Seite ansehen', 'Muṣḥaf ohne Mikrofon öffnen', () => setOpen(true)],
+          ].map(([Icon, title, detail, action]) => (
+            <button key={title} className="w-full flex items-center text-left gap-4 py-4 disabled:opacity-50" disabled={!index || (Icon !== BookOpen && (!consent || !supported))} onClick={action}>
+              <Icon size={22} strokeWidth={1.7} className="shrink-0 text-mint-light" />
+              <span className="flex-1"><span className="block text-body font-medium text-ivory">{title}</span><span className="block text-footnote text-sage-muted">{detail}</span></span>
+              <ChevronRight className="text-sage-muted" size={17} />
+            </button>
+          ))}
+        </div>
+        <p className="mt-4 text-center text-caption text-sage-muted">KI-Übungshilfe von DBZ · Keine Tadschwīd-Bewertung</p>
+      </section>
+      {sheet === 'about' && (
+        <Sheet title="Über Tartil" onClose={() => setSheet(null)}>
+          <div className="space-y-3 text-sage text-subhead">
+            <p>DBZ hat die Übungsfunktion und den Wortabgleich für diese App entwickelt. Tartil ist unabhängig von der Tarteel-App.</p>
+            <p>Die Spracherkennung nutzt NVIDIA FastConformer aus dem Tilawa-Projekt. Sie läuft auf deinem Gerät. Beim ersten Start werden etwa 85 MB geladen. Dafür empfehlen wir WLAN.</p>
+            <p>Die KI verfolgt die Wortfolge. Sie kann Harakāt, Aussprache und Tadschwīd nicht zuverlässig beurteilen.</p>
+            <p>Deine Stimme bleibt auf dem Gerät. Deine Lehrkräfte können die gespeicherten Übungsstatistiken sehen.</p>
+          </div>
+        </Sheet>
+      )}
 
       {open && (
         <MushafShell
@@ -477,15 +528,17 @@ export default function HifzRecitationMode({ surahs }) {
       {sheet === 'summary' && tracker && (
         <Sheet title="Übung beendet" onClose={() => setSheet(null)}>
           <div className="space-y-3">
-            <div className="text-caption text-sage-muted text-right -mt-2">
-              {saveState === 'saving' ? 'Wird gespeichert …' : saveState === 'saved' ? 'Gespeichert' : saveState === 'error' ? 'Nicht gespeichert (offline?)' : ''}
+            <div className="text-caption text-sage-muted text-right pt-1">
+              {saveState === 'saving' ? 'Wird gespeichert …' : saveState === 'saved' ? 'Gespeichert' : saveState === 'queued' ? 'Auf diesem Gerät gesichert · Synchronisierung ausstehend' : saveState === 'error' ? 'Nicht gespeichert (offline?)' : ''}
             </div>
-            <SummaryStats counts={tracker.counts()} summary={tracker.summary()} meta={metaRef.current} surahName={surahName} />
+            {candidates}
+            {tracker.phase === 'searching' && !candidates && <p className="text-footnote text-sage">Für die freie Suche waren zu wenige eindeutige Wörter erkennbar. Wähle für kurze Ayat „Gezielt üben“.</p>}
+            {candidates ? <p className="text-footnote text-sage">Mehrere Stellen passen. Wähle die rezitierte Stelle, um die Wörter zuzuordnen.</p> : <SummaryStats counts={tracker.counts()} summary={tracker.summary()} meta={metaRef.current} surahName={surahName} />}
             <p className="text-caption text-sage-muted">Übungshilfe der Spracherkennung – keine Bewertung von Aussprache oder Tadschwid. Deine Lehrkraft sieht diese Übersicht.</p>
             <div className="flex flex-wrap gap-2">
               <Button onClick={() => begin(tracker.scope)}><Mic size={16} /> Neue Übung</Button>
               <Button variant="outline" onClick={closeSession}>Schließen</Button>
-              {saveState === 'error' && <Button variant="ghost" onClick={() => save()}>Erneut speichern</Button>}
+              {['queued','error'].includes(saveState) && <Button variant="ghost" onClick={() => save()}>Erneut speichern</Button>}
             </div>
           </div>
         </Sheet>
@@ -524,10 +577,10 @@ function BarButton({ onClick, label, icon: Icon, pressed, disabled, title, testi
 
 function SummaryStats({ counts, summary, meta, surahName }) {
   const rows = [
-    ['Auswendig erkannt', counts.memory],
+    ['Bei verdecktem Text erkannt', counts.memory],
     ['Mitgelesen (Text sichtbar)', counts.read],
     ['Nach Hilfe', counts.assisted],
-    ['Ausgelassen', counts.missed],
+    ['Nicht erkannt oder übersprungen', counts.missed],
   ];
   return (
     <div className="space-y-2">
@@ -625,4 +678,13 @@ function HistoryList({ surahName }) {
   if (!list) return <Spinner label="" />;
   if (!list.length) return <p className="text-footnote text-sage-muted">Noch keine Übungen gespeichert.</p>;
   return <RecitationSessionList sessions={list} surahName={surahName} />;
+}
+
+function Wave({ mirrored }) {
+  return (
+    <span className="tartil-wave" style={{ transform: mirrored ? 'scaleX(-1)' : undefined }}>
+      {[4,8,14,7,18,29,17,9,24,44,31,16,27,56,70,43,22,36,19,8].map((height, i) =>
+        <span key={i} style={{ height, opacity: (i + 3) / 24 }} />)}
+    </span>
+  );
 }

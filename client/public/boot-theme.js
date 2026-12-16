@@ -1,6 +1,8 @@
 // Vor dem ersten Bild: gewähltes Farbschema setzen (Hell/Dunkel/System), damit
 // der Start-Bildschirm gleich in der richtigen Farbe erscheint. Externe Datei,
 // weil die Sicherheitsrichtlinie keine eingebetteten Skripte erlaubt.
+// Sitzungsprüfung parallel zum Laden des JS-Bundles beginnen.
+if (window.fetch) window.dbzStartup = fetch('/api/auth/me', { credentials: 'include', cache: 'no-store' }).catch(() => null);
 (function () {
   try {
     var p = localStorage.getItem('dbz-theme');

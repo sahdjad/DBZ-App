@@ -25,10 +25,10 @@ export function RecitationSessionList({ sessions, surahName, showName = false })
           </div>
           <div className="text-caption text-sage-muted mt-0.5 flex flex-wrap gap-x-3">
             <span>{s.scope?.kind === 'focused' ? `Gezielt: ${s.scope.label || ''}` : 'Frei'}</span>
-            <span>{`${s.counts.memory} auswendig`}</span>
+            <span>{`${s.counts.memory} bei verdecktem Text`}</span>
             {s.counts.read > 0 && <span>{`${s.counts.read} mitgelesen`}</span>}
             {s.counts.assisted > 0 && <span>{`${s.counts.assisted} nach Hilfe`}</span>}
-            {s.counts.missed > 0 && <span className="text-status-absent">{`${s.counts.missed} ausgelassen`}</span>}
+            {s.counts.missed > 0 && <span className="text-status-absent">{`${s.counts.missed} nicht erkannt oder übersprungen`}</span>}
             <span>{fmtDuration(s.activeSec || 0)}</span>
             {s.complete && <span className="inline-flex items-center gap-0.5 text-status-present"><Check size={12} /> fertig</span>}
           </div>

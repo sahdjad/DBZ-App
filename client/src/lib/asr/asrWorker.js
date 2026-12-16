@@ -6,6 +6,7 @@ import * as ort from 'onnxruntime-web/wasm';
 import { StreamingTranscriber, parseVocab } from './streamingCtc.js';
 
 const CACHE_NAME = 'dbz-asr-v1';
+let runId;
 let transcriber = null;
 let session = null;
 
@@ -39,11 +40,11 @@ async function fetchCached(url, onProgress) {
 async function init({ modelUrl, vocabUrl, wasmUrl }) {
   ort.env.wasm.numThreads = 1; // ohne COOP/COEP-Header gibt es keine Threads im Browser
   ort.env.wasm.wasmPaths = { wasm: wasmUrl };
-  const vocabJson = await fetch(vocabUrl, { credentials: 'same-origin' }).then((r) => {
+  const [vocabJson, model] = await Promise.all([fetch(vocabUrl, { credentials: 'same-origin' }).then((r) => {
     if (!r.ok) throw new Error(`Wortschatz konnte nicht geladen werden (${r.status})`);
     return r.json();
-  });
-  const model = await fetchCached(modelUrl, (loaded, total) => postMessage({ type: 'progress', loaded, total }));
+  }),
+  fetchCached(modelUrl, (loaded, total) => postMessage({ type: 'progress', loaded, total }))]);
   postMessage({ type: 'progress', loaded: 1, total: 1, phase: 'init' });
   session = await ort.InferenceSession.create(model, { executionProviders: ['wasm'], graphOptimizationLevel: 'all' });
   const vocab = parseVocab(vocabJson);
@@ -59,8 +60,8 @@ async function init({ modelUrl, vocabUrl, wasmUrl }) {
   transcriber = new StreamingTranscriber({
     run,
     vocab,
-    onCommit: (text) => postMessage({ type: 'commit', text }),
-    onInterim: (text) => postMessage({ type: 'interim', text }),
+    onCommit: (text, words) => postMessage({ type: 'commit', runId, text, words }),
+    onInterim: (text) => postMessage({ type: 'interim', runId, text }),
     onPerf: (p) => postMessage({ type: 'perf', ...p }),
   });
   // Aufwärmen: der erste Durchlauf ist deutlich langsamer (JIT/Speicher).
@@ -73,8 +74,8 @@ onmessage = async (e) => {
   try {
     if (msg.type === 'init') await init(msg);
     else if (msg.type === 'audio' && transcriber) await transcriber.push(msg.data);
-    else if (msg.type === 'flush' && transcriber) { await transcriber.flush(); postMessage({ type: 'flushed' }); }
-    else if (msg.type === 'reset' && transcriber) transcriber.reset();
+    else if (msg.type === 'flush' && transcriber) { await transcriber.flush(); postMessage({ type: 'flushed', runId: msg.runId }); }
+    else if (msg.type === 'reset' && transcriber) { runId = msg.runId; transcriber.reset(); }
   } catch (err) {
     postMessage({ type: 'error', message: err?.message || String(err) });
   }

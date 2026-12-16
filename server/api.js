@@ -4652,11 +4652,13 @@ function cleanRecitationSession(body) {
 
 // Speichern/aktualisieren (gleiche ID = dieselbe Übung, z. B. nach Pause).
 router.post('/recitation-sessions', requireAuth, (req, res) => {
+  if (req.body?.owner && req.body.owner !== req.user.id) return res.status(409).json({ error: 'Konto gewechselt' });
   const data = cleanRecitationSession(req.body);
   if (!data) return res.status(400).json({ error: 'Ungültige Übungsdaten' });
   const all = db.all('recitation_sessions');
   const existing = all.find((x) => x.id === data.id);
   if (existing && existing.userId !== req.user.id) return res.status(403).json({ error: 'Kein Zugriff' });
+  if (existing && existing.endedAt > data.endedAt) return res.json({ ok: true });
   if (existing) Object.assign(existing, data, { updatedAt: new Date().toISOString() });
   else {
     all.push({ ...data, userId: req.user.id, userName: req.user.name, classIds: [...(req.user.classIds || [])], createdAt: new Date().toISOString() });

@@ -88,6 +88,12 @@ export class RecitationTracker {
     this.heard.push(...tokens);
     if (this.heard.length > SEARCH_BUFFER) this.heard.splice(0, this.heard.length - SEARCH_BUFFER);
     const res = locate(this.index, this.heard, { range: this.range });
+    // Bei vier passenden Wörtern plus Störlaut nur eine Auswahl anbieten.
+    // Die Schwelle für eine automatische Zuordnung bleibt unverändert.
+    if (res.status === 'none') {
+      res.candidates = res.candidates.filter(c => c.score >= 3 && c.words.length >= 4);
+      if (res.candidates.length > 1) res.status = 'ambiguous';
+    }
     this.candidates = res.status === 'ambiguous' ? res.candidates.map((c) => ({ start: c.start, end: c.end, words: c.words })) : [];
     if (res.status === 'found') this._found(res.best, 'search');
     this._bump();

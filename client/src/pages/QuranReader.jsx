@@ -1,3 +1,4 @@
+import { useAuth } from '../lib/AuthContext.jsx';
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { ArrowLeft, Play, Pause, Search, RotateCcw, Bookmark, BookmarkCheck, Trash2, BookOpenText, StickyNote, ScrollText, Palette, FileText, Gauge, ChevronLeft, ChevronRight, X, SlidersHorizontal, ChevronDown, LayoutGrid, List as ListIcon, BookOpen, Highlighter, Check } from 'lucide-react';
@@ -84,7 +85,7 @@ const stripHtml = (html) =>
 
 const QURAN_TABS = [
   ['lesen', 'Lesen'],
-  ['auswendig', 'Auswendig rezitieren'],
+  ['auswendig', 'Tartil'],
   ['lernstand', 'Lernstand'],
 ];
 
@@ -138,11 +139,11 @@ function SurahList({ surahs, marks, onSelect, onOpenPages, onMarksChanged }) {
     <div className="space-y-4">
       {/* Klassische Mushaf-Seitenansicht (Medina-Layout) */}
       <button onClick={() => onOpenPages()}
-        className="group w-full flex items-center gap-4 rounded-2xl border border-line/70 bg-card p-4 shadow-card hover:border-mint/40 transition-colors text-left">
-        <span className="grid place-items-center h-12 w-12 rounded-full bg-mint/10 text-mint shrink-0"><BookOpen size={22} /></span>
+        className="dbz-reader-entry group w-full flex items-center gap-4 rounded-2xl border border-line/70 bg-card p-4 shadow-card hover:border-mint/40 transition-colors text-left">
+        <span className="grid place-items-center h-12 w-12 rounded-full bg-white/15 text-white shrink-0"><BookOpen size={22} /></span>
         <div className="min-w-0 flex-1">
-          <div className="text-ivory font-medium">Mushaf-Ansicht</div>
-          <div className="text-xs text-sage-muted">Klassische Seiten wie im gedruckten Qur'an – blättern oder scrollen, Ayah lange drücken zum Anhören</div>
+          <div className="text-white font-semibold text-[20px]">Muṣḥaf öffnen</div>
+          <div className="text-sm text-white/85">Medina · 604 Seiten</div>
         </div>
         <ChevronRight size={20} className="text-sage-muted shrink-0 transition group-hover:translate-x-0.5" />
       </button>
@@ -181,10 +182,10 @@ function SurahList({ surahs, marks, onSelect, onOpenPages, onMarksChanged }) {
           <Search size={17} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-sage-muted" />
           <input className="input pl-10 rounded-xl" type="search" aria-label="Sure suchen" placeholder="Sure suchen …" value={q} onChange={(e) => setQ(e.target.value)} />
         </div>
-        <Link to="/tadschwid" className="shrink-0 inline-flex items-center gap-2 text-sm px-3.5 py-2.5 rounded-xl border border-line bg-card text-ivory hover:bg-hover">
+        <Link to="/tadschwid" aria-label="Tadschwīd" className="min-h-11 shrink-0 inline-flex items-center gap-2 text-sm px-3.5 py-2.5 rounded-xl border border-line bg-card text-ivory hover:bg-hover">
           <Palette size={17} /> <span className="hidden sm:inline">Tadschwid</span>
         </Link>
-        <div className="shrink-0 inline-flex rounded-xl border border-line bg-card p-0.5" role="group" aria-label="Ansicht">
+        <div className="shrink-0 hidden sm:inline-flex rounded-xl border border-line bg-card p-0.5" role="group" aria-label="Ansicht">
           {[['grid', LayoutGrid, 'Kacheln'], ['list', ListIcon, 'Liste']].map(([v, Icon, label]) => (
             <button key={v} onClick={() => setView(v)} aria-label={label} aria-pressed={view === v}
               className={`grid place-items-center h-9 w-10 rounded-lg transition ${view === v ? 'bg-mint text-onaccent' : 'text-sage hover:bg-hover'}`}>
@@ -732,6 +733,7 @@ function MushafReader({ initialSurah, initialPage, initialTajweed, onBack, onMar
   // Suren auf der Seite. Nur eindeutig zerlegbare Ayat werden gefärbt.
   const [tjMap, setTjMap] = useState(() => new Map());
   const tjSurahs = useRef(new Set());
+  const { user } = useAuth();
   const [hint, setHint] = useState(() => { try { return !localStorage.getItem('dbz-mushaf-hint'); } catch { return false; } });
   const closeHint = () => { setHint(false); try { localStorage.setItem('dbz-mushaf-hint', '1'); } catch { /* egal */ } };
 
@@ -762,7 +764,7 @@ function MushafReader({ initialSurah, initialPage, initialTajweed, onBack, onMar
       if (!p && initialSurah) {
         try { const r = await api.get(`/quran/surah-page/${initialSurah}`); p = clampPage(r.page); } catch { /* egal */ }
       }
-      if (!p) p = lastPage();
+      if (!p) p = lastPage(user.id);
       if (!cancel) setPage(p);
     })();
     return () => { cancel = true; };
@@ -809,7 +811,7 @@ function MushafReader({ initialSurah, initialPage, initialTajweed, onBack, onMar
   const lastReadSurah = useRef(null);
   useEffect(() => {
     if (page == null) return;
-    rememberPage(page);
+    rememberPage(page, user.id);
     let alive = true;
     fetchPage(page).then((d) => {
       if (!alive) return;

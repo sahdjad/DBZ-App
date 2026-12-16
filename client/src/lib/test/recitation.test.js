@@ -143,3 +143,11 @@ test('Sitzung: Mehrdeutigkeit -> Auswahl anbieten, Person wählt', () => {
   tr.choose(0);
   assert.equal(tr.phase, 'tracking');
 });
+
+test('Störlaut vor رب bei mehrdeutiger Stelle bietet Auswahl statt automatischer Wertung', () => {
+  const tr = new RecitationTracker(index);
+  tr.accept({ id:'1', text:'الحمد لله ر رب العالمين' });
+  assert.equal(tr.phase, 'searching');
+  assert.equal(tr.counts().memory, 0);
+  assert.ok(tr.candidates.some(c => c.start === index.wordOf(1,2)));
+});
