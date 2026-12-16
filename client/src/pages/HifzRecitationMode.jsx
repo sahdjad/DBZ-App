@@ -23,7 +23,7 @@ import { sendSession } from '../lib/recitation/outbox.js';
 // die Person und die Lehrkräfte ihrer Klasse) -- keine Bewertung.
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
-  Mic, Pause, Eye, EyeOff, Lightbulb, Target, History, Square, AlertTriangle, X, Undo2, Search, Loader2, BookOpen, ChevronRight, Info, Download,
+  Mic, Pause, Play, BookOpenText, Eye, EyeOff, Lightbulb, Target, History, Square, AlertTriangle, X, Undo2, Search, Loader2, BookOpen, ChevronRight, Info, Download,
 } from 'lucide-react';
 import { Button, Segmented, Spinner } from '../components/ui.jsx';
 import MushafShell, { Sheet } from '../components/mushaf/MushafShell.jsx';
@@ -95,6 +95,7 @@ export default function HifzRecitationMode({ surahs }) {
   const [interim, setInterim] = useState('');
   const previewRef = useRef({ cursor: null, n: 0 });
   const [following, setFollowing] = useState(true);
+  const [showPages, setShowPages] = useState(false);
   const [chrome, setChrome] = useState(true);
   const [ended, setEnded] = useState(false);
   const [sheet, setSheet] = useState(null); // 'help' | 'summary'
@@ -240,6 +241,7 @@ export default function HifzRecitationMode({ surahs }) {
   const resetPreview = () => { previewRef.current = { cursor: trackerRef.current?.cursor ?? null, n: 0 }; };
 
   const begin = (scope) => {
+    setShowPages(false);
     setRangeSheet(false);
     if (!index || !consent || !supported) return;
     setOpen(true);
@@ -360,7 +362,16 @@ export default function HifzRecitationMode({ surahs }) {
   const range = tracker?.range;
   const renderWord = (w) => {
     const g = w.g;
-    if (g == null || !tracker) return {};
+    if (!tracker) return {};
+    if (w.e && hideMode && w.v) {
+      // Das Endzeichen erscheint zusammen mit dem letzten Wort der Ayah.
+      const [s, a] = w.v.split(':').map(Number);
+      const last = index.ayahRange(s, a, a)[1] - 1;
+      if (last >= range[0] && last < range[1] && !tracker.marks.has(last) && !tracker.hints.has(last)) {
+        return { className: 'mushaf-word-hidden', hidden: true };
+      }
+    }
+    if (g == null) return {};
     // 37:130 „إِلْ يَاسِينَ": ein Wort auf der Seite, zwei im Index (g … gEnd).
     const kind = tracker.marks.get(g) ?? (w.gEnd != null ? tracker.marks.get(w.gEnd) : undefined);
     if (g < range[0] || g >= range[1]) return { className: 'opacity-40' };
@@ -437,29 +448,33 @@ export default function HifzRecitationMode({ surahs }) {
     const [from, to] = index.pageRange(page);
     begin({ kind: 'focused', from, to, label: 'Seite ' + page });
   };
+  const recording = micState === 'on' || micState === 'search';
+  const paused = active && micState === 'paused';
   const controls = (
-    <div className="flex items-center justify-center gap-3 sm:gap-5" data-testid="hifz-controls">
+    <div className="tartil-dock" data-active={active} role="group" aria-label="Rezitation" data-testid="hifz-controls">
       {active
         ? <BarButton onClick={() => setSheet('help')} disabled={!tracking} label="Hilfe" icon={Lightbulb} />
         : <BarButton onClick={() => setRangeSheet(true)} label="Gezielt" icon={Target} />}
-      {active
-        ? <BarButton onClick={toggleDisplay} pressed={display === 'visible'} label={display === 'hidden' ? 'Text zeigen' : 'Text verbergen'}
-            icon={display === 'hidden' ? Eye : EyeOff} title="Text versteckt / sichtbar (Taste V)" testid="eye-toggle" />
-        : <BarButton onClick={() => setSheet('history')} label="Verlauf" icon={History} />}
+      {active && <BarButton onClick={toggleDisplay} pressed={display === 'visible'} label={display === 'hidden' ? 'Text zeigen' : 'Text verbergen'}
+            caption="Text" icon={display === 'hidden' ? Eye : EyeOff} title="Text versteckt / sichtbar (Taste V)" testid="eye-toggle" />}
       <button
-        onClick={onMic}
+        type="button" onClick={onMic}
         disabled={!index || !consent || !supported || micBusy}
         data-testid="mic-button"
-        aria-label={micState === 'on' || micState === 'search' ? 'Mikrofon pausieren' : 'Mikrofon starten'}
-        className={[
-          'relative grid place-items-center h-14 w-14 rounded-full shadow-float transition-colors disabled:opacity-50 shrink-0',
-          micState === 'on' || micState === 'search' ? 'bg-status-absent text-white' : 'bg-mint text-onaccent',
-        ].join(' ')}
+        aria-label={recording ? 'Mikrofon pausieren' : paused ? 'Rezitation fortsetzen' : 'Mikrofon starten'}
+        className="tartil-primary"
       >
-        {micBusy ? <Loader2 size={24} className="animate-spin" /> : micState === 'on' || micState === 'search' ? <Pause size={24} fill="currentColor" /> : <Mic size={24} />}
-        {micState === 'search' && <Search size={13} className="absolute bottom-2 right-2" aria-hidden="true" />}
+        {micBusy ? <Loader2 size={24} className="animate-spin motion-reduce:animate-none" />
+          : recording ? <Pause size={23} fill="currentColor" />
+          : paused ? <Play size={23} fill="currentColor" className="ml-0.5" />
+          : <Mic size={25} />}
       </button>
-      {active ? <BarButton onClick={finish} label="Beenden" icon={Square} /> : <span className="min-w-[3.25rem]" aria-hidden="true" />}
+      {active
+        ? <>
+          <BarButton onClick={() => setShowPages(v => !v)} pressed={showPages} label="Seite" icon={BookOpenText} />
+          <BarButton onClick={finish} disabled={capture === 'finishing'} label="Beenden" icon={Square} />
+        </>
+        : <BarButton onClick={() => setSheet('history')} label="Verlauf" icon={History} />}
     </div>
   );
 
@@ -526,7 +541,9 @@ export default function HifzRecitationMode({ surahs }) {
           version={version}
           focusG={following ? current : null}
           chrome={chrome}
-          onChromeChange={setChrome}
+          onChromeChange={visible => { setChrome(visible); if (!visible) setShowPages(false); }}
+          floatingControls={active}
+          showPageSlider={!active || showPages}
           status={statusBlock}
           bottom={controls}
           overlay={(
@@ -614,12 +631,12 @@ function Notice({ children }) {
   );
 }
 
-function BarButton({ onClick, label, icon: Icon, pressed, disabled, title, testid }) {
+function BarButton({ onClick, label, caption, icon: Icon, pressed, disabled, title, testid }) {
   return (
     <button onClick={onClick} disabled={disabled} aria-pressed={pressed} title={title || label} data-testid={testid}
-      className={`flex flex-col items-center gap-0.5 min-w-[3.25rem] rounded-xl px-1.5 py-1 text-[0.6875rem] font-medium disabled:opacity-40 ${pressed ? 'text-mint-light' : 'text-sage'} hover:bg-hover`}>
-      <Icon size={20} aria-hidden="true" />
-      <span>{label}</span>
+      type="button" aria-label={label} className="tartil-action">
+      <Icon size={21} strokeWidth={1.8} aria-hidden="true" />
+      <span>{caption || label}</span>
     </button>
   );
 }
