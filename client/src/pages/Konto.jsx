@@ -329,7 +329,9 @@ function NotificationsCard() {
           <p className="text-sm text-sage-muted">Wird geprüft …</p>
         ) : !state.supported ? (
           <p className="text-sm text-sage-muted">
-            {iosHint
+            {window.Capacitor?.isNativePlatform?.()
+              ? 'In der iPhone-App kommen Benachrichtigungen mit einem der nächsten Updates.'
+              : iosHint
               ? 'Auf iPhone/iPad: Öffne die App über „Teilen → Zum Home-Bildschirm", dann sind Benachrichtigungen möglich.'
               : 'Dieses Gerät bzw. dieser Browser unterstützt keine Push-Benachrichtigungen.'}
           </p>

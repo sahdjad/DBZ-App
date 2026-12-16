@@ -1,6 +1,7 @@
 {
 "_comment": "Deutsch -> Englisch. Schlüssel = deutscher Originaltext (exakt, ohne Rand-Leerzeichen). patterns: {} = Platzhalter, {1},{2} im Englischen.",
 "words": {
+    "In der iPhone-App kommen Benachrichtigungen mit einem der nächsten Updates.": "In the iPhone app, notifications are coming in one of the next updates.",
 "Woche wählen": "Choose week",
 "heute": "today",
 "Umzug nach Cloudflare R2": "Move to Cloudflare R2",

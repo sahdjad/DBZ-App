@@ -1,6 +1,7 @@
 {
 "_comment": "Deutsch -> Französisch (gleiche Schlüssel wie en.json).",
 "words": {
+    "In der iPhone-App kommen Benachrichtigungen mit einem der nächsten Updates.": "Dans l’app iPhone, les notifications arrivent avec l’une des prochaines mises à jour.",
 "Woche wählen": "Choisir la semaine",
 "heute": "aujourd’hui",
 "Umzug nach Cloudflare R2": "Transfert vers Cloudflare R2",

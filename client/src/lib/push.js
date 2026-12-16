@@ -18,6 +18,9 @@ export function pushSupported() {
 // iOS/iPadOS erlaubt Web-Push nur, wenn die App zum Home-Bildschirm hinzugefügt
 // wurde (installiert). Erkennung für einen passenden Hinweis.
 export function iosNeedsInstall() {
+  // In der installierten iPhone-App (Capacitor) gibt es nichts zu installieren –
+  // der Safari-Hinweis „Zum Home-Bildschirm“ passt dort nicht.
+  if (typeof window !== 'undefined' && window.Capacitor?.isNativePlatform?.()) return false;
   const ua = navigator.userAgent || '';
   const isIOS = /iP(hone|ad|od)/.test(ua) || (ua.includes('Macintosh') && 'ontouchend' in document);
   const standalone = window.matchMedia?.('(display-mode: standalone)')?.matches || window.navigator.standalone === true;

@@ -90,7 +90,12 @@ export function guideKeyFor(role) {
   if (role === 'super_admin' || role === 'leitung') return 'leitung';
   return GUIDES[role] ? role : 'schueler';
 }
-export const guideFor = (key) => GUIDES[key] || GUIDES.schueler;
+// In der installierten iPhone-App entfällt der Schritt „Als App auf dem Handy“.
+const inNativeApp = () => typeof window !== 'undefined' && Boolean(window.Capacitor?.isNativePlatform?.());
+export const guideFor = (key) => {
+  const g = GUIDES[key] || GUIDES.schueler;
+  return inNativeApp() ? { ...g, steps: g.steps.filter((s) => s !== homescreen) } : g;
+};
 
 // Häufige Fragen (für alle Rollen).
 export const FAQ = [
