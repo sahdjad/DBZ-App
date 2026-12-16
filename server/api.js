@@ -1054,8 +1054,7 @@ router.post('/auth/register-open', async (req, res) => {
 });
 
 // Passwort vergessen: erzeugt Reset-Token und versendet Link (Provider).
-// Antwortet immer 200 (keine Konto-Enumeration). Im log-Modus (ohne E-Mail-Anbindung)
-// wird der Link zurückgegeben, damit die DBZ ihn manuell weitergeben kann.
+// Bei fehlendem Versanddienst bleibt die Antwort unabhängig vom Konto gleich.
 router.post('/auth/forgot-password', async (req, res) => {
   const { email } = req.body || {};
   if (limited(res, limits.forgotIp, req.ip)) return;
@@ -1066,7 +1065,8 @@ router.post('/auth/forgot-password', async (req, res) => {
   // Adresse. Die Adresszeile der Anfrage nur als letzter Ausweg (lokale Entwicklung).
   const appUrl = (process.env.APP_URL || process.env.RENDER_EXTERNAL_URL || `${req.protocol}://${req.get('host')}`).replace(/\/+$/, '');
   let devLink;
-  if (user && user.status !== 'disabled') {
+  const localTest = !isLiveDeployment && process.env.NODE_ENV !== 'production' && process.env.NODE_TEST_CONTEXT && process.env.EXPOSE_RESET_LINK === '1';
+  if ((localTest || emailMode() === 'http') && user && user.status !== 'disabled') {
     const token = crypto.randomBytes(24).toString('base64url');
     db.insert('password_resets', {
       id: newId('pr'),
@@ -1082,9 +1082,7 @@ router.post('/auth/forgot-password', async (req, res) => {
       subject: 'DBZ – Passwort zurücksetzen',
       text: `As-salāmu ʿalaykum,\n\nsetze dein DBZ-Passwort über diesen Link zurück (1 Stunde gültig):\n${link}\n\nFalls du das nicht warst, ignoriere diese E-Mail.`,
     });
-    // Der Link wird NIE an den Anfragenden zurückgegeben (Schutz vor Übernahme);
-    // Zustellung nur per E-Mail bzw. Server-Log. Nur mit explizitem Flag (Tests).
-    if (process.env.EXPOSE_RESET_LINK === '1') devLink = link;
+    if (localTest) devLink = link;
   }
   res.json({ ok: true, ...(devLink ? { devLink } : {}) });
 });
