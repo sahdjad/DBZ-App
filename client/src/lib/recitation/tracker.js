@@ -90,7 +90,10 @@ export class RecitationTracker {
     // sofort ausblenden. Nur endgültiges Audio löst einen Prüfhinweis aus.
     for (let tail = 0; tail <= 3 && this.heard.length - tail >= 3; tail++) {
       const prefix = this.heard.slice(0, this.heard.length - tail);
-      const hit = previewLocation(this.index, prefix);
+      // Bei der Bestätigung verdoppelt CTC gelegentlich einen Buchstaben.
+      // Nur in der Vorschau zusammenziehen, nie die Wertung verändern.
+      const hit = previewLocation(this.index, prefix) ||
+        (prefix.some(t => /(.)\1/u.test(t)) && previewLocation(this.index, prefix.map(t => t.replace(/(.)\1+/gu, '$1'))));
       if (!hit || hit.end >= this.index.total) continue;
       if (!tail) return hit;
       const expected = { token: this.index.token[hit.end], alt: this.index.alt[hit.end] };

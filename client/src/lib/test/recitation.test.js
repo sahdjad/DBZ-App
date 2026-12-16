@@ -221,3 +221,10 @@ test('Freie Vorschau überbrückt instabile Wörter ohne sie zu werten', () => {
   assert.equal(tr.provisional(''),null);
   assert.deepEqual(tr.summary().missedWords,['67:1:4','67:1:5']);
 });
+
+test('CTC-Buchstabenverdopplung im bestätigten Wort erhält die vorläufige Stelle', () => {
+  const tr = new RecitationTracker(index);
+  tr.accept({id:'a',text:'تبارك الذي بييده هو على'});
+  assert.equal(tr.provisional('كل').check,index.wordOf(67,1)+3);
+  assert.equal(tr.marks.size,0);
+});
