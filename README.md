@@ -97,8 +97,7 @@ Siehe `.env.example`:
 | `EMAIL_FROM`   | Absenderadresse                                     | optional              |
 | `TZ` / `SCHOOL_TZ` | Zeitzone der Schule (Standard `Europe/Berlin`, wird automatisch gesetzt) | nein |
 
-Ohne `EMAIL_API_URL` läuft der E-Mail-Provider im „log"-Modus (E-Mails werden nur
-protokolliert). Passwort-Reset-Links werden aus Sicherheitsgründen **nie** an den
+Ohne `EMAIL_API_URL` läuft der E-Mail-Provider im „log"-Modus (nur ein Status wird protokolliert, ohne Adressen oder Inhalte). Passwort-Reset-Links werden aus Sicherheitsgründen **nie** an den
 Anfragenden zurückgegeben; ohne E-Mail-Anbindung setzt die DBZ-Leitung Passwörter
 direkt im Adminbereich zurück. `EXPOSE_RESET_LINK` ist ausschließlich für Tests und
 darf in Produktion nicht gesetzt werden.

@@ -38,7 +38,7 @@ const evTime = (e) => {
 export default function MushafShell({
   onClose, page, onPageChange, index, surahs,
   renderWord, version, forceTextLayout = false,
-  focusG = null, onLongPressWord, bottom, status, overlay, settingsExtra,
+  focusG = null, onLongPressWord, bottom, floatingControls = false, showPageSlider = true, status, overlay, settingsExtra,
   chrome: chromeProp, onChromeChange, onMarksChanged, closeLabel = 'Zurück', onEscape,
 }) {
   const [prefs, setPrefs] = useMushafPrefs();
@@ -675,10 +675,10 @@ export default function MushafShell({
       </div>
 
       {/* Untere Leiste */}
-      <div className={`mushaf-bar bottom-0 ${chrome ? '' : 'is-hidden translate-y-full'}`} style={{ paddingBottom: 'max(0.5rem, env(safe-area-inset-bottom))' }}>
+      <div className={`mushaf-bar bottom-0 ${floatingControls ? 'tartil-floating' : ''} ${chrome ? '' : 'is-hidden translate-y-full'}`} style={{ paddingBottom: 'max(0.5rem, env(safe-area-inset-bottom))' }}>
         <div className="mx-auto max-w-2xl">
           {bottom && <div className="px-3 pt-2">{bottom}</div>}
-          <PageSlider page={page} onChange={(p) => onPageChange(p, 'jump')} />
+          {showPageSlider && <PageSlider page={page} onChange={(p) => onPageChange(p, 'jump')} />}
         </div>
       </div>
 

@@ -1,6 +1,6 @@
 // EmailProvider – austauschbare E-Mail-Anbindung (docs/INTEGRATIONS.md §5).
 //
-// Ohne Konfiguration läuft der "log"-Modus: E-Mails werden protokolliert, nicht
+// Ohne Konfiguration läuft der "log"-Modus: Nur der Versandstatus wird protokolliert, E-Mails werden nicht
 // versendet (Pilot/Dev). Wird EMAIL_API_URL gesetzt, werden E-Mails per HTTP-API
 // versendet – kein zusätzliches npm-Paket.
 //
@@ -69,8 +69,7 @@ export async function sendEmail({ to, subject, text, html, headers }) {
       return { ok: false, error: err.message, provider: 'http' };
     }
   }
-  // log-Modus: nicht versenden, nur protokollieren (die DBZ kann z. B. einen
-  // Passwort-Link aus dem Server-Log manuell weitergeben).
-  console.log(`[email:log] an=${to} betreff="${subject}"\n${text}`);
-  return { ok: true, provider: 'log' };
+  // Auch Reset- und Abmeldelinks sowie Adressen aus den Logs fernhalten.
+  console.log('[email:log] Versanddienst nicht eingerichtet, keine Zustellung.');
+  return { ok: false, provider: 'log' };
 }

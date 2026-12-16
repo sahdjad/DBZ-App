@@ -73,7 +73,10 @@ onmessage = async (e) => {
   const msg = e.data || {};
   try {
     if (msg.type === 'init') await init(msg);
-    else if (msg.type === 'audio' && transcriber) await transcriber.push(msg.data);
+    else if (msg.type === 'audio' && transcriber && msg.runId === runId) {
+      await transcriber.push(msg.data);
+      postMessage({ type: 'consumed', runId: msg.runId });
+    }
     else if (msg.type === 'flush' && transcriber) { await transcriber.flush(); postMessage({ type: 'flushed', runId: msg.runId }); }
     else if (msg.type === 'reset' && transcriber) { runId = msg.runId; transcriber.reset(); }
   } catch (err) {

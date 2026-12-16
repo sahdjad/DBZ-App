@@ -1,4 +1,4 @@
-// On-Device-Qur'an-Spracherkennung (NVIDIA FastConformer, wie bei Tarteel)
+// On-Device-Qur'an-Spracherkennung (NVIDIA FastConformer)
 // mit derselben Schnittstelle wie BrowserSpeech (hifzSpeech.js): start(session),
 // stop(), supported, onSegment/onState/onInterim. Zusätzlich preload() und
 // onProgress für den einmaligen Modell-Download.
@@ -41,6 +41,8 @@ export class NvidiaSpeech {
     this.session = null;
     this.generation = 0;
     this.counter = 0;
+    this.queue = [];
+    this.inFlight = false;
     this.audio = null; // { ctx, stream, node, source }
   }
 
@@ -61,6 +63,11 @@ export class NvidiaSpeech {
         if (worker !== this.worker) return;
         const m = e.data || {};
         if (m.runId != null && m.runId !== this.runId) return;
+        if (m.type === 'consumed') {
+          this.inFlight = false;
+          this._sendAudio();
+          return;
+        }
         if (m.type === 'flushed') { this.endFlush?.(); return; }
         if (m.type === 'progress') this.onProgress(m);
         else if (m.type === 'ready') { this.ready = true; resolve(); }
@@ -102,6 +109,20 @@ export class NvidiaSpeech {
     this.onSegment({ session: this.session, reading, id: `nv${this.generation}:${++this.counter}`, final: true, text, reliable: true });
   }
 
+  // Während WASM rechnet, das neue Audio sammeln. Nach der Bestätigung
+  // nur einmal über den gesamten Rückstand rechnen, in Originalreihenfolge.
+  _sendAudio() {
+    if (!this.queue.length || !this.worker) return;
+    const chunks = this.queue.splice(0);
+    const data = chunks.length === 1 ? chunks[0] : new Float32Array(chunks.reduce((n,c) => n + c.length, 0));
+    if (chunks.length > 1) {
+      let offset = 0;
+      for (const chunk of chunks) { data.set(chunk, offset); offset += chunk.length; }
+    }
+    this.inFlight = true;
+    this.worker.postMessage({ type: 'audio', runId: this.runId, data }, [data.buffer]);
+  }
+
   async start(session) {
     const intent = this.intent = (this.intent || 0) + 1;
     if (this.flushing) await this.flushing;
@@ -111,6 +132,8 @@ export class NvidiaSpeech {
     if (!this.supported) { this.onState('unsupported'); return; }
     const gen = ++this.generation;
     this.session = session;
+    this.queue.length = 0;
+    this.inFlight = false;
     this.samples = 0;
     this.modes = [];
     let pending;
@@ -148,7 +171,8 @@ export class NvidiaSpeech {
         const chunk = downsample(e.data, rate);
         if (this.modes.at(-1)?.reading !== !!this.reading) this.modes.push({ reading: !!this.reading, at: this.samples });
         this.samples += chunk.length;
-        this.worker.postMessage({ type: 'audio', data: chunk }, [chunk.buffer]);
+        this.queue.push(chunk);
+        if (!this.inFlight || this.queue.length >= 30) this._sendAudio();
       };
       source.connect(node);
       // Nicht hörbar ausgeben, aber den Graphen "ziehen" (manche Browser verlangen ein Ziel).
@@ -214,6 +238,7 @@ export class NvidiaSpeech {
         resolve();
       };
     });
+    this._sendAudio();
     this.worker.postMessage({ type: 'flush', runId: this.runId });
     return this.flushing;
   }
@@ -225,6 +250,7 @@ export class NvidiaSpeech {
     this.endFlush?.();
 
     this._stopAudio();
+    this.queue.length = 0;
     this.worker?.terminate();
     this.worker = null;
     this.readyPromise = null;

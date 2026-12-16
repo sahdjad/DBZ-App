@@ -168,3 +168,63 @@ test('Toleranter Treffer bleibt als unsicher erkennbar, auch nach Abschluss', ()
   assert.equal(tracker.phase,'complete');
   assert.deepEqual(tracker.summary().approximateWords,['1:2:4']);
 });
+
+test('Freier Start: Auslassung oder falsches Wort innerhalb des ersten Segments', () => {
+  for (const extra of [[],['كتاب']]) {
+    const tr = new RecitationTracker(index);
+    const w = words(67,1,2);
+    w.splice(3,1,...extra);
+    tr.accept({id:'first',text:w.slice(0,12).join(' ')});
+    assert.equal(tr.phase,'tracking');
+    assert.deepEqual(tr.summary().missedWords,['67:1:4']);
+  }
+});
+
+test('Vorschau erkennt eindeutigen Einstieg ohne Wertung und ignoriert wiederholte Formulierungen', () => {
+  const tr = new RecitationTracker(index);
+  assert.equal(tr.provisional('الحمد لله رب العالمين'),null);
+  assert.equal(tr.provisional(words(67,1).slice(0,4).join(' ')).start,index.wordOf(67,1));
+  assert.equal(tr.marks.size,0);
+  assert.equal(tr.phase,'searching');
+});
+
+test('Frei rezitieren: einzelne Wortsegmente vor und nach dem Finden der Stelle', () => {
+  for (const pos of [3,6]) for (const extra of [[],['كتاب']]) {
+    const tr = new RecitationTracker(index);
+    const w = words(67,1,2);
+    w.splice(pos,1,...extra);
+    w.forEach((text,i) => tr.accept({id:String(i),text}));
+    assert.deepEqual(tr.summary().missedWords,['67:1:'+(pos+1)]);
+    assert.deepEqual([...tr.gaps],[index.wordOf(67,1)+pos]);
+  }
+});
+
+test('Freie Suche nach Tonlücke: unsichere Nachbarwörter bleiben zur Prüfung markiert', () => {
+  for (const text of ['تبارك الذي بيده هو على كل شيء', 'تبارك الذي بيد هو وعلى على كل شيء قدير']) {
+    const tr = new RecitationTracker(index);
+    tr.accept({id:'cut',text});
+    assert.equal(tr.phase,'tracking');
+    assert.deepEqual(tr.summary().missedWords,['67:1:4','67:1:5']);
+  }
+});
+
+test('Freie Vorschau überbrückt instabile Wörter ohne sie zu werten', () => {
+  const tr = new RecitationTracker(index);
+  const start = index.wordOf(67,1);
+  tr.accept({id:'a',text:'تبارك الذي بيده'});
+  assert.deepEqual(tr.provisional('كتاب'),{start,end:start+3});
+  tr.accept({id:'b',text:'هو'});
+  assert.equal(tr.provisional('على').check,start+3);
+  assert.equal(tr.marks.size,0);
+  assert.equal(tr.gaps.size,0);
+  tr.accept({id:'c',text:'على كل شيء'});
+  assert.equal(tr.provisional(''),null);
+  assert.deepEqual(tr.summary().missedWords,['67:1:4','67:1:5']);
+});
+
+test('CTC-Buchstabenverdopplung im bestätigten Wort erhält die vorläufige Stelle', () => {
+  const tr = new RecitationTracker(index);
+  tr.accept({id:'a',text:'تبارك الذي بييده هو على'});
+  assert.equal(tr.provisional('كل').check,index.wordOf(67,1)+3);
+  assert.equal(tr.marks.size,0);
+});

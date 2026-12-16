@@ -23,7 +23,7 @@ import { sendSession } from '../lib/recitation/outbox.js';
 // die Person und die Lehrkräfte ihrer Klasse) -- keine Bewertung.
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
-  Mic, Pause, Eye, EyeOff, Lightbulb, Target, History, Square, AlertTriangle, X, Undo2, Search, Loader2, BookOpen, ChevronRight, Info, Download,
+  Mic, Pause, Play, BookOpenText, Eye, EyeOff, Lightbulb, Target, History, Square, AlertTriangle, X, Undo2, Search, Loader2, BookOpen, ChevronRight, Info, Download,
 } from 'lucide-react';
 import { Button, Segmented, Spinner } from '../components/ui.jsx';
 import MushafShell, { Sheet } from '../components/mushaf/MushafShell.jsx';
@@ -95,6 +95,7 @@ export default function HifzRecitationMode({ surahs }) {
   const [interim, setInterim] = useState('');
   const previewRef = useRef({ cursor: null, n: 0 });
   const [following, setFollowing] = useState(true);
+  const [showPages, setShowPages] = useState(false);
   const [chrome, setChrome] = useState(true);
   const [ended, setEnded] = useState(false);
   const [sheet, setSheet] = useState(null); // 'help' | 'summary'
@@ -240,6 +241,7 @@ export default function HifzRecitationMode({ surahs }) {
   const resetPreview = () => { previewRef.current = { cursor: trackerRef.current?.cursor ?? null, n: 0 }; };
 
   const begin = (scope) => {
+    setShowPages(false);
     setRangeSheet(false);
     if (!index || !consent || !supported) return;
     setOpen(true);
@@ -309,7 +311,8 @@ export default function HifzRecitationMode({ surahs }) {
 
   // ---- Seite folgt der Rezitation -----------------------------------------
   const active = !!tracker && !ended;
-  const trackPage = tracker && index && tracker.phase === 'tracking' && tracker.cursor != null ? index.pageOf(Math.min(tracker.cursor, index.total - 1)) : null;
+  const provisional = listening && tracker?.phase === 'searching' ? tracker.provisional(interim) : null;
+  const trackPage = provisional ? index.pageOf(provisional.end - 1) : tracker && index && tracker.phase === 'tracking' && tracker.cursor != null ? index.pageOf(Math.min(tracker.cursor, index.total - 1)) : null;
   useEffect(() => {
     if (!active || !following || trackPage == null || trackPage === page) return;
     setPage(trackPage);
@@ -359,26 +362,42 @@ export default function HifzRecitationMode({ surahs }) {
   const range = tracker?.range;
   const renderWord = (w) => {
     const g = w.g;
-    if (g == null || !tracker) return {};
+    if (!tracker) return {};
+    if (w.e && hideMode && w.v) {
+      // Das Endzeichen erscheint zusammen mit dem letzten Wort der Ayah.
+      const [s, a] = w.v.split(':').map(Number);
+      const last = index.ayahRange(s, a, a)[1] - 1;
+      if (last >= range[0] && last < range[1] && !tracker.marks.has(last) && !tracker.hints.has(last)) {
+        return { className: 'mushaf-word-hidden', hidden: true };
+      }
+    }
+    if (g == null) return {};
     // 37:130 „إِلْ يَاسِينَ": ein Wort auf der Seite, zwei im Index (g … gEnd).
     const kind = tracker.marks.get(g) ?? (w.gEnd != null ? tracker.marks.get(w.gEnd) : undefined);
     if (g < range[0] || g >= range[1]) return { className: 'opacity-40' };
-    const known = !!kind || tracker.hints.has(g) || (tracking && g >= tracker.cursor && g < tracker.cursor + previewN);
+    const previewMatch = provisional && g >= provisional.start && g < provisional.end;
+    const known = previewMatch || !!kind || tracker.hints.has(g) || (tracking && g >= tracker.cursor && g < tracker.cursor + previewN);
     const cls = [];
     const hidden = hideMode && !known;
+    if (previewMatch) cls.push('opacity-60');
     if (hidden) cls.push('mushaf-word-hidden');
     if (tracker.approximate.has(g) || tracker.approximate.has(w.gEnd)) cls.push('underline decoration-dotted decoration-status-late underline-offset-4');
     if (kind === KIND.MISSED) cls.push('mushaf-word-missed');
     else if (!hideMode && kind === KIND.ASSISTED) cls.push('text-sage-muted');
     if (tracker.mismatch?.suspected && tracker.mismatch.g === g) cls.push('ring-1 ring-status-absent/60 rounded');
-    if ((g === current || (w.gEnd != null && current > g && current <= w.gEnd)) && !ended) cls.push(hideMode ? 'is-recite-next' : 'is-recite-current');
+    if ((g === current || (w.gEnd != null && current > g && current <= w.gEnd)) && !ended && !hideMode) cls.push('is-recite-current');
     return { className: cls.join(' '), hidden };
   };
-  const version = `${tracker?.version ?? 'x'}|${display}|${peek}|${previewN}|${ended}|${current}|${!!tracker}`;
+  const version = `${provisional?.start}|${provisional?.end}|${tracker?.version ?? 'x'}|${display}|${peek}|${previewN}|${ended}|${current}|${!!tracker}`;
 
   // ---- Statuszeile -----------------------------------------------------------
   const cur = tracking && index ? Math.min(tracker.cursor, index.total - 1) : null;
   const where = cur != null ? `${surahName(index.surah[cur])}, Ayah ${index.ayah[cur]}` : null;
+  const review = active ? Array.from(tracker.gaps.size ? tracker.gaps : tracker.approximate).slice(-2) : [];
+  const reviewLabel = review.map((g,i) => {
+    if (i && index.ayahNo[g] === index.ayahNo[review[i-1]]) return ' und ' + index.pos[g];
+    return (i ? ' · ' : '') + surahName(index.surah[g]) + ', Ayah ' + index.ayah[g] + ', Wort ' + index.pos[g];
+  }).join('');
   let status;
   if (!tracker) status = index ? 'Mikrofon antippen und einfach losrezitieren – die App findet die Stelle selbst.' : 'Qur\'an-Index wird geladen …';
   else if (ended) status = 'Übung beendet.';
@@ -388,8 +407,9 @@ export default function HifzRecitationMode({ surahs }) {
   else if (capture === 'error') status = ERROR_TEXT[captureError] || 'Die Spracherkennung konnte nicht starten. Bitte erneut auf das Mikrofon tippen.';
   else if (capture === 'unsupported') status = 'Dieser Browser unterstützt die Spracherkennung nicht.';
   else if (capture === 'paused' || capture === 'idle') status = `Pausiert${where ? ` · ${where}` : ''}. Der Stand bleibt erhalten.`;
+  else if (provisional) status = 'Vorschau · ' + surahName(index.surah[provisional.start]) + ', Ayah ' + index.ayah[provisional.start];
   else if (tracker.phase === 'searching') status = tracker.candidates.length ? 'Mehrere Stellen passen – weiter rezitieren oder unten wählen.' : 'Hört zu · sucht die Stelle …';
-  else if (tracker.mismatch?.suspected) status = 'Mögliche Abweichung – bitte die Stelle wiederholen.';
+  else if (tracker.mismatch) status = where + ', Wort ' + index.pos[tracker.mismatch.g] + ' · ' + (tracker.mismatch.suspected ? 'Bitte wiederholen' : 'Nicht sicher erkannt');
   else status = `Hört zu · ${where}`;
   const micState = !tracker || ended ? 'off' : capture === 'listening' ? (tracker.phase === 'searching' ? 'search' : 'on') : micBusy ? 'busy' : capture === 'error' ? 'error' : 'paused';
   const showReturn = active && !following && trackPage != null && trackPage !== page;
@@ -414,6 +434,12 @@ export default function HifzRecitationMode({ surahs }) {
       {listening && interim && <p className="text-caption text-sage-muted truncate" aria-live="off">Gehört: <span dir="rtl" lang="ar" className="font-arabic-ui">{interim}</span></p>}
       {slowDevice && listening && <p className="text-caption text-status-late">Dieses Gerät kommt kurz nicht hinterher – Wörter erscheinen etwas verzögert.</p>}
       {noAudio && listening && <p className="text-caption text-status-late">Das Mikrofon scheint nichts zu empfangen. Bitte Mikrofonberechtigung prüfen.</p>}
+      {provisional?.check != null && <p className="text-footnote text-status-late" role="status">
+        Noch unsicher · {surahName(index.surah[provisional.check])}, Ayah {index.ayah[provisional.check]}, Wort {index.pos[provisional.check]}
+      </p>}
+      {reviewLabel && <p className={tracker.gaps.size ? 'text-footnote text-status-absent' : 'text-footnote text-status-late'} role="status">
+        {tracker.gaps.size ? 'Bitte prüfen' : 'Unsicher'} · {reviewLabel}
+      </p>}
       {active && candidates}
     </div>
   );
@@ -422,29 +448,33 @@ export default function HifzRecitationMode({ surahs }) {
     const [from, to] = index.pageRange(page);
     begin({ kind: 'focused', from, to, label: 'Seite ' + page });
   };
+  const recording = micState === 'on' || micState === 'search';
+  const paused = active && micState === 'paused';
   const controls = (
-    <div className="flex items-center justify-center gap-3 sm:gap-5" data-testid="hifz-controls">
+    <div className="tartil-dock" data-active={active} role="group" aria-label="Rezitation" data-testid="hifz-controls">
       {active
         ? <BarButton onClick={() => setSheet('help')} disabled={!tracking} label="Hilfe" icon={Lightbulb} />
         : <BarButton onClick={() => setRangeSheet(true)} label="Gezielt" icon={Target} />}
-      {active
-        ? <BarButton onClick={toggleDisplay} pressed={display === 'visible'} label={display === 'hidden' ? 'Text zeigen' : 'Text verbergen'}
-            icon={display === 'hidden' ? Eye : EyeOff} title="Text versteckt / sichtbar (Taste V)" testid="eye-toggle" />
-        : <BarButton onClick={() => setSheet('history')} label="Verlauf" icon={History} />}
+      {active && <BarButton onClick={toggleDisplay} pressed={display === 'visible'} label={display === 'hidden' ? 'Text zeigen' : 'Text verbergen'}
+            caption="Text" icon={display === 'hidden' ? Eye : EyeOff} title="Text versteckt / sichtbar (Taste V)" testid="eye-toggle" />}
       <button
-        onClick={onMic}
+        type="button" onClick={onMic}
         disabled={!index || !consent || !supported || micBusy}
         data-testid="mic-button"
-        aria-label={micState === 'on' || micState === 'search' ? 'Mikrofon pausieren' : 'Mikrofon starten'}
-        className={[
-          'relative grid place-items-center h-14 w-14 rounded-full shadow-float transition-colors disabled:opacity-50 shrink-0',
-          micState === 'on' || micState === 'search' ? 'bg-status-absent text-white' : 'bg-mint text-onaccent',
-        ].join(' ')}
+        aria-label={recording ? 'Mikrofon pausieren' : paused ? 'Rezitation fortsetzen' : 'Mikrofon starten'}
+        className="tartil-primary"
       >
-        {micBusy ? <Loader2 size={24} className="animate-spin" /> : micState === 'on' || micState === 'search' ? <Pause size={24} fill="currentColor" /> : <Mic size={24} />}
-        {micState === 'search' && <Search size={13} className="absolute bottom-2 right-2" aria-hidden="true" />}
+        {micBusy ? <Loader2 size={24} className="animate-spin motion-reduce:animate-none" />
+          : recording ? <Pause size={23} fill="currentColor" />
+          : paused ? <Play size={23} fill="currentColor" className="ml-0.5" />
+          : <Mic size={25} />}
       </button>
-      {active ? <BarButton onClick={finish} label="Beenden" icon={Square} /> : <span className="min-w-[3.25rem]" aria-hidden="true" />}
+      {active
+        ? <>
+          <BarButton onClick={() => setShowPages(v => !v)} pressed={showPages} label="Seite" icon={BookOpenText} />
+          <BarButton onClick={finish} disabled={capture === 'finishing'} label="Beenden" icon={Square} />
+        </>
+        : <BarButton onClick={() => setSheet('history')} label="Verlauf" icon={History} />}
     </div>
   );
 
@@ -511,7 +541,9 @@ export default function HifzRecitationMode({ surahs }) {
           version={version}
           focusG={following ? current : null}
           chrome={chrome}
-          onChromeChange={setChrome}
+          onChromeChange={visible => { setChrome(visible); if (!visible) setShowPages(false); }}
+          floatingControls={active}
+          showPageSlider={!active || showPages}
           status={statusBlock}
           bottom={controls}
           overlay={(
@@ -556,6 +588,7 @@ export default function HifzRecitationMode({ surahs }) {
             <div className="text-caption text-sage-muted text-right pt-1">
               {saveState === 'saving' ? 'Wird gespeichert …' : saveState === 'saved' ? 'Gespeichert' : saveState === 'queued' ? 'Auf diesem Gerät gesichert · Synchronisierung ausstehend' : saveState === 'error' ? 'Nicht gespeichert (offline?)' : ''}
             </div>
+            {tracker.mismatch && <p className="text-footnote text-status-late">Zuletzt nicht sicher erkannt · Sure {index.surah[tracker.mismatch.g]}, Ayah {index.ayah[tracker.mismatch.g]}, Wort {index.pos[tracker.mismatch.g]}</p>}
             {timing.current.timeout && <p role="alert" className="text-status-late">{ERROR_TEXT.timeout}</p>}
             {candidates}
             {tracker.phase === 'searching' && !candidates && <p className="text-footnote text-sage">Für die freie Suche waren zu wenige eindeutige Wörter erkennbar. Wähle für kurze Ayat „Gezielt üben“.</p>}
@@ -598,12 +631,12 @@ function Notice({ children }) {
   );
 }
 
-function BarButton({ onClick, label, icon: Icon, pressed, disabled, title, testid }) {
+function BarButton({ onClick, label, caption, icon: Icon, pressed, disabled, title, testid }) {
   return (
     <button onClick={onClick} disabled={disabled} aria-pressed={pressed} title={title || label} data-testid={testid}
-      className={`flex flex-col items-center gap-0.5 min-w-[3.25rem] rounded-xl px-1.5 py-1 text-[0.6875rem] font-medium disabled:opacity-40 ${pressed ? 'text-mint-light' : 'text-sage'} hover:bg-hover`}>
-      <Icon size={20} aria-hidden="true" />
-      <span>{label}</span>
+      type="button" aria-label={label} className="tartil-action">
+      <Icon size={21} strokeWidth={1.8} aria-hidden="true" />
+      <span>{caption || label}</span>
     </button>
   );
 }

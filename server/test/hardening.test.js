@@ -267,8 +267,14 @@ test('Drosselung: Registrierung, Passwort vergessen, Anmeldung je Konto, Familie
   // Passwort vergessen: je Adresse höchstens 3 Links pro Stunde -- Antwort bleibt gleich (keine Auskunft).
   const { db } = await import('../store.js');
   const before = db.all('password_resets').length;
+  delete process.env.EXPOSE_RESET_LINK;
+  delete process.env.EMAIL_API_URL;
+  assert.equal(await from('198.51.100.10')('/auth/forgot-password', { email: 'schueler@dbz.de' }), 200);
+  assert.equal(db.all('password_resets').length, before, 'ohne Versand keine unzustellbaren Links');
+  process.env.EXPOSE_RESET_LINK = '1';
   for (let i = 0; i < 6; i++) assert.equal(await from(`198.51.100.${i}`)('/auth/forgot-password', { email: 'lehrer@dbz.de' }), 200);
   assert.equal(db.all('password_resets').length - before, 3);
+  delete process.env.EXPOSE_RESET_LINK;
   // je Absender höchstens 10 in 15 Minuten
   const fp = from('203.0.113.50');
   const codes = [];
