@@ -423,6 +423,9 @@ export default function HifzRecitationMode({ surahs }) {
       {listening && interim && <p className="text-caption text-sage-muted truncate" aria-live="off">Gehört: <span dir="rtl" lang="ar" className="font-arabic-ui">{interim}</span></p>}
       {slowDevice && listening && <p className="text-caption text-status-late">Dieses Gerät kommt kurz nicht hinterher – Wörter erscheinen etwas verzögert.</p>}
       {noAudio && listening && <p className="text-caption text-status-late">Das Mikrofon scheint nichts zu empfangen. Bitte Mikrofonberechtigung prüfen.</p>}
+      {provisional?.check != null && <p className="text-footnote text-status-late" role="status">
+        Noch unsicher · {surahName(index.surah[provisional.check])}, Ayah {index.ayah[provisional.check]}, Wort {index.pos[provisional.check]}
+      </p>}
       {reviewLabel && <p className={tracker.gaps.size ? 'text-footnote text-status-absent' : 'text-footnote text-status-late'} role="status">
         {tracker.gaps.size ? 'Bitte prüfen' : 'Unsicher'} · {reviewLabel}
       </p>}

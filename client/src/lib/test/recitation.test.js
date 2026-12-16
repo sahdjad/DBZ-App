@@ -207,3 +207,17 @@ test('Freie Suche nach Tonlücke: unsichere Nachbarwörter bleiben zur Prüfung 
     assert.deepEqual(tr.summary().missedWords,['67:1:4','67:1:5']);
   }
 });
+
+test('Freie Vorschau überbrückt instabile Wörter ohne sie zu werten', () => {
+  const tr = new RecitationTracker(index);
+  const start = index.wordOf(67,1);
+  tr.accept({id:'a',text:'تبارك الذي بيده'});
+  assert.deepEqual(tr.provisional('كتاب'),{start,end:start+3});
+  tr.accept({id:'b',text:'هو'});
+  assert.equal(tr.provisional('على').check,start+3);
+  assert.equal(tr.marks.size,0);
+  assert.equal(tr.gaps.size,0);
+  tr.accept({id:'c',text:'على كل شيء'});
+  assert.equal(tr.provisional(''),null);
+  assert.deepEqual(tr.summary().missedWords,['67:1:4','67:1:5']);
+});

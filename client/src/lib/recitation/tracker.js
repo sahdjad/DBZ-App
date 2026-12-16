@@ -16,7 +16,7 @@
 // Kein simulierter Fortschritt: Wörter gelten nur durch echte, endgültige
 // Erkennungsergebnisse als erkannt. Hilfen (nächstes Wort, Ayah, Seite kurz
 // zeigen) decken auf, zählen aber nie als auswendig rezitiert.
-import { HifzEngine, normalize } from '../hifzEngine.js';
+import { HifzEngine, normalize, matchesWord } from '../hifzEngine.js';
 import { locate, previewLocation } from './locator.js';
 
 const WINDOW_BACK = 30; // Wörter vor der Position (Wiederholungen erkennen)
@@ -83,7 +83,21 @@ export class RecitationTracker {
   /** Sofort-Vorschau aus dem Zwischenergebnis: so viele Wörter ab cursor (zählt nie). */
   provisional(text) {
     if (this.phase !== 'searching') return null;
-    return previewLocation(this.index, this.heard.concat(normalize(text || '').split(' ').filter(Boolean)));
+    const partial = normalize(text || '').split(' ').filter(Boolean);
+    const exact = previewLocation(this.index, this.heard.concat(partial));
+    if (exact || this.candidates.length) return exact;
+    // Ein instabiles Zwischenwort soll die letzte eindeutige Stelle nicht
+    // sofort ausblenden. Nur endgültiges Audio löst einen Prüfhinweis aus.
+    for (let tail = 0; tail <= 3 && this.heard.length - tail >= 3; tail++) {
+      const prefix = this.heard.slice(0, this.heard.length - tail);
+      const hit = previewLocation(this.index, prefix);
+      if (!hit || hit.end >= this.index.total) continue;
+      if (!tail) return hit;
+      const expected = { token: this.index.token[hit.end], alt: this.index.alt[hit.end] };
+      if (!matchesWord(this.heard[prefix.length], expected)) return { ...hit, check: hit.end };
+      break;
+    }
+    return null;
   }
 
   preview(text) {
