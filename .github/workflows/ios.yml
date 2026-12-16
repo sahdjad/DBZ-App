@@ -109,8 +109,9 @@ jobs:
           { echo '-----BEGIN PRIVATE KEY-----'; printf '%s\n' "$body" | fold -w 64; echo '-----END PRIVATE KEY-----'; } > "$RUNNER_TEMP/asc/AuthKey.p8"
           if openssl pkey -in "$RUNNER_TEMP/asc/AuthKey.p8" -noout 2>/dev/null; then echo "Schlüssel gültig"; else
             echo "::error::ASC_KEY_P8 ist kein gültiger privater Schlüssel – den Inhalt der .p8-Datei neu ins Secret einfügen"; exit 1; fi
-      # Archiv unsigniert bauen; signiert wird erst beim Export mit dem App-Store-Profil
-      # (das braucht keine registrierten Geräte, ein Entwicklungsprofil schon).
+      # Archiv unsigniert bauen (Xcode erlaubt kein Ad-hoc-Signieren mehr); danach die
+      # Berechtigungen (Push) per codesign anheften. Richtig signiert wird beim Export
+      # mit dem App-Store-Profil (das braucht keine registrierten Geräte).
       - name: 'TestFlight: Signiert bauen (Archiv)'
         if: github.event_name == 'workflow_dispatch' && inputs.testflight
         env:
@@ -128,6 +129,19 @@ jobs:
             -authenticationKeyPath "$RUNNER_TEMP/asc/AuthKey.p8" \
             -authenticationKeyID "$ASC_KEY_ID" -authenticationKeyIssuerID "$ASC_ISSUER_ID" \
             archive | tail -40
+      - name: 'TestFlight: Push-Berechtigung im Archiv prüfen'
+        if: github.event_name == 'workflow_dispatch' && inputs.testflight
+        env:
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          APP="$RUNNER_TEMP/DBZ.xcarchive/Products/Applications/App.app"
+          ENT="$GITHUB_WORKSPACE/mobile/ios/App/App/App.entitlements"
+          # Team-Präfix wie im App-Store-Profil, damit der Export die Berechtigungen übernimmt.
+          /usr/libexec/PlistBuddy -c "Add :application-identifier string $APPLE_TEAM_ID.org.deenbildungszentrum.dbz" -c "Add :com.apple.developer.team-identifier string $APPLE_TEAM_ID" "$ENT" || true
+          codesign --force --sign - --entitlements "$ENT" --generate-entitlement-der "$APP"
+          codesign -d --entitlements - --xml "$APP" 2>/dev/null | plutil -p - || true
+          if codesign -d --entitlements - --xml "$APP" 2>/dev/null | grep -q aps-environment; then echo "aps-environment vorhanden"; else
+            echo "::error::Push-Berechtigung (aps-environment) fehlt im Archiv"; exit 1; fi
       - name: 'TestFlight: Zu TestFlight hochladen'
         if: github.event_name == 'workflow_dispatch' && inputs.testflight
         env:

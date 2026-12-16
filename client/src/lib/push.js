@@ -8,7 +8,41 @@ const urlB64ToUint8 = (b64) => {
   return Uint8Array.from([...raw].map((c) => c.charCodeAt(0)));
 };
 
+// --- Native iPhone-App: Apple-Push über das Capacitor-Plugin ------------------
+// (Server: server/apns.js). Im Browser/als Home-Bildschirm-App bleibt Web-Push.
+function nativePush() {
+  const cap = typeof window !== 'undefined' ? window.Capacitor : null;
+  return cap?.isNativePlatform?.() ? cap.Plugins?.PushNotifications || null : null;
+}
+const nativePermission = (p) => (p?.receive === 'granted' ? 'granted' : p?.receive === 'denied' ? 'denied' : 'default');
+
+// Geräte-Token von Apple holen (einmal pro Aufruf; Plugin meldet es per Ereignis).
+function nativeRegister(np) {
+  return new Promise((resolve, reject) => {
+    const handles = [];
+    const done = (fn, v) => { clearTimeout(timer); handles.forEach((h) => Promise.resolve(h).then((x) => x?.remove?.()).catch(() => {})); fn(v); };
+    const timer = setTimeout(() => done(reject, new Error('Apple hat kein Geräte-Token geliefert.')), 20000);
+    handles.push(np.addListener('registration', (t) => done(resolve, t?.value)));
+    handles.push(np.addListener('registrationError', (e) => done(reject, new Error(e?.error || 'Anmeldung bei Apple fehlgeschlagen.'))));
+    Promise.resolve(np.register()).catch((e) => done(reject, e));
+  });
+}
+
+// Antippen einer Mitteilung in der App: zur Seite (und ggf. Rolle) wechseln –
+// wie der Service-Worker beim Web-Push. Einmal beim Start aufrufen.
+export function initNativePush() {
+  const np = nativePush();
+  if (!np) return;
+  np.addListener('pushNotificationActionPerformed', (a) => {
+    const data = a?.notification?.data || {};
+    const path = typeof data.url === 'string' && data.url.startsWith('/') ? data.url : '/dashboard';
+    const as = typeof data.as === 'string' ? data.as : '';
+    window.location.hash = as ? `#${path}${path.includes('?') ? '&' : '?'}as=${encodeURIComponent(as)}` : `#${path}`;
+  });
+}
+
 export function pushSupported() {
+  if (nativePush()) return true;
   return typeof navigator !== 'undefined'
     && 'serviceWorker' in navigator
     && 'PushManager' in window
@@ -28,6 +62,14 @@ export function iosNeedsInstall() {
 }
 
 export async function getPushState() {
+  const np = nativePush();
+  if (np) {
+    const permission = nativePermission(await np.checkPermissions().catch(() => null));
+    // Angemeldet = dieses Konto hat ein Gerät beim Server (Token wandert beim Rollen-/
+    // Kontowechsel über enablePush zum aktuellen Konto).
+    const status = await api.get('/push/status').catch(() => null);
+    return { supported: true, subscribed: permission === 'granted' && Boolean(status?.subscribed), permission, native: true };
+  }
   if (!pushSupported()) return { supported: false, subscribed: false, permission: 'default' };
   try {
     const reg = await navigator.serviceWorker.ready;
@@ -39,6 +81,16 @@ export async function getPushState() {
 }
 
 export async function enablePush() {
+  const np = nativePush();
+  if (np) {
+    let perm = nativePermission(await np.checkPermissions().catch(() => null));
+    if (perm !== 'granted') perm = nativePermission(await np.requestPermissions());
+    if (perm !== 'granted') throw new Error('Benachrichtigungen wurden nicht erlaubt.');
+    const token = await nativeRegister(np);
+    await api.post('/push/apns', { token });
+    try { localStorage.setItem('dbz-apns-token', token); } catch { /* egal */ }
+    return true;
+  }
   if (!pushSupported()) throw new Error('Dieses Gerät unterstützt keine Benachrichtigungen.');
   const perm = await Notification.requestPermission();
   if (perm !== 'granted') throw new Error('Benachrichtigungen wurden nicht erlaubt.');
@@ -57,6 +109,15 @@ export async function enablePush() {
 }
 
 export async function disablePush() {
+  const np = nativePush();
+  if (np) {
+    let token = '';
+    try { token = localStorage.getItem('dbz-apns-token') || ''; } catch { /* egal */ }
+    if (token) await api.post('/push/apns/remove', { token }).catch(() => {});
+    try { localStorage.removeItem('dbz-apns-token'); } catch { /* egal */ }
+    await Promise.resolve(np.unregister?.()).catch(() => {});
+    return true;
+  }
   if (!pushSupported()) return true;
   const reg = await navigator.serviceWorker.ready;
   const sub = await reg.pushManager.getSubscription();

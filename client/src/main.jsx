@@ -11,6 +11,7 @@ import { initTheme } from './lib/theme.js';
 import { initDisplay } from './lib/display.js';
 import { installHaptics } from './lib/haptics.js';
 import { installSingleAudio } from './lib/singleAudio.js';
+import { initNativePush } from './lib/push.js';
 import './index.css';
 import { initI18n } from './i18n/index.js';
 
@@ -19,6 +20,7 @@ initTheme();
 initDisplay();
 installHaptics();
 installSingleAudio();
+initNativePush(); // iPhone-App: Antippen einer Apple-Mitteilung öffnet die Seite
 
 // Sprache zuerst laden (bei Englisch das Wörterbuch), dann rendern.
 initI18n().finally(() => {

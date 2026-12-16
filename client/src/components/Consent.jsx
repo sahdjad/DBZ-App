@@ -67,8 +67,10 @@ function markDeviceSetup() {
 // Klick-Handler starten (Browser verlangen eine Nutzeraktion).
 export function requestDevicePermissions({ wantsPush }) {
   const jobs = [];
-  if (wantsPush && pushSupported() && Notification.permission === 'default') jobs.push(enablePush().catch(() => {}));
-  else if (wantsPush && pushSupported() && Notification.permission === 'granted') jobs.push(enablePush().catch(() => {}));
+  // In der iPhone-App gibt es kein „Notification“ (Apple-Push über das Plugin) – dort
+  // direkt anmelden; enablePush fragt selbst nach der Erlaubnis.
+  const perm = typeof Notification !== 'undefined' ? Notification.permission : 'default';
+  if (wantsPush && pushSupported() && (perm === 'default' || perm === 'granted')) jobs.push(enablePush().catch(() => {}));
   if (navigator.mediaDevices?.getUserMedia) {
     jobs.push(
       navigator.mediaDevices.getUserMedia({ audio: true, video: true })

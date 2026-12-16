@@ -47,7 +47,7 @@ import { getTajweedSurah } from './providers/tajweedProvider.js';
 import { getChapterAudio, CHAPTER_RECITERS } from './providers/chapterAudioProvider.js';
 import { getAyahAudio, AYAH_RECITERS } from './providers/ayahAudioProvider.js';
 import { legacyPage, surahStartPage } from './mushaf.js';
-import { getPublicKeyB64, pushConfigured, hasSubscription, saveSubscription, removeSubscription, pushToUser } from './webpush.js';
+import { getPublicKeyB64, pushConfigured, hasSubscription, saveSubscription, removeSubscription, pushToUser, saveApnsToken, removeApnsToken, apnsEnabled } from './webpush.js';
 import { createLoginThrottle, createRateLimit } from './security.js';
 import { backupNow, listBackups, loadBackup } from './backup.js';
 import { ASR_FILES, ensureAsrFile } from './asr.js';
@@ -7469,6 +7469,7 @@ router.get('/push/status', requireAuth, (req, res) => {
     enabled,
     publicKey: enabled ? getPublicKeyB64() : null,
     subscribed: hasSubscription(req.user.id),
+    apns: apnsEnabled(),
   });
 });
 
@@ -7476,6 +7477,17 @@ router.get('/push/status', requireAuth, (req, res) => {
 router.post('/push/subscribe', requireAuth, (req, res) => {
   const rec = saveSubscription(req.user.id, req.body?.subscription);
   if (!rec) return res.status(400).json({ error: 'Ungültige Push-Anmeldung' });
+  res.json({ ok: true });
+});
+
+// Native iPhone-App: Geräte-Token von Apple speichern (Versand über server/apns.js).
+router.post('/push/apns', requireAuth, (req, res) => {
+  const rec = saveApnsToken(req.user.id, req.body?.token);
+  if (!rec) return res.status(400).json({ error: 'Ungültiges Geräte-Token' });
+  res.json({ ok: true, apns: apnsEnabled() });
+});
+router.post('/push/apns/remove', requireAuth, (req, res) => {
+  removeApnsToken(req.body?.token);
   res.json({ ok: true });
 });
 

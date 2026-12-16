@@ -12,6 +12,7 @@ import crypto from 'node:crypto';
 import { db, newId } from './store.js';
 import { ROLE_LABELS } from './rbac.js';
 import { translateFor } from './i18n.js';
+import { apnsConfig, isApnsToken, sendApns, apnsTokenGone } from './apns.js';
 
 const b64url = (buf) =>
   Buffer.from(buf).toString('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
@@ -158,6 +159,29 @@ export function removeSubscription(endpoint) {
   if (i >= 0) { arr.splice(i, 1); db.commit(); return true; }
   return false;
 }
+// --- Native iPhone-App (Apple-Push, server/apns.js) ---------------------------
+// Geräte-Token liegen mit in push_subscriptions (kind 'apns'), damit Konto-Löschen
+// und Sicherungen (ohne Geheimnisse) sie wie Web-Push-Abos behandeln.
+export function saveApnsToken(userId, token) {
+  if (!isApnsToken(token)) return null;
+  const t = token.toLowerCase();
+  const arr = db.all('push_subscriptions');
+  const existing = arr.find((s) => s.kind === 'apns' && s.token === t);
+  if (existing) {
+    existing.userId = userId; existing.updatedAt = new Date().toISOString();
+    db.commit();
+    return existing;
+  }
+  const rec = { id: newId('push'), userId, kind: 'apns', token: t, endpoint: `apns:${t}`, createdAt: new Date().toISOString() };
+  db.insert('push_subscriptions', rec);
+  return rec;
+}
+export function removeApnsToken(token) {
+  if (!isApnsToken(token)) return false;
+  return removeSubscription(`apns:${token.toLowerCase()}`);
+}
+export const apnsEnabled = () => process.env.PUSH_DISABLED !== '1' && Boolean(apnsConfig());
+
 export function hasSubscription(userId) {
   return db.all('push_subscriptions').some((s) => s.userId === userId);
 }
@@ -183,23 +207,37 @@ export async function pushToUser(userId, payload) {
   if (!pushConfigured()) return { sent: 0, ok: 0, failed: [] };
   const ids = personIds(userId);
   // Auch früher gespeicherte Abos mit unzulässiger Adresse werden nie angesprochen.
-  const subs = db.all('push_subscriptions').filter((s) => ids.has(s.userId) && isAllowedPushEndpoint(s.endpoint));
-  if (!subs.length) return { sent: 0, ok: 0, failed: [] };
+  const subs = db.all('push_subscriptions').filter((s) => ids.has(s.userId) && s.kind !== 'apns' && isAllowedPushEndpoint(s.endpoint));
+  const apnsSubs = db.all('push_subscriptions').filter((s) => ids.has(s.userId) && s.kind === 'apns' && isApnsToken(s.token));
+  const cfg = apnsSubs.length ? apnsConfig() : null;
+  if (!subs.length && !(cfg && apnsSubs.length)) return { sent: 0, ok: 0, failed: [] };
   const target = db.all('users').find((u) => u.id === userId);
   const gone = [];
   const failed = [];
   let ok = 0;
-  await Promise.all(subs.map(async (s) => {
-    // Meldung für eine andere Rolle als die, mit der das Gerät angemeldet ist:
-    // Rolle voranstellen und beim Antippen dorthin wechseln.
+  // Meldung für eine andere Rolle als die, mit der das Gerät angemeldet ist:
+  // Rolle voranstellen und beim Antippen dorthin wechseln.
+  const bodyFor = (s) => {
     const other = s.userId !== userId;
     // Sprache der Person (am Konto gespeichert) -> Push ggf. auf Englisch.
     const lang = db.all('users').find((u) => u.id === s.userId)?.lang || target?.lang;
     const local = { ...payload, title: translateFor(lang, payload.title), body: translateFor(lang, payload.body) };
-    const body = other
+    return other
       // Überschrift bleibt „wer“, die Rolle steht klein vor dem Text.
       ? { ...local, body: `${translateFor(lang, ROLE_LABELS[target?.role]) || 'DBZ'} · ${local.body || ''}`.replace(/ · $/, ''), as: userId }
       : local;
+  };
+  if (cfg) await Promise.all(apnsSubs.map(async (s) => {
+    const r = await sendApns(cfg, s.token, bodyFor(s)).catch((err) => ({ status: 0, reason: err.message }));
+    if (r.status === 200) ok++;
+    else {
+      failed.push(r.status || 'netz');
+      if (apnsTokenGone(r)) gone.push(s.id);
+      console.warn('[push] Apple lehnt ab', r.status, r.reason || '');
+    }
+  }));
+  await Promise.all(subs.map(async (s) => {
+    const body = bodyFor(s);
     try {
       const res = await sendPush(s, body);
       if (res.status === 404 || res.status === 410) gone.push(s.id);
@@ -218,5 +256,5 @@ export async function pushToUser(userId, payload) {
     for (const id of gone) { const i = arr.findIndex((x) => x.id === id); if (i >= 0) arr.splice(i, 1); }
     db.commit();
   }
-  return { sent: subs.length, ok, failed };
+  return { sent: subs.length + (cfg ? apnsSubs.length : 0), ok, failed };
 }

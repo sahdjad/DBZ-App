@@ -2339,6 +2339,43 @@ test('Push: Meldung an die Lehrer-Rolle erreicht auch das Gerät, das als Schül
   assert.equal(test.data.sent, 1);
 });
 
+test('Push: iPhone-App meldet Apple-Token an, Meldungen gehen über Apple, ungültige Tokens werden entfernt', async () => {
+  const crypto = await import('node:crypto');
+  const { setApnsTransport } = await import('../apns.js');
+  const { pushToUser } = await import('../webpush.js');
+  const { privateKey } = crypto.generateKeyPairSync('ec', { namedCurve: 'prime256v1' });
+  Object.assign(process.env, { APNS_KEY_ID: 'KEY1234567', APNS_TEAM_ID: 'TEAM123456', APNS_KEY_P8: privateKey.export({ type: 'pkcs8', format: 'pem' }) });
+  const sent = [];
+  setApnsTransport(async (cfg, token, payload) => { sent.push({ token, payload, topic: cfg.bundleId }); return token.startsWith('0') ? { status: 410, reason: 'Unregistered' } : { status: 200 }; });
+  try {
+    const admin = await loginAs('admin@dbz.de');
+    const email = `apns-${Date.now()}@dbz.de`;
+    const u = (await admin('POST', '/admin/users', { name: 'Apple Push', email, password: 'demo1234', role: 'klassenlehrer', classIds: ['class_3'] })).data.user;
+    const p = await loginAs(email);
+    assert.equal((await p('POST', '/push/apns', { token: 'nicht-hex' })).status, 400);
+    const good = 'ab'.repeat(32); const old = '0'.repeat(64);
+    assert.equal((await p('POST', '/push/apns', { token: good })).status, 200);
+    assert.equal((await p('POST', '/push/apns', { token: old })).status, 200);
+    assert.equal((await p('GET', '/push/status')).data.apns, true);
+    const r = await pushToUser(u.id, { title: 'Neue Nachricht', body: 'Hallo', url: '/nachrichten' });
+    assert.equal(r.sent, 2);
+    assert.equal(r.ok, 1);
+    const m = sent.find((x) => x.token === good);
+    assert.equal(m.topic, 'org.deenbildungszentrum.dbz');
+    assert.equal(m.payload.aps.alert.title, 'Neue Nachricht');
+    assert.equal(m.payload.url, '/nachrichten');
+    // Abgelaufenes Token (410) ist danach weg.
+    sent.length = 0;
+    assert.equal((await pushToUser(u.id, { title: 'x', body: 'y' })).sent, 1);
+    assert.deepEqual(sent.map((x) => x.token), [good]);
+    // Abmelden.
+    assert.equal((await p('POST', '/push/apns/remove', { token: good })).status, 200);
+    assert.equal((await pushToUser(u.id, { title: 'x', body: 'y' })).sent, 0);
+  } finally {
+    for (const k of ['APNS_KEY_ID', 'APNS_TEAM_ID', 'APNS_KEY_P8']) delete process.env[k];
+  }
+});
+
 test('App-Version: /api/version liefert eine Build-Kennung (ohne Cache)', async () => {
   const res = await fetch(base + '/api/version');
   assert.equal(res.status, 200);
