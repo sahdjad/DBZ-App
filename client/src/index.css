@@ -381,38 +381,22 @@ html {
     color: #eafff3;
     box-shadow: 0 0 0 1px rgba(74, 170, 116, 0.35);
   }
-  /* Auswendig-Modus, noch nicht rezitiertes Wort: Text unsichtbar, aber die
-     echte Wortbreite bleibt erhalten (kein Platzhalter-Text) -- damit
-     springt die Seite beim Aufdecken nicht, und eine ruhige, weiche Fläche
-     ersetzt lauter einzeln wirkende Wortschnipsel. */
-  /* !important auf der Textfarbe ist hier bewusst: dieses Wort kann
-     GLEICHZEITIG als "aktuell" (is-word-active) oder "Abweichung vermutet"
-     (ring-status-absent/text-status-absent) markiert sein -- beide setzen
-     ebenfalls eine Textfarbe. Ohne !important würde je nach Reihenfolge der
-     Tailwind-Utilities im gebauten CSS mal die eine, mal die andere
-     gewinnen, und der Wortlaut könnte sichtbar durchscheinen, bevor er
-     tatsächlich richtig rezitiert wurde -- genau das darf nie passieren. */
   .mushaf-word-missed {
     color: rgb(var(--c-absent)) !important;
     text-decoration: underline wavy;
     text-decoration-thickness: 1px;
     text-underline-offset: 0.35em;
   }
+  /* Im Auswendig-Modus bleibt der Platz für jedes Wort erhalten.
+     Auch Hervorhebungen dürfen das verdeckte Wort nicht verraten. */
   .mushaf-word-hidden {
-    color: transparent !important;
-    background: rgba(21, 101, 63, 0.10);
-    box-shadow: none;
+    visibility: hidden;
     user-select: none;
   }
-  .dark .mushaf-word-hidden { background: rgba(74, 170, 116, 0.14); }
   /* KI-Rezitation, Text sichtbar: aktuelles Wort nur dezent hinterlegt (der
      Text bleibt voll lesbar, keine kräftige Farbe über dem Arabischen). */
   .mushaf-word.is-recite-current { background: rgba(21, 101, 63, 0.12); }
   .dark .mushaf-word.is-recite-current { background: rgba(74, 170, 116, 0.18); }
-  /* Text versteckt: das nächste erwartete (verdeckte) Wort zeigt nur, WO es
-     weitergeht -- feine Linie unten, ohne den Wortlaut zu verraten. */
-  .mushaf-word.is-recite-next { box-shadow: inset 0 -2px 0 rgba(21, 101, 63, 0.55); }
-  .dark .mushaf-word.is-recite-next { box-shadow: inset 0 -2px 0 rgba(112, 196, 156, 0.7); }
   .mushaf-end { color: rgb(var(--c-mint)); } /* Ayah-Nummer im Endzeichen */
   /* ---- Vollbild-Leser (components/mushaf/) --------------------------------
      Wie in gängigen Qur'an-Apps: die Seite füllt den Bildschirm auf ruhigem

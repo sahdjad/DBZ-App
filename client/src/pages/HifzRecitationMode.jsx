@@ -374,7 +374,7 @@ export default function HifzRecitationMode({ surahs }) {
     if (kind === KIND.MISSED) cls.push('mushaf-word-missed');
     else if (!hideMode && kind === KIND.ASSISTED) cls.push('text-sage-muted');
     if (tracker.mismatch?.suspected && tracker.mismatch.g === g) cls.push('ring-1 ring-status-absent/60 rounded');
-    if ((g === current || (w.gEnd != null && current > g && current <= w.gEnd)) && !ended) cls.push(hideMode ? 'is-recite-next' : 'is-recite-current');
+    if ((g === current || (w.gEnd != null && current > g && current <= w.gEnd)) && !ended && !hideMode) cls.push('is-recite-current');
     return { className: cls.join(' '), hidden };
   };
   const version = `${provisional?.start}|${provisional?.end}|${tracker?.version ?? 'x'}|${display}|${peek}|${previewN}|${ended}|${current}|${!!tracker}`;
