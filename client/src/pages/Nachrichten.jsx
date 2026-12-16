@@ -1,3 +1,4 @@
+import { useRecorder } from '../lib/recorder.js';
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useParams, useNavigate } from 'react-router-dom';
@@ -65,6 +66,11 @@ export default function Nachrichten() {
   }, [selection.active, selection.clear]);
   const backToList = () => { setView('list'); setBroadcastId(null); loadThreads(); if (threadId) navigate('/nachrichten'); };
 
+  const [query, setQuery] = useState('');
+  const [unreadOnly, setUnreadOnly] = useState(false);
+  const visibleThreads = (threads || []).filter(t =>
+    (!unreadOnly || t.unread > 0) &&
+    [t.otherName, t.inboxLabel, t.lastBody, ...(t.classNames || [])].join(' ').toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()));
   const listPane = (
     <>
       {selection.active ? (
@@ -76,17 +82,26 @@ export default function Nachrichten() {
       ) : (
         <div className="flex justify-end gap-2 mb-4">
           {threads?.length > 0 && (
-            <Button variant="ghost" onClick={() => selection.start()} aria-label="Auswählen" title="Auswählen"><ListChecks size={18} /> <span className="md:hidden lg:inline">Auswählen</span></Button>
+            <Button variant="ghost" disabled={!visibleThreads.length} onClick={() => selection.start()} aria-label="Auswählen" title="Auswählen"><ListChecks size={18} /> <span className="md:hidden lg:inline">Auswählen</span></Button>
           )}
           <Button onClick={() => setView('new')}><Plus size={18} /> <span className="md:hidden lg:inline">Neue Nachricht</span><span className="hidden md:inline lg:hidden">Neu</span></Button>
         </div>
       )}
       {isStaff && <BroadcastList onOpen={(id) => { setBroadcastId(id); setView('broadcast'); }} />}
+      {threads?.length > 0 && <div className="flex items-center gap-2 mb-4">
+        <label className="relative min-w-0 flex-1">
+          <Search size={17} className="absolute left-3 top-1/2 -translate-y-1/2 text-sage-muted"/>
+          <input disabled={selection.active} className="input pl-10 rounded-full min-h-11" type="search" aria-label="Gespräche durchsuchen" placeholder="Name, Klasse, Vorschau" value={query} onChange={e => setQuery(e.target.value)}/>
+        </label>
+        <button disabled={selection.active} aria-pressed={unreadOnly} onClick={() => setUnreadOnly(!unreadOnly)}
+          className="min-h-11 rounded-full bg-card border border-line px-3 text-footnote aria-pressed:bg-mint aria-pressed:text-onaccent">Ungelesen</button>
+      </div>}
       {!threads ? <Spinner /> : threads.length === 0 ? (
         <Card><EmptyState icon={MessagesSquare} title="Noch keine Nachrichten." /></Card>
       ) : (
         <div className="bg-card border border-line/70 rounded-2xl shadow-card overflow-hidden divide-y divide-line/70">
-          {threads.map((t) => (
+          {!visibleThreads.length && <p className="p-5 text-sage-muted">Keine passenden Gespräche.</p>}
+          {visibleThreads.map((t) => (
             <ThreadRow key={t.id} t={t} selection={selection} active={view === 'thread' && activeId === t.id} onOpen={() => openThread(t.id)} onPeek={() => setPeekId(t.id)}>
               <Avatar name={t.otherName} size={44} />
               <div className="min-w-0 flex-1">
@@ -112,7 +127,7 @@ export default function Nachrichten() {
       )}
       <SelectionBar
         selection={selection}
-        allIds={(threads || []).map((t) => t.id)}
+        allIds={visibleThreads.map((t) => t.id)}
         actions={[
           { label: 'Gelesen', icon: CheckCheck, onClick: () => bulk('read') },
           // Schüler/Eltern dürfen Verläufe nicht löschen.
@@ -223,52 +238,6 @@ function ChatPeek({ t, onClose, onOpen, onRead, onSelect }) {
   );
 }
 
-// --- Sprachaufnahme -----------------------------------------------------------
-function useRecorder(onDone) {
-  const [recording, setRecording] = useState(false);
-  const [seconds, setSeconds] = useState(0);
-  const mr = useRef(null);
-  const chunks = useRef([]);
-  const timer = useRef(null);
-  const stream = useRef(null);
-
-  const start = async () => {
-    if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
-      onDone(null, new Error('Aufnahme wird auf diesem Gerät nicht unterstützt'));
-      return;
-    }
-    try {
-      stream.current = await navigator.mediaDevices.getUserMedia({ audio: true });
-      const rec = new MediaRecorder(stream.current);
-      chunks.current = [];
-      rec.ondataavailable = (e) => { if (e.data.size) chunks.current.push(e.data); };
-      rec.onstop = () => {
-        stream.current?.getTracks().forEach((t) => t.stop());
-        if (rec._cancelled) return;
-        const type = (rec.mimeType || 'audio/webm').split(';')[0];
-        const ext = type.includes('mp4') || type.includes('m4a') ? 'm4a' : type.includes('ogg') ? 'ogg' : 'webm';
-        const file = new File(chunks.current, `sprachnachricht.${ext}`, { type });
-        onDone(file);
-      };
-      mr.current = rec;
-      rec.start();
-      setRecording(true);
-      setSeconds(0);
-      timer.current = setInterval(() => setSeconds((s) => s + 1), 1000);
-    } catch (err) {
-      onDone(null, err);
-    }
-  };
-  const finish = (cancelled) => {
-    if (!mr.current || !recording) return;
-    mr.current._cancelled = cancelled;
-    mr.current.stop();
-    setRecording(false);
-    clearInterval(timer.current);
-  };
-  return { recording, seconds, start, stop: () => finish(false), cancel: () => finish(true) };
-}
-
 // --- Eingabezeile (Text + Bild/Datei + Sprachnachricht) -----------------------
 function Composer({ onSend, autoFocus }) {
   const toast = useToast();
@@ -279,7 +248,7 @@ function Composer({ onSend, autoFocus }) {
   const rec = useRecorder((f, err) => {
     if (err) return toast.push(err.message, 'error');
     if (f) setFile(f);
-  });
+  }, 'sprachnachricht');
 
   const pickKind = (f) => (f?.type?.startsWith('image') ? 'image' : f?.type?.startsWith('audio') ? 'audio' : 'file');
 
@@ -308,6 +277,7 @@ function Composer({ onSend, autoFocus }) {
         </div>
       )}
 
+      {rec.recording && <span hidden data-dbz-recording="true" />}
       {rec.recording ? (
         <div className="flex items-center gap-3">
           <span className="flex items-center gap-2 text-status-absent"><span className="w-2.5 h-2.5 rounded-full bg-status-absent animate-pulse" /> Aufnahme … {mmss(rec.seconds)}</span>

@@ -615,7 +615,7 @@ function AppVersionCard() {
     setBusy(true);
     const latest = await fetchLatestBuild();
     setBusy(false);
-    if (latest && latest !== BUILD && BUILD !== 'dev') { applyUpdate(latest); return; }
+    if (latest && latest !== BUILD && BUILD !== 'dev') { applyUpdate(latest, true); return; }
     toast.push(latest ? 'Du hast bereits die neueste Version.' : 'Gerade keine Verbindung zum Server.', latest ? 'success' : 'error');
   };
   return (

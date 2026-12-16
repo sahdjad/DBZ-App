@@ -1032,7 +1032,7 @@ function UpdateBanner() {
   return (
     <div className="shrink-0 mx-4 lg:mx-10 mt-3 rounded-2xl bg-mint text-onaccent px-4 py-2.5 text-footnote flex flex-wrap items-center gap-2 shadow-card" role="status">
       <span className="flex-1 min-w-[12rem] font-medium">Eine neue Version der DBZ-App ist da.</span>
-      <button onClick={() => applyUpdate(latest)} className="rounded-full bg-white/20 px-3.5 py-1.5 text-footnote font-semibold">Aktualisieren</button>
+      <button onClick={() => applyUpdate(latest, true)} className="rounded-full bg-white/20 px-3.5 py-1.5 text-footnote font-semibold">Aktualisieren</button>
     </div>
   );
 }

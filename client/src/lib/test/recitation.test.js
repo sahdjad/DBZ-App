@@ -151,3 +151,12 @@ test('Störlaut vor رب bei mehrdeutiger Stelle bietet Auswahl statt automatisc
   assert.equal(tr.counts().memory, 0);
   assert.ok(tr.candidates.some(c => c.start === index.wordOf(1,2)));
 });
+
+test('Wiederholung zählt Sitzungen statt Wörter und berücksichtigt eine spätere vollständige Übung', async () => {
+  const {reviewAyat} = await import('../recitation/review.js');
+  const attempt = {missedWords:['1:2:1','1:2:2','999:1:1']};
+  const done = {from:'1:2',to:'1:2',scope:{kind:'focused'},complete:true,counts:{memory:4}};
+  assert.equal(reviewAyat([attempt,attempt],index)[0].count,2);
+  assert.deepEqual(reviewAyat([done,attempt],index),[]);
+  assert.equal(reviewAyat([attempt,done,attempt],index)[0].count,1);
+});

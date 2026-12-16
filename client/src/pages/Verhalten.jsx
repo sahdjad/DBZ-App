@@ -148,7 +148,8 @@ function ManagerView() {
             <textarea className="input mt-1" rows={2} value={form.note} onChange={(e) => setForm({ ...form, note: e.target.value })} />
           </label>
 
-          {rec.recording ? (
+          {rec.recording && <span hidden data-dbz-recording="true" />}
+      {rec.recording ? (
             <div className="flex items-center gap-3">
               <span className="flex items-center gap-2 text-status-absent text-sm"><span className="w-2.5 h-2.5 rounded-full bg-status-absent animate-pulse" /> Aufnahme … {mmss(rec.seconds)}</span>
               <div className="flex-1" />

@@ -37,10 +37,18 @@ function showUpdateScreen() {
 }
 
 // Neue Version jetzt laden (hinter dem DBZ-Logo).
-export async function applyUpdate(latest) {
+export function recordingActive() {
+  return !!document.querySelector('[data-dbz-recording="true"]');
+}
+
+export async function applyUpdate(latest, manual = false) {
+  if (recordingActive()) {
+    if (manual) window.alert('Beende zuerst deine Aufnahme oder Tartil-Übung.');
+    return false;
+  }
   // Schutz vor Endlos-Schleifen: dieselbe Version höchstens einmal pro Sitzung erzwingen.
   try {
-    if (latest && sessionStorage.getItem(ATTEMPT_KEY) === latest) return false;
+    if (!manual && latest && sessionStorage.getItem(ATTEMPT_KEY) === latest) return false;
     if (latest) sessionStorage.setItem(ATTEMPT_KEY, latest);
   } catch { /* egal */ }
   showUpdateScreen();
@@ -59,16 +67,18 @@ export async function applyUpdate(latest) {
 // der Nutzung eine neue Version erscheint (Hinweis anzeigen).
 export function startUpdateWatcher(onAvailable) {
   if (BUILD === 'dev') return () => {};
-  let pending = null;
+  let checking = false;
   const check = async (mode) => {
+    if (checking) return;
+    checking = true;
     const latest = await fetchLatestBuild();
+    checking = false;
     if (!latest || latest === BUILD || latest === 'dev') return;
-    pending = latest;
-    if (mode === 'start' || mode === 'resume') applyUpdate(latest);
-    else onAvailable?.(latest);
+    if (mode !== 'tick' && !document.hidden && await applyUpdate(latest)) return;
+    onAvailable?.(latest);
   };
   check('start');
-  const onVis = () => { if (document.visibilityState === 'visible') check(pending ? 'resume' : 'resume'); };
+  const onVis = () => { if (document.visibilityState === 'visible') check('resume'); };
   document.addEventListener('visibilitychange', onVis);
   window.addEventListener('pageshow', onVis);
   const t = setInterval(() => { if (document.visibilityState === 'visible') check('tick'); }, 10 * 60 * 1000);

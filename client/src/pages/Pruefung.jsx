@@ -65,6 +65,7 @@ function ResponseUploader({ examId, onDone }) {
   return (
     <div className="rounded-lg border border-line p-3 space-y-2">
       <div className="text-sm text-sage">Deine Abgabe (Audio-Rezitation oder Datei)</div>
+      {rec.recording && <span hidden data-dbz-recording="true" />}
       {rec.recording ? (
         <div className="flex items-center gap-3">
           <span className="flex items-center gap-2 text-status-absent text-sm"><span className="w-2.5 h-2.5 rounded-full bg-status-absent animate-pulse" /> Aufnahme … {mmss(rec.seconds)}</span>

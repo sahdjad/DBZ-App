@@ -172,7 +172,7 @@ function AudioSubmit({ goalId, onDone }) {
 
   if (rec.recording) {
     return (
-      <div className="mt-3 flex items-center gap-3">
+      <div data-dbz-recording="true" className="mt-3 flex items-center gap-3">
         <span className="flex items-center gap-2 text-status-absent text-sm"><span className="w-2.5 h-2.5 rounded-full bg-status-absent animate-pulse" /> Aufnahme … {mmss(rec.seconds)}</span>
         <div className="flex-1" />
         <Button size="sm" variant="ghost" onClick={rec.cancel}>Abbrechen</Button>

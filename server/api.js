@@ -8,7 +8,7 @@ import multer from 'multer';
 import path from 'path';
 import fs from 'fs';
 import crypto from 'node:crypto';
-import { db, newId, UPLOAD_DIR, isLiveDeployment, runInSandbox, inSandbox, resetSandbox, isSupabaseDegraded } from './store.js';
+import { db, newId, UPLOAD_DIR, isLiveDeployment, runInSandbox, inSandbox, resetSandbox, isSupabaseDegraded, lastPersistError } from './store.js';
 import { seedDemoData } from './seed.js';
 import { persistUpload, readFile, deleteFile, discardFile } from './files.js';
 import { migrationStatus, startMigration } from './fileMigration.js';
@@ -7546,6 +7546,7 @@ router.get('/dashboard', requireAuth, (req, res) => {
   const unreadMessages = unreadMessagesFor(req.user.id);
 
   const base = { user, notifications, unread, announcements, upcoming, unreadMessages, org: publicOrg() };
+  if (isAdmin(req.user) && !inSandbox() && lastPersistError) base.storageWarning = true;
 
   if (STUDENT_ROLES.includes(req.user.role)) {
     const assignments = db

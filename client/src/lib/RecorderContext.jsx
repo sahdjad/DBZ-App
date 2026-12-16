@@ -181,6 +181,7 @@ export function RecorderProvider({ children }) {
   return (
     <Ctx.Provider value={value}>
       {children}
+      {state !== 'idle' && <span hidden data-dbz-recording="true" />}
       <RecorderBar />
     </Ctx.Provider>
   );

@@ -52,6 +52,7 @@ export default function Dashboard() {
 
   return (
     <AppLayout title="Start" wide>
+      {data.storageWarning && <p role="alert" className="mb-4 p-4 bg-card rounded-xl border border-status-absent text-ivory">Der letzte Speicherversuch ist fehlgeschlagen. Der Server versucht es erneut. Änderungen sind möglicherweise noch nicht dauerhaft gespeichert.</p>}
       <DayHero name={data.user.name} subtitle={[data.user.roleLabel, data.org?.name].filter(Boolean).join(' · ')} />
       <QuickTiles role={data.role} unread={data.unreadMessages} />
 

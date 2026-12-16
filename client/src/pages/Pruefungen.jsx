@@ -180,7 +180,8 @@ function CreateExam({ onDone, onCancel }) {
       <Card className="p-4 sm:p-5">
         <CardHeader title="Aufgabe als Audio oder PDF (optional)" subtitle="Aufgabe einsprechen oder eine PDF-Klausur anhängen – auch ganz ohne Fragen möglich." icon={Mic} />
         <div className="space-y-3">
-          {rec.recording ? (
+          {rec.recording && <span hidden data-dbz-recording="true" />}
+      {rec.recording ? (
             <div className="flex items-center gap-3">
               <span className="flex items-center gap-2 text-status-absent text-sm"><span className="w-2.5 h-2.5 rounded-full bg-status-absent animate-pulse" /> Aufnahme … {mmss(rec.seconds)}</span>
               <div className="flex-1" />

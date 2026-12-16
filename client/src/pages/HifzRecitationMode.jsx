@@ -1,3 +1,4 @@
+import { reviewAyat } from '../lib/recitation/review.js';
 import { sendSession } from '../lib/recitation/outbox.js';
 // „Auswendig rezitieren" – KI-Rezitation auf der echten Mushaf-Seite, im
 // selben Vollbild-Leser wie „Lesen" (components/mushaf/MushafShell.jsx).
@@ -425,7 +426,7 @@ export default function HifzRecitationMode({ surahs }) {
 
   return (
     <div className="space-y-4">
-      <section className="max-w-xl mx-auto" aria-label="Tartil">
+      <section data-dbz-recording={active || undefined} className="max-w-xl mx-auto" aria-label="Tartil">
         <div className="flex items-center justify-between">
           <button onClick={() => setSheet('history')} className="flex items-center gap-2 min-h-11 text-footnote text-sage"><History size={17} /> Verlauf</button>
           <button onClick={() => setSheet('about')} className="flex items-center gap-1.5 min-h-11 text-footnote text-sage" aria-label="Über die DBZ-KI">DBZ · KI <Info size={16} /></button>
@@ -545,7 +546,7 @@ export default function HifzRecitationMode({ surahs }) {
       )}
       {sheet === 'history' && (
         <Sheet title="Meine Übungen" onClose={() => setSheet(null)}>
-          <HistoryList surahName={surahName} />
+          <HistoryList surahName={surahName} index={index} onReview={consent && supported ? begin : null} />
         </Sheet>
       )}
       {rangeSheet && index && (
@@ -670,14 +671,28 @@ function RangePicker({ index, surahs, page, onStart }) {
   );
 }
 
-function HistoryList({ surahName }) {
+function HistoryList({ surahName, index, onReview }) {
   const [list, setList] = useState(null);
   const [error, setError] = useState(null);
   useEffect(() => { api.get('/recitation-sessions?limit=30').then((d) => setList(d.sessions)).catch((e) => setError(e.message)); }, []);
   if (error) return <p className="text-footnote text-status-absent">{error}</p>;
   if (!list) return <Spinner label="" />;
   if (!list.length) return <p className="text-footnote text-sage-muted">Noch keine Übungen gespeichert.</p>;
-  return <RecitationSessionList sessions={list} surahName={surahName} />;
+  const review = index && onReview ? reviewAyat(list, index) : [];
+  return <>
+    {review.length > 0 && <section className="mb-5">
+      <h3 className="text-body font-semibold">Zum Wiederholen</h3>
+      <p className="text-footnote text-sage-muted mb-2">Bei diesen Ayat hat Tartil Wörter nicht erkannt. Tippe auf die Stelle, um sie mit Mikrofon zu üben.</p>
+      {review.slice(0, 5).map(({key, surah, ayah, count}) => {
+        const label = surahName(surah) + ' · Ayah ' + ayah;
+        return <button key={key} className="w-full flex items-center justify-between gap-2 min-h-12 text-mint-light text-left" onClick={() => {
+          const [from,to] = index.ayahRange(surah,ayah,ayah);
+          onReview({kind:'focused',from,to,label});
+        }}><Mic size={17} /><span className="flex-1">{label}</span><span className="text-footnote">{count}×</span></button>;
+      })}
+    </section>}
+    <RecitationSessionList sessions={list} surahName={surahName} />
+  </>;
 }
 
 function Wave({ mirrored }) {
