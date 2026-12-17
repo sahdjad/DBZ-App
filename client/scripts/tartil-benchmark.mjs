@@ -6,6 +6,7 @@ import { createTilawa } from '@tilawa/core/web';
 import { MODEL_REGISTRY, REFERENCE } from '@tilawa/core';
 import { LiveTracker } from '../src/lib/recitation/liveTracker.js';
 import { buildQuranIndex } from '../src/lib/recitation/quranIndex.js';
+import { createWordBook, verifiedTake } from '../src/lib/asr/wordVerifier.js';
 import { policy } from '../src/lib/asr/liveModel.js';
 
 const [path, ...samples] = process.argv.slice(2);
@@ -18,9 +19,11 @@ for (const [bytes, expected] of [[model, tier], [reference, REFERENCE]]) {
   if (createHash('sha256').update(bytes).digest('hex') !== expected.sha256) throw Error('Unbekannte Prüfsumme');
 }
 const index = buildQuranIndex(JSON.parse(fs.readFileSync(new URL('../public/quran/index-v2.json', import.meta.url))));
+const parsed = JSON.parse(reference);
+const book = createWordBook(parsed);
 const engine = await createTilawa({
-  telemetry: false, models: 'v3', tier: 'lite', providers: ['wasm'], threads: 1,
-  storage: { keys: async () => [], get: async () => model }, reference: JSON.parse(reference),
+  telemetry: false, recordEvidence: true, models: 'v3', tier: 'lite', providers: ['wasm'], threads: 1,
+  storage: { keys: async () => [], get: async () => model }, reference: parsed,
   wasmPaths: new URL('../node_modules/onnxruntime-web/dist/', import.meta.url).href,
 });
 try {
@@ -29,14 +32,13 @@ try {
     if (!bytes.length || bytes.length % 4) throw Error('Eingabe muss aus 32-Bit-Samples bestehen.');
     const audio = new Float32Array(bytes.buffer, bytes.byteOffset, bytes.byteLength / 4);
     const tracker = new LiveTracker(index);
-    const take = engine.startFreeRecitation(policy);
+    const session = engine.startFreeRecitation(policy);
     let firstMs = null, firstWallMs = null;
     const begin = performance.now();
-    take.subscribe(event => {
-      if (event.type === 'capabilities') return;
+    const take = verifiedTake(session,book,event => {
       tracker.accept({ event, runId: i, reading: false });
       if (tracker.current != null && firstMs == null) {
-        firstMs = take.now();
+        firstMs = session.now();
         firstWallMs = Math.round(performance.now() - begin);
       }
     });
@@ -50,15 +52,15 @@ try {
         n = Math.min(audio.length, Math.max(n, Math.floor((performance.now() - begin) / 100) * 1600));
       }
       const before = performance.now();
-      await take.pushAudio(audio.subarray(previous, n), 16000);
+      await take.pushAudio(audio.subarray(previous, n));
       computeMs += performance.now() - before;
     }
     const end = performance.now();
     await take.end();
     computeMs = Math.round(computeMs + performance.now() - end);
-    const { from, to, counts, approximateWords, wordIssues } = tracker.summary();
+    const { from, to, counts, suspected, approximateWords, wordIssues } = tracker.summary();
     console.log(JSON.stringify({ probe:i+1, live, audioMs:Math.round(audio.length/16), computeMs, firstMs, firstWallMs,
-      from, to, counts, approximateWords, wordIssues }));
+      from, to, counts, suspected, approximateWords, wordIssues }));
     take.dispose();
   }
 } finally {

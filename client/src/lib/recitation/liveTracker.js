@@ -1,5 +1,5 @@
 // DBZ verwendet die originalen Wortnummern des Muṣḥaf. Aus dem Worker kommen
-// nur Positionsmeldungen und Entscheidungen des akustischen Prüfers.
+// nur abgeschlossene Wörter, Status und geprüfte Hinweise.
 import { RecitationRecord, KIND } from './record.js';
 
 // Die Lautreferenz trennt بعد ما an drei Stellen, der DBZ-Index fasst es zusammen.
@@ -33,7 +33,7 @@ export class LiveTracker extends RecitationRecord {
     this.cursor = this.phase === 'tracking' ? this.range[0] : null;
     this.current = null;
     this.last = null;
-    this.weakStart = null;
+    this.joinStart = null;
     this.pending.clear();
     this.signal = 'acquiring';
     this._bump();
@@ -56,80 +56,47 @@ export class LiveTracker extends RecitationRecord {
       this.take = runId;
       this.pending.clear();
       this.last = null;
-      this.weakStart = null;
+      this.joinStart = null;
     }
     if (event.type === 'checker') this._check(event);
-    else if (event.type === 'position') this._position(event, reading);
+    else if (event.type === 'word') this._word(event, reading);
+    else if (event.type === 'signal') this.signal = event.state;
     this._bump();
   }
 
-  _position(e, reading) {
-    const best = e.observed?.[0];
-    const g = wordIndex(this.index, best?.word);
-    const start = wordIndex(this.index, best?.span?.start);
-    this.signal = e.state;
-    // Bei konkurrierenden Treffern den letzten Stand halten. Das Modell
-    // verfolgt die Alternativen intern weiter, ohne die Seite umzublättern.
-    if (e.state !== 'locked' || e.hold || e.spanHold) {
-      if (e.hold || e.spanHold) this.signal = 'ambiguous';
+  // Nach einer Pause bleibt das nächste tatsächlich erwartete Wort der
+  // Ausgangspunkt. "Stelle neu suchen" verwirft diesen Anker ausdrücklich.
+  anchor() {
+    const ix = this.index, g = this.cursor;
+    if (!this._inside(g)) return null;
+    const join = joins.get(ix.verseKey(g));
+    return {surah:ix.surah[g], ayah:ix.ayah[g], word:ix.pos[g]+(ix.pos[g]>join ? 1 : 0)};
+  }
+
+  _word(e, reading) {
+    const g = wordIndex(this.index,e.word);
+    const first = this.joinStart;
+    this.joinStart = null;
+    if (!this._inside(g)) { this.signal = 'outside'; return; }
+    const join = joins.get(this.index.verseKey(g));
+    if (join != null && e.word.word === join) {
+      this.joinStart = {g,reading};
       return;
     }
-    if (!this._inside(g) || start == null || start > g) {
-      this.signal = 'outside';
-      return;
+    if (join != null && e.word.word === join+1) {
+      if (first?.g !== g) return;
+      reading ||= first.reading;
     }
-    const last = this.last;
-    // Ein schwacher Sprung kann ein ähnlich klingendes Wort derselben
-    // Ayah sein. Erst ein stabiler Treffer darf den bisherigen Ort ersetzen.
-    if ((last == null || Math.abs(last - g) > 4) && best.confidence < 0.6) {
-      this.signal = 'ambiguous';
-      return;
+    this.signal = 'locked';
+    if (this.last != null && g > this.last+4) this.stats.relocations++;
+    this.approximate.delete(g);
+    const previous = this.issues.get(g);
+    if (previous && (previous.kind !== 'added_word' || previous.take !== this.take || previous.position >= g)) {
+      this.issues.delete(g);
+      if (this.gaps.has(g)) this.hints.add(g);
     }
-    for (const ref of e.withdrawn || []) {
-      const w = wordIndex(this.index, ref);
-      if (this.marks.get(w) !== KIND.MISSED) this.marks.delete(w);
-      this.approximate.delete(w);
-    }
-    if (last != null && Math.abs(last - g) > 4) this.stats.relocations++;
-    // Nur einen kurzen, akustisch belegten Einstieg nachtragen. Ein Sprung
-    // allein ist weder Beleg für gelesene Wörter noch für Auslassungen.
-    let from = g;
-    if (last == null && g - start < 12 && best.confidence >= 0.6 && best.per <= 0.15) from = start;
-    else if (last != null && g > last && g <= last + 3 && best.per <= 0.15) from = Math.max(last + 1, start);
-    // Nach einer sicheren Position den Anfang einer schwachen Folge merken.
-    // Nur einen Prüfhinweis geben, auch wenn die Unsicherheit länger anhält.
-    // Das zuletzt sicher erkannte Wort bleibt unberührt.
-    if (last == null || g < last || g > last + 2 || best.confidence >= 0.6) {
-      this.weakStart = null;
-    } else if (g > last) {
-      if (this.lastConfidence >= 0.6 && best.confidence < 0.4 && best.per >= 0.08) {
-        const checkingLast = [...this.pending.values()].some(x => x.g === last && x.kind === 'wrong_word');
-        this.weakStart = checkingLast ? last : last + 1;
-      }
-      const at = this.weakStart;
-      if (at != null && (best.confidence < 0.15 && best.per >= 0.15 ||
-          g > at && best.confidence < 0.3 && best.per >= 0.1)) {
-        if (!this.issues.has(at)) this.approximate.add(at);
-        this.weakStart = null;
-      }
-    }
-    for (let w = Math.max(this.range[0], from); w <= g; w++) {
-      // Bei einem neuen, eindeutigen Anlauf darf ein früherer Hinweis
-      // verschwinden. Bloße Wiederholungen derselben Positionsmeldung nie.
-      if ((last == null || last < w) && best.confidence >= 0.85 && best.per === 0) {
-        this.approximate.delete(w);
-        const previous = this.issues.get(w);
-        if (previous && (previous.take !== this.take || previous.position >= w)) {
-          this.issues.delete(w);
-          if (this.gaps.has(w)) this.hints.add(w);
-        }
-      }
-      if (this.gaps.has(w) && this.issues.has(w)) continue;
-      const kind = reading ? KIND.READ : this.hints.has(w) ? KIND.ASSISTED : KIND.MEMORY;
-      this._mark(w, kind);
-    }
+    this._mark(g,reading ? KIND.READ : this.hints.has(g) ? KIND.ASSISTED : KIND.MEMORY);
     this.last = this.current = g;
-    this.lastConfidence = best.confidence;
     this.cursor = g + 1;
     this.phase = this.cursor >= this.range[1] ? 'complete' : 'tracking';
   }
@@ -144,15 +111,12 @@ export class LiveTracker extends RecitationRecord {
       return;
     }
     this.pending.delete(e.id);
+    if (e.state === 'confirmed' || e.state === 'uncertain') this.joinStart = null;
     if (e.state === 'uncertain') {
       if (!this.gaps.has(g)) this.approximate.add(g);
       return;
     }
     if (e.state === 'resolved') {
-      // Ein verworfener Sprung sagt nichts über die Güte des einzelnen Worts.
-      if (e.errorClass === 'skipped_passage') return;
-      if (this.weakStart === g) this.weakStart = null;
-      this.approximate.delete(g);
       return;
     }
     if (e.state !== 'confirmed') return;

@@ -15,6 +15,10 @@ const position = (word, start = 1, confidence = 1, per = 0) => ({
 const check = (state, errorClass = 'wrong_word', word = 4) => ({
   type: 'checker', id: 'check' + word, location: ref(word), state, errorClass,
 });
+const spoken = word => ({type:'word',word:ref(word)});
+const read = (tr,first,last,runId=1) => {
+  for (let word=first;word<=last;word++) send(tr,spoken(word),runId);
+};
 const send = (tr, event, runId = 1, reading = false) => tr.accept({ runId, event, reading });
 
 test('Lautreferenz deckt alle 6236 Ayat ohne verschobene DBZ-Wortnummern ab', () => {
@@ -36,12 +40,16 @@ test('Freier Start holt den eindeutigen Anfang nach und hält die Position bei e
   send(tr, {...position(1), state:'ambiguous'});
   assert.equal(tr.current,null);
   send(tr,position(3));
+  assert.equal(tr.marks.size,0);
+  read(tr,1,3);
   assert.equal(tr.counts().memory,3);
   assert.equal(tr.cursor,at(4));
   send(tr,position(17,17,.22));
   send(tr,{type:'position',state:'lost',observed:[]});
   assert.equal(tr.current,at(3));
   send(tr,position(24,22));
+  assert.equal(tr.current,at(3));
+  send(tr,spoken(24));
   assert.equal(tr.current,at(24));
   assert.equal(tr.marks.size,4);
   assert.equal(tr.gaps.size,0);
@@ -49,7 +57,7 @@ test('Freier Start holt den eindeutigen Anfang nach und hält die Position bei e
 
 test('Kontrollfolge 2:102 bestätigt 28 Wörter ohne falsche Kette von Wort 9 bis 20', () => {
   const tr = new LiveTracker(ix);
-  for (let word=3;word<=28;word++) send(tr,position(word));
+  read(tr,1,28);
   assert.equal(tr.counts().memory,28);
   assert.deepEqual(tr.summary().missedWords,[]);
   assert.deepEqual(tr.summary().wordIssues,[]);
@@ -57,10 +65,10 @@ test('Kontrollfolge 2:102 bestätigt 28 Wörter ohne falsche Kette von Wort 9 bi
 
 test('Vorläufige Auslassung, Selbstkorrektur, unklare Stelle und endgültige Abweichung bleiben getrennt', () => {
   const tr = new LiveTracker(ix);
-  send(tr,position(4));
+  read(tr,1,4);
   send(tr,check('suspected','omitted_word'));
   assert.equal(tr.gaps.size,0);
-  send(tr,position(6));
+  read(tr,5,6);
   assert.equal(tr.checking.g,at(4));
   send(tr,check('resolved','omitted_word'));
   assert.equal(tr.checking,undefined);
@@ -74,23 +82,25 @@ test('Vorläufige Auslassung, Selbstkorrektur, unklare Stelle und endgültige Ab
   assert.equal(tr.counts().memory,5);
   send(tr,position(6));
   assert.equal(tr.gaps.size,1);
-  send(tr,position(5),2);
+  read(tr,1,5,2);
   assert.equal(tr.gaps.size,0);
   assert.equal(tr.marks.get(at(4)),KIND.ASSISTED);
 });
 
 test('Mehrere schwache Wörter geben genau einen Hinweis, kein rotes Wort und keinen Fehler am vorherigen Wort', () => {
   const tr = new LiveTracker(ix);
-  send(tr,position(6));
+  read(tr,1,6);
   send(tr,check('suspected','skipped_passage',7));
   send(tr,position(7,1,.28,.1));
   send(tr,check('resolved','skipped_passage',7));
   assert.deepEqual(tr.summary().approximateWords,[]);
   send(tr,position(8,1,.06,.12));
   send(tr,position(9,1,.04,.14));
+  assert.equal(tr.current,at(6));
+  send(tr,check('uncertain','wrong_word',7));
   assert.deepEqual(tr.summary().approximateWords,['2:102:7']);
   assert.equal(tr.counts().missed,0);
-  send(tr,position(8),2);
+  read(tr,7,8,2);
   assert.deepEqual(tr.summary().approximateWords,[]);
   send(tr,position(9,1,.2,.1));
   send(tr,position(10,1,.06,.12),3);
@@ -99,13 +109,13 @@ test('Mehrere schwache Wörter geben genau einen Hinweis, kein rotes Wort und ke
 
 test('Zusätzliches Wort und übersprungener Abschnitt erscheinen im Verlauf ohne doppelte Wertung', () => {
   const tr = new LiveTracker(ix);
-  send(tr,position(5));
+  read(tr,1,5);
   send(tr,check('confirmed','added_word'));
   assert.equal(tr.counts().memory,5);
   assert.equal(tr.counts().missed,0);
   assert.equal(reviewAyat([tr.summary()],ix).length,1);
   send(tr,check('confirmed','skipped_passage',6));
-  send(tr,position(22,22));
+  send(tr,spoken(22));
   assert.equal(tr.counts().missed,1);
   assert.equal(tr.issues.size,2);
   assert.equal(reviewAyat([tr.summary()],ix)[0].count,1);
@@ -116,13 +126,13 @@ test('Gezielter Bereich, Hilfen, sichtbarer Text und Ende auch bei später Korre
   const tr = new LiveTracker(ix,{scope:{kind:'focused',from,to}});
   assert.deepEqual(tr.passage(),{surah:2,fromAyah:102,toAyah:102});
   tr.hintNext();
-  send(tr,position(3));
+  read(tr,1,3);
   assert.equal(tr.marks.get(from),KIND.ASSISTED);
-  send(tr,position(4),1,true);
+  send(tr,spoken(4),1,true);
   assert.equal(tr.marks.get(at(4)),KIND.READ);
   send(tr,check('confirmed','omitted_word',1000));
   assert.equal(tr.gaps.size,0);
-  send(tr,position(to-from,to-from));
+  read(tr,5,to-from);
   send(tr,check('confirmed','omitted_word'));
   assert.equal(tr.summary().complete,true);
   assert.equal(tr.counts().missed,1);
@@ -132,6 +142,8 @@ test('Zurückgezogener Vers zählt nicht, auch nach erneutem Start werden keine 
   const tr = new LiveTracker(ix);
   send(tr,position(3));
   send(tr,{...position(7,7),withdrawn:[ref(1),ref(2),ref(3)]});
+  assert.equal(tr.marks.size,0);
+  send(tr,spoken(7));
   assert.equal(tr.marks.size,1);
   assert.equal(tr.current,at(7));
   tr.searchAgain();

@@ -69,7 +69,7 @@ export class LiveSpeech {
           // Beim schnellen Aus-/Einblenden das Aufnahmeintervall berücksichtigen.
           const reading = this.modes.some((mode, i) => mode.reading && mode.at <= until &&
             (this.modes[i + 1]?.at ?? Infinity) > this.previousPosition);
-          if (event.type === 'position' && event.state === 'locked') this.previousPosition = until;
+          if (event.type === 'word' || (event.type === 'position' && event.state === 'locked')) this.previousPosition = until;
           this.onRecitation({ event, reading, session: this.session, runId: m.runId });
         }
         else if (m.type === 'error') {
@@ -102,7 +102,7 @@ export class LiveSpeech {
     this.worker.postMessage({ type: 'audio', runId: this.runId, data }, [data.buffer]);
   }
 
-  async start(session, passage = null) {
+  async start(session, passage = null, anchor = null) {
     const intent = this.intent = (this.intent || 0) + 1;
     if (this.flushing) await this.flushing;
     if (intent !== this.intent) return;
@@ -148,7 +148,7 @@ export class LiveSpeech {
       if (gen !== this.generation) return;
       const node = new AudioWorkletNode(ctx, 'dbz-capture');
       const rate = ctx.sampleRate;
-      this.worker.postMessage({ type: 'reset', runId: this.runId, passage });
+      this.worker.postMessage({ type: 'reset', runId: this.runId, passage, anchor });
       node.port.onmessage = (e) => {
         if (gen !== this.generation || !this.worker) return;
         const chunk = downsample(e.data, rate);

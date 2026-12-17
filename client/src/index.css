@@ -400,6 +400,10 @@ html {
   @starting-style { .mushaf-word.tartil-word { opacity: 0; } }
   .mushaf-word.is-recite-current { color: #008154; }
   .dark .mushaf-word.is-recite-current { color: #76e3b4; }
+  .mushaf-word.tartil-review-word:not(.mushaf-word-missed) {
+    text-decoration: underline solid currentColor 1.5px;
+    text-underline-offset: .32em;
+  }
   .mushaf-word.tartil-uncertain, .mushaf-word.tartil-extra {
     text-decoration: underline dotted #af6b12;
     text-underline-offset: .32em;

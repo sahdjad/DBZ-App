@@ -6,9 +6,13 @@ Tartil ist eine Übungshilfe von DBZ. Der lokale Lautvergleich nutzt das quellof
 
 1. `client/src/lib/asr/liveSpeech.js` öffnet den AudioContext beim Tippen. Das Mikrofon liefert über das AudioWorklet Mono-Blöcke von rund 100 ms. Der Client übergibt 16-kHz-Ton an einen Worker. Bei Rückstand bündelt er eingetroffene Blöcke in ihrer ursprünglichen Reihenfolge. Eine volle Warteschlange bricht mit Hinweis ab.
 2. `asrWorker.js` lädt die Laufzeit vom DBZ-Server und führt den Lautvergleich fortlaufend mit einem WebAssembly-Thread aus. Das Modell bleibt zwischen Übungen bereit. Jede Aufnahme hat einen eigenen Zustand. Die Ende-Meldung folgt auf die Auswertung der beim Worker eingegangenen Blöcke. Beim Stoppen kann der letzte noch unvollständige Aufnahmeblock fehlen.
-3. `client/src/lib/recitation/liveTracker.js` ordnet die Meldungen den 77.430 DBZ-Wörtern in 6.236 Ayat zu. An den Stellen 2:181, 8:6 und 13:37 sind zwei Einträge der Lautreferenz ein gedrucktes Wort. Der Text des Muṣḥaf bleibt unverändert. Bei einem Bereich innerhalb einer Sure bekommt die Erkennung die Ayat als Vorgabe. Bei mehreren Suren begrenzt die App die freie Suche auf den gewählten Bereich.
-4. Eine mehrdeutige Zuordnung hält die letzte Position. Ein Seitensprung allein erzeugt keine Fehlerkette. Das letzte erkannte Wort ist grün. Bestätigte Hinweise auf andere, zusätzliche oder ausgelassene Wörter und übersprungene Abschnitte bekommen eine eigene Markierung. Bei Abschnitten wird nur der Anfang bezeichnet. Eine unsichere Wortfolge erhält einen gesonderten Hinweis. Sie zählt nicht als bestätigter Fehler.
-5. Die Prüfung wartet auf weiteren Kontext und lässt Selbstkorrekturen zu. Die eingestellten 1.100 ms sind keine Garantie für die Reaktionszeit. Besonders eine Auslassung kann erst bei Pause oder Ende bestätigt werden. Die App speichert über `/api/recitation-sessions` Übungsdaten, darunter bis zu 60 Einträge je Hinweisliste. Die Lehrkräfte der Klasse können den Verlauf einsehen. Die Tonspur wird weder gespeichert noch versendet. Zeitmessungen der Erkennung bleiben auf dem Gerät.
+3. `client/src/lib/asr/wordVerifier.js` vergleicht die erkannten Lautgruppen mit den Formen für fortlaufende Rezitation, Einzelwörter und Pausen. Die freie Suche wählt eine Startposition. Erst eine passende Lautfolge mit erkanntem Ende schaltet ein Wort frei. Bei ungefähr 600 ms Stille oder beim Beenden prüft die App auch das letzte Wort ohne explizite Wortgrenze. Ein Positionswechsel oder Stille allein genügen dafür nicht. Die erste Zuordnung bei mehrdeutigen Versanfängen kann mehrere Sekunden dauern.
+4. Der Prüfer behält bei einem Widerspruch das erwartete Wort im Blick. „Noch einmal“ lässt das Mikrofon aktiv. Ein neuer Versuch oder die Wiederholung einer früheren Wortfolge derselben Ayah kann den Hinweis aufheben. Passende Folgewörter können einen Austausch oder eine Auslassung bestätigen. Ein einzelnes fremdes Wort darf keine entfernte Ayah aufdecken. Eine unsichere Zuordnung erhält eine separate Markierung. Verzögerung und Fehlerart hängen von der Qualität der erkannten Lautfolge und dem weiteren Kontext ab.
+5. `client/src/lib/recitation/liveTracker.js` ordnet die bestätigten Wörter den 77.430 DBZ-Wörtern in 6.236 Ayat zu. An den Stellen 2:181, 8:6 und 13:37 bilden zwei Einträge der Lautreferenz ein gedrucktes Wort. Beide Teile müssen eintreffen. Bei 37:130 fasst die Seite zwei DBZ-Wortpositionen zu einem Zeichen zusammen. Der Text des Muṣḥaf bleibt unverändert. Pausieren erhält die erwartete Stelle. „Stelle neu suchen“ hebt die Bindung ausdrücklich auf.
+6. In der Auswertung und unter **Verlauf → Zum Wiederholen** startet eine gezielte Wiederholung der betroffenen Ayah mit verdecktem Text. Der Verlauf berücksichtigt die jüngsten 200 Sitzungen. Pro Ayah wird jede Wortnummer einmal angezeigt. Eine vollständige, auswendig erkannte Einzel-Ayah ohne Hilfen und ohne verbliebene Hinweise entfernt den älteren Wiederholungsbedarf. Die historischen Sitzungen bleiben erhalten.
+7. Die App speichert über `/api/recitation-sessions` Übungsdaten, darunter bis zu 60 Einträge je Hinweisliste. Die Lehrkräfte der Klasse können den Verlauf einsehen. Die Tonspur wird weder gespeichert noch versendet. Zeitmessungen der Erkennung bleiben auf dem Gerät.
+
+**Bei Änderungen am SDK beachten** – Die aktuell festgelegte Version 2.4.0 liefert die erkannten Lautgruppen über `take.evidence()` als fortlaufendes Array. Der Worker verarbeitet und leert es nach jedem Block. Die geprüfte Referenz wird beim Laden einmal für den Wortvergleich indiziert. Bei einem Versionswechsel müssen die Ausgabeform, die Wortnummerierung, die Speichergrenzen einer langen Sitzung und der Start bei gesperrtem Cache erneut geprüft werden.
 
 ## Ressourcen und Betrieb
 
@@ -34,7 +38,22 @@ ffmpeg -loglevel error -i "$work/002102.mp3" -ar 16000 -ac 1 -t 32 -f f32le "$wo
 LIVE=1 node client/scripts/tartil-benchmark.mjs "$work/lite.onnx" "$work/start.raw"
 ```
 
-Die MP3 der Kontrollmessung hat SHA-256 `20226f326553b0dc081a3c0b53171dd255acc6110084316e949f6cb2171ff3c9`. Das Skript prüft Modell und Lautreferenz. Mit `LIVE=1` simuliert es Echtzeiteingang. Ohne diese Variable verarbeitet es die Blöcke direkt nacheinander. `firstMs` misst den bis zur ersten Zuordnung verarbeiteten Ton. `firstWallMs` misst die verstrichene Zeit ab Einspeisung. `computeMs` summiert die Auswertungszeit. Download, Mikrofon und Anzeige sind hier ausgeklammert.
+Die MP3 der Kontrollmessung hat SHA-256 `20226f326553b0dc081a3c0b53171dd255acc6110084316e949f6cb2171ff3c9`. Das Skript prüft Modell und Lautreferenz. Mit `LIVE=1` simuliert es Echtzeiteingang. Ohne diese Variable verarbeitet es die Blöcke direkt nacheinander. `firstMs` misst den bis zum ersten freigegebenen Wort verarbeiteten Ton. `suspected` zählt vorläufige Hinweise, auch wenn sie später zurückgenommen wurden. `firstWallMs` misst die verstrichene Zeit ab Einspeisung. `computeMs` summiert die Auswertungszeit. Download, Mikrofon und Anzeige sind hier ausgeklammert.
+
+## Vergleichsproben für die Wortprüfung
+
+Die folgenden Tests nutzen öffentliche Aufnahmen von Alafasy im selben Format wie oben. Für zusammengesetzte Tests erst nach 16-kHz-Mono konvertieren und anschließend die angegebenen Abschnitte verwenden. Die Audioausschnitte gehören nicht ins Repository.
+
+| Eingabe | Prüfkriterium |
+|---|---|
+| 2:135–138 nacheinander, unverändert | 75 verschiedene Wortpositionen, keine Fehlermarkierung |
+| 2:136 bis 42,96 s, dann 2:138 ab 9,80 s | Bei 2:136 bleiben. Beim Beenden ausschließlich Wort 31 als abweichend melden. Auch mit vorangestellter 2:135 prüfen. |
+| Wie oben, anschließend die ersten 9,40 s von 2:137 | Ein Hinweis an 2:136, Wort 31. In 2:137 fortsetzen. |
+| Vor 2:137 eine Pause von 650 ms und 2:136 ab 41,52 s einfügen | Der neue Anlauf hebt den vorläufigen Hinweis auf. Keine bleibende Markierung. |
+| 2:102 bei 2,90 s, 5,35 s und 14,90 s abbrechen und Stille anfügen | Nur 3, 6 und 13 vollständige Wörter zählen. |
+| 2:102 bis 8,21 s, 800 ms Pause, erneut ab 3,73 s bis 11,70 s | Wort 8 erst beim tatsächlichen Weiterlesen anzeigen, keine doppelte Zählung. |
+
+Bei zu einem Lautblock verschmolzenen oder zerstückelten Wörtern können einzelne Positionen verdeckt bleiben. Ein eingeschobenes Wort direkt vor dem richtigen Wort kann wie eine Selbstkorrektur klingen. Diese Fälle getrennt von Auslassungen und Ersetzungen auswerten.
 
 ## Abnahme auf dem iPhone 11
 
@@ -43,4 +62,4 @@ Das bestehende Capacitor-Projekt lädt die Web-App von Render. Ein reines Web-Up
 - Nach Freigabe und Veröffentlichung die Build-Kennung abgleichen. Einen Kaltstart mit Download und danach drei Starts mit geladenem Modell messen. Unter **Übung beendet → Geschwindigkeit auf diesem Gerät** die Zeit vom ersten Signal bis zur Zuordnung und den größten Rückstand ablesen.
 - Auf beiden Geräten dieselbe Stelle korrekt, dann mit einer Auslassung, einem ersetzten und einem zusätzlichen Wort rezitieren. Danach dasselbe mit einer sofortigen Selbstkorrektur testen. Sure, Ayah, Wortnummer und Art des Hinweises festhalten. Falsche Warnungen und übersehene Stellen separat zählen.
 - Mehrdeutige Anfänge, längere Pausen, Seitenwechsel, Abbruch, Mikrofonentzug, App-Wechsel, erneutes Öffnen und eine längere Übung im Stromsparmodus prüfen. Sichtbaren und verdeckten Text während derselben Aufnahme umschalten.
-- Erst nach diesen Messungen über native Beschleunigung entscheiden. Die aktuelle Änderung betrifft den gemeinsamen Web-Client und den Server. Sie enthält kein neues iOS-Modul.
+- Erst nach diesen Messungen über native Beschleunigung entscheiden. Die Wortprüfung läuft im gemeinsamen Web-Client. Sie enthält kein neues iOS-Modul.

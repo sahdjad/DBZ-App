@@ -3,15 +3,28 @@
 import { createTilawa } from '@tilawa/core/web';
 import { storage, policy } from './liveModel.js';
 
-let engine, take, runId;
+import { createWordBook, verifiedTake } from './wordVerifier.js';
+
+let engine, take, runId, book;
 let pending = Promise.resolve();
 
 async function init() {
   const progress = { model: 0, reference: 0 };
   const total = 24869045 + 8517268;
+  // Die schon vom SDK geprüfte Referenz auch ohne Cache API verwenden.
+  let referenceBytes;
+  const keepReference = (key,bytes) => {
+    if (key === 'reference/ref-v3.json') referenceBytes = bytes;
+    return bytes;
+  };
   engine = await createTilawa({
     models: 'v3', tier: 'lite', providers: ['wasm'], threads: 1,
-    telemetry: false, storage,
+    telemetry: false, recordEvidence: true,
+    storage: {
+      ...storage,
+      async get(key) { return keepReference(key,await storage.get(key)); },
+      async put(key,bytes) { await storage.put(key,keepReference(key,bytes)); },
+    },
     assetBase: self.location.origin + '/api/asr/v3/',
     wasmPaths: { wasm: self.location.origin + '/ort/ort-wasm-simd-threaded.wasm' },
     onProgress({ stage, loaded }) {
@@ -20,6 +33,8 @@ async function init() {
         total, phase: stage === 'warmup' || progress.model + progress.reference === total ? 'init' : undefined });
     },
   });
+  book = createWordBook(JSON.parse(new TextDecoder().decode(referenceBytes)));
+  referenceBytes = null;
   postMessage({ type: 'ready' });
 }
 
@@ -28,18 +43,16 @@ async function handle(msg) {
   if (msg.type === 'reset') {
     take?.dispose();
     runId = msg.runId;
-    take = msg.passage ? engine.startMemorization(msg.passage, policy) : engine.startFreeRecitation(policy);
-    take.subscribe(event => {
-      if (event.type === 'position' || event.type === 'checker') {
-        postMessage({ type: 'recitation', runId, event });
-      }
-    });
+    const session = msg.passage ? engine.startMemorization(msg.passage, policy) : engine.startFreeRecitation(policy);
+    take = verifiedTake(session,book,event => {
+      postMessage({ type: 'recitation', runId:msg.runId, event });
+    },msg.anchor);
     return;
   }
   if (msg.runId !== runId || !take) return;
   if (msg.type === 'audio') {
     const before = performance.now();
-    await take.pushAudio(msg.data, 16000);
+    await take.pushAudio(msg.data);
     const windowSec = msg.data.length / 16000;
     postMessage({ type: 'consumed', runId, windowSec, elapsed: performance.now() - before });
   } else if (msg.type === 'flush') {

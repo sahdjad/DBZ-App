@@ -1,3 +1,15 @@
+export function isCleanReview(s, index) {
+  if (!s?.complete || !s.from || s.from !== s.to || s.scope?.kind !== 'focused' ||
+      (s.scope.from && s.from !== s.scope.from) || (s.scope.to && s.to !== s.scope.to) ||
+      s.missedWords?.length || s.approximateWords?.length || s.wordIssues?.length ||
+      !s.counts?.memory || s.counts.missed || s.counts.assisted || s.counts.read ||
+      s.hints || s.ayahHints || s.peeks) return false;
+  const [surah,ayah] = s.from.split(':').map(Number);
+  if (!(index.surahAyat[surah-1] >= ayah && ayah > 0)) return false;
+  const [from,to] = index.ayahRange(surah,ayah,ayah);
+  return to - from === s.counts.memory;
+}
+
 // Pro Übung jede Ayah nur einmal zählen. Eine erfolgreiche gezielte Wiederholung
 // entfernt ältere Hinweise für diese Ayah. Die Liste ist keine Fehlerbewertung.
 export function reviewAyat(sessions, index) {
@@ -6,21 +18,17 @@ export function reviewAyat(sessions, index) {
   for (const s of sessions) {
     const seen = new Set();
     for (const id of [...(s.missedWords || []), ...(s.approximateWords || []), ...(s.wordIssues || []).map(x => x.word)]) {
-      const [surah, ayah] = id.split(':').map(Number);
+      const [surah, ayah, word] = id.split(':').map(Number);
       const key = surah + ':' + ayah;
-      if (!(index.surahAyat[surah - 1] >= ayah && ayah > 0) || seen.has(key) || resolved.has(key)) continue;
+      if (!(index.surahAyat[surah - 1] >= ayah && ayah > 0) || resolved.has(key)) continue;
+      const row = counts.get(key) || {key,surah,ayah,count:0,words:new Set()};
+      if (!seen.has(key)) row.count++;
       seen.add(key);
-      const count = (counts.get(key)?.count || 0) + 1;
-      counts.set(key, {key, surah, ayah, count});
+      const [from,to] = index.ayahRange(surah,ayah,ayah);
+      if (Number.isInteger(word) && word>0 && word<=to-from) row.words.add(word);
+      counts.set(key,row);
     }
-    if (s.complete && s.scope?.kind === 'focused' && s.from === s.to &&
-        !s.approximateWords?.length && !s.wordIssues?.length && s.counts.memory > 0 && !s.counts.missed && !s.counts.assisted && !s.counts.read && !s.hints && !s.ayahHints && !s.peeks) {
-      const [n,a] = (s.from || '').split(':').map(Number);
-      if (index.surahAyat[n - 1] >= a && a > 0) {
-        const [from,to] = index.ayahRange(n,a,a);
-        if (to - from === s.counts.memory) resolved.add(s.from);
-      }
-    }
+    if (isCleanReview(s,index)) resolved.add(s.from);
   }
-  return [...counts.values()].sort((a,b) => b.count - a.count);
+  return [...counts.values()].map(row=>({...row,words:[...row.words].sort((a,b)=>a-b)})).sort((a,b) => b.count - a.count);
 }
