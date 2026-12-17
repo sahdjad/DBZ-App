@@ -1,3 +1,4 @@
+import { issueLabels } from '../lib/recitation/liveTracker.js';
 // Liste gespeicherter KI-Übungen („Auswendig rezitieren") -- für die Person
 // selbst (Verlauf im Auswendig-Tab) und für Lehrkräfte (Lernstand, Hifz.jsx).
 // Nur Zahlen/Stellen, nie Audio; keine Bewertung.
@@ -32,6 +33,17 @@ export function RecitationSessionList({ sessions, surahName, showName = false })
             <span>{fmtDuration(s.activeSec || 0)}</span>
             {s.complete && <span className="inline-flex items-center gap-0.5 text-status-present"><Check size={12} /> fertig</span>}
           </div>
+          {(s.wordIssues?.length > 0 || s.approximateWords?.length > 0) && <details className="text-footnote text-sage mt-1">
+            <summary className="cursor-pointer py-2">Hinweise zum Wiederholen</summary>
+            {s.wordIssues?.map(({ word, kind }) => {
+              const [surah, ayah, pos] = word.split(':');
+              return <p key={word}>{issueLabels[kind]} · {surahName(Number(surah))} {ayah} · Wort {pos}</p>;
+            })}
+            {s.approximateWords?.map(word => {
+              const [surah, ayah, pos] = word.split(':');
+              return <p key={word}>Unsicher · {surahName(Number(surah))} {ayah} · Wort {pos}</p>;
+            })}
+          </details>}
         </li>
       ))}
     </ul>

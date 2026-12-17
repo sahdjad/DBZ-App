@@ -63,8 +63,11 @@ function useFit(ref, { layout, reserve, measure, framed, key }) {
       setFit((f) => (f && Math.abs(f.fs - fs) < 0.05 && f.em === em && Math.abs(f.slot - slot) < 0.01 ? f : { fs, em, slot }));
     };
     run();
+    const scroll = ref.current?.closest('[data-tartil] [data-testid="mushaf-scroll"]');
+    const observer = scroll && typeof ResizeObserver !== 'undefined' ? new ResizeObserver(run) : null;
+    observer?.observe(scroll);
     window.addEventListener('resize', run);
-    return () => window.removeEventListener('resize', run);
+    return () => { observer?.disconnect(); window.removeEventListener('resize', run); };
   }, [layout, reserve, measure, framed, key]); // eslint-disable-line react-hooks/exhaustive-deps
   return fit;
 }

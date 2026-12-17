@@ -2793,6 +2793,7 @@ test('KI-Rezitation: Übungsverlauf speichern (nur Zahlen), eigene + Lehrkraft d
     id: 'rs_testabcdef12', startedAt: '2026-10-20T10:00:00.000Z', endedAt: '2026-10-20T10:05:00.000Z',
     activeSec: 280, hiddenSec: 200, visibleSec: 80, scope: { kind: 'free' }, from: '67:1', to: '67:4', pages: [562],
     counts: { memory: 39, read: 6, assisted: 1, missed: 1 }, hints: 1, ayahHints: 0, peeks: 0, relocations: 0, suspected: 1,
+    wordIssues: [{ word:'67:1:8', kind:'wrong_word', audio:'verwerfen' }, {word:'67:1:9',kind:'unzulässig'}, null],
     approximateWords: ['67:2:1', 'invalid'], missedWords: ['67:1:8', '<script>'], complete: false, audio: 'darf nicht gespeichert werden',
   };
   assert.equal((await student('POST', '/recitation-sessions', body)).status, 200);
@@ -2802,6 +2803,7 @@ test('KI-Rezitation: Übungsverlauf speichern (nur Zahlen), eigene + Lehrkraft d
   const s = mine.data.sessions.filter((x) => x.id === body.id);
   assert.equal(s.length, 1);
   assert.equal(s[0].counts.memory, 45);
+  assert.deepEqual(s[0].wordIssues, [{word:'67:1:8',kind:'wrong_word'}]);
   assert.deepEqual(s[0].approximateWords, ['67:2:1']);
   assert.deepEqual(s[0].missedWords, ['67:1:8']); // Ungültiges verworfen
   assert.equal(s[0].audio, undefined); // Nur erlaubte Felder

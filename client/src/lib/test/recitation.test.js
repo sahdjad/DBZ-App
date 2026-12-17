@@ -2,7 +2,7 @@
 // Sitzung für „Text versteckt"/„Text sichtbar").
 //
 // fixtures/asr-transcripts.json: ECHTE, unveränderte Ergebnisse der On-Device-
-// Erkennung dieser App (NVIDIA FastConformer, lib/asr/streamingCtc.js) auf
+// früheren Erkennung dieser App (NVIDIA FastConformer, lib/asr/streamingCtc.js) auf
 // öffentlichen Testaufnahmen (Tilawa-Testkorpus, github.com/yazinsai/tilawa,
 // MIT) -- inklusive aller Erkennungsfehler (z. B. „المصدر" als Störwort).
 import test from 'node:test';

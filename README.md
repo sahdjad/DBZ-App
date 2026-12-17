@@ -61,7 +61,7 @@ client/
 
 ## Voraussetzungen
 
-- Node.js **>= 18** (getestet mit Node 22)
+- Node.js **>= 20.12** für den Frontend-Build mit Tartil (CI mit Node 22)
 - npm
 
 ## Installation & lokale Entwicklung
@@ -151,22 +151,15 @@ Passwort für alle: `demo1234` (änderbar über die Umgebungsvariable `DEMO_PASS
 
 ## Qur'an-Spracherkennung (Auswendig-Modus)
 
-Standard ist ein NVIDIA-FastConformer-Modell, speziell für den Qur'an
-feinjustiert (aus dem MIT-Projekt [Tilawa](https://github.com/yazinsai/tilawa),
-Modell unter NVIDIA CC-BY-4.0). Es läuft vollständig auf dem Gerät
-(onnxruntime-web im Web Worker) – kostenlos, ohne dass Audio das Gerät
-verlässt. Der Server lädt das Modell (~85 MB) beim ersten Abruf einmal von der
-offiziellen Release, prüft die SHA-256-Prüfsumme und liefert es dann selbst aus
-(`/api/asr/model`); Handys speichern es danach dauerhaft. Die frühere
-Browser-Spracherkennung ist entfernt (zu ungenau).
+Tartil vergleicht die Rezitation fortlaufend mit der Lautfolge im Qur'an.
+Die Verarbeitung läuft im Web Worker auf dem Gerät. Die App lädt einmalig
+rund 47 MB einschließlich Lautreferenz und Rechenbibliothek. Die Stimme bleibt
+auf dem Gerät. Die Übung speichert Zahlen, Stellen und Arten von Abweichungen.
 
-Der Wortabgleich (`client/src/lib/hifzEngine.js`) gleicht typische
-Erkennungs-/Aussprachevarianten an (ص/س, ط/ت, ض/د, ظ/ذ, ق/ك, ح/ه, gedehnte
-Laute, zusammengezogene Wörter) und findet nach unklaren Stellen wieder
-Anschluss; dabei übersprungene Wörter werden rot als „ausgelassen" markiert,
-nie als rezitiert. Gemessen an 70+ echten, teils nicht professionellen
-Aufnahmen aus dem Tilawa-Testkorpus stieg die Trefferquote so deutlich, ohne
-zusätzliche falsch aufgedeckte Wörter.
+Die Ansicht hält bei mehrdeutigen Versen die bisherige Position. Grün zeigt
+das zuletzt erkannte Wort. Ein vorläufiger Hinweis kann nach weiteren Wörtern
+verschwinden. Rot weist auf eine mögliche Abweichung hin. Ein unsicherer
+Abgleich wird separat angezeigt. [Technik, Quellen und Testablauf](docs/TARTIL.md)
 
 ### Vollbild-Leser (Lesen + Auswendig)
 
@@ -209,22 +202,20 @@ nie mit Ersatzschrift; bei Fehlern gibt es „Erneut versuchen".
 - **Eine Sitzung, zwei Anzeigen:** „Text versteckt" (erkannte Wörter werden
   aufgedeckt) und „Text sichtbar" (die App folgt der Rezitation). Das
   Augen-Symbol wechselt jederzeit, ohne Mikrofon-Neustart und ohne Stand zu
-  verlieren (`client/src/lib/recitation/tracker.js`).
-- **Frei oder gezielt:** Ohne Auswahl einfach losrezitieren – die App sucht die
-  Stelle im ganzen Qur'an (`lib/recitation/locator.js`, Index
-  `client/public/quran/index-v2.json`, gebaut mit
-  `scripts/build-quran-index.mjs` aus dem Tanzil-Text; Seitengrenzen wie die
-  Muṣḥaf-Seiten). Mehrdeutige Stellen
-  (z. B. wiederholte Ayat) werden nicht geraten, sondern zur Auswahl angeboten.
-  Gezielt: Sure/Ayat, Seiten oder Juzʼ.
+  verlieren (`client/src/lib/recitation/liveTracker.js`).
+- **Frei oder gezielt** üben mit einer selbst gewählten Stelle im gesamten
+  Qur'an oder mit einer Auswahl nach Sure, Ayat, Seiten oder Juzʼ.
+  Der lokale Lautvergleich liefert Positionen, die der DBZ-Index
+  (`client/public/quran/index-v2.json`) dem gedruckten Text zuordnet.
+  Bei mehreren passenden Stellen hilft Weiterlesen.
 - **Über Seiten- und Surengrenzen:** Die Seite blättert mit; wer selbst
-  blättert, kommt mit „Zurück zur Rezitation" (oder Esc) zurück.
+  blättert, kommt mit „Zurück zur Rezitation" zurück.
 - **Übungsverläufe:** Nur Zahlen/Stellen (nie Audio) werden gespeichert
   (`/api/recitation-sessions`), sichtbar für die Person und die Lehrkräfte
   ihrer Klasse (Lernstand → KI-Übungen). Hilfen und Mitlesen zählen nie als
   „auswendig". Keine Bewertung von Aussprache oder Tadschwid.
-- Tests: `client/src/lib/test/recitation.test.js` nutzt echte Ergebnisse der
-  Erkennung auf öffentlichen Testaufnahmen.
+- `client/src/lib/test/liveTracker.test.js` prüft die Live-Zuordnung.
+  `recitation.test.js` enthält Vergleichstests des bisherigen Textverfahrens.
 
 ## Rollen, Postfächer & Organisation
 

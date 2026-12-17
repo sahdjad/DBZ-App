@@ -34,10 +34,8 @@ self.addEventListener('message', (event) => {
 });
 
 self.addEventListener('activate', (event) => {
-  // dbz-asr-v1: einmalig geladenes Spracherkennungs-Modell (~85 MB, siehe
-  // client/src/lib/asr/asrWorker.js) -- darf bei App-Updates NICHT gelöscht
-  // werden, sonst müsste es jedes Mal neu heruntergeladen werden.
-  const keep = [CACHE, DATA, 'dbz-asr-v1'];
+  // Unveränderliches lokales Modell und Lautreferenz über Updates erhalten.
+  const keep = [CACHE, DATA, 'dbz-asr-live-v3'];
   event.waitUntil(
     caches.keys().then((keys) => Promise.all(keys.filter((k) => !keep.includes(k)).map((k) => caches.delete(k)))).then(() => self.clients.claim()),
   );

@@ -1,12 +1,5 @@
-// Modell-Dateien für die On-Device-Qur'an-Spracherkennung (NVIDIA
-// FastConformer, Qur'an-Feinabstimmung aus dem MIT-Projekt Tilawa,
-// github.com/yazinsai/tilawa; Modell unter NVIDIA CC-BY-4.0).
-//
-// Der Server lädt die Dateien beim ersten Abruf EINMAL von der offiziellen
-// Release, prüft die SHA-256-Prüfsumme (Schutz vor manipulierten/defekten
-// Downloads) und liefert sie danach selbst aus -- mit langer Cache-Dauer,
-// damit Handys sie nur einmal laden. Die Erkennung selbst läuft vollständig
-// im Browser des Geräts; es wird nie Audio an den Server geschickt.
+// Geprüfte Modell-Dateien für die lokale Rezitation. Ältere Clients
+// können während eines Updates noch die bisherigen Dateien anfordern.
 import crypto from 'crypto';
 import fs from 'fs';
 import os from 'os';
@@ -14,6 +7,12 @@ import path from 'path';
 
 const RELEASE = 'https://github.com/yazinsai/tilawa/releases/download/v0.2.0';
 export const ASR_FILES = {
+  live: {
+    release: 'https://github.com/yazinsai/tilawa/releases/download/models-v3',
+    name: 'tilawa-v3-lite-c16-l256-int8-1.onnx', size: 24869045,
+    sha256: '532f6195f75e4801ce4f99797de891debc5dc6bde27d9cfc4d9a8ab87409533a',
+    type: 'application/octet-stream',
+  },
   model: { name: 'fastconformer_full_mixed.onnx', size: 88307366, sha256: '4767182cd92975869f81a7e32700b14ca2b04e8dc97a15ff220a8697f4639488', type: 'application/octet-stream' },
   vocab: { name: 'vocab.json', size: 21062, sha256: 'c55877f3bff8bc3aaefc160e8c2fb88cb349088d092513d40210ccfe535e671b', type: 'application/json' },
 };
@@ -30,7 +29,7 @@ function sha256File(file) {
 
 async function download(def, target, fetchImpl) {
   const tmp = `${target}.${process.pid}.part`;
-  const res = await fetchImpl(`${RELEASE}/${def.name}`, { redirect: 'follow' });
+  const res = await fetchImpl(`${def.release || RELEASE}/${def.name}`, { redirect: 'follow' });
   if (!res.ok || !res.body) throw new Error(`Download ${def.name} fehlgeschlagen (${res.status})`);
   const out = fs.createWriteStream(tmp);
   const reader = res.body.getReader();
