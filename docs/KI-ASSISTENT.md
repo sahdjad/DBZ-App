@@ -27,7 +27,7 @@ wird erweitert, nicht neu gebaut.
 | Benachrichtigungen | `notify()` mit Push (ohne Inhalte heikler Einträge) | `server/domain.js`, `server/webpush.js` | Rückmeldung an Antragsteller und Genehmiger |
 | Sicherung | täglich und vor Massenänderungen (`safeguard`) | `server/backup.js` | vor jeder Sammeländerung durch den Assistenten |
 | Qur'an-Quelle | Text Tanzil Uthmani + Übersetzung Bubenheim über AlQuran Cloud, Muṣḥaf-Daten QPC 1421H | `server/providers/quranProvider.js` | Verse kommen **nur** von hier, nie vom Modell |
-| Sprache | NVIDIA FastConformer **nur für Qur'an-Rezitation (Arabisch)**, läuft auf dem Gerät | `client/src/lib/asr/` | für deutsche Befehle **nicht** geeignet |
+| Sprache | Lokaler Lautvergleich **nur für Qur'an-Rezitation (Arabisch)**, läuft auf dem Gerät | `client/src/lib/asr/` | für deutsche Befehle **nicht** geeignet |
 | Sprachmodell (LLM) | **keines** vorhanden | – | muss neu angebunden werden (siehe Entscheidungen) |
 | E-Mail | Anbieter-Schnittstelle vorbereitet, noch nicht eingerichtet | `server/providers/emailProvider.js` | später für Elternbriefe |
 

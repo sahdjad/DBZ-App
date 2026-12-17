@@ -3,6 +3,7 @@
 // Sicherheit: Jede sensible Route prüft serverseitig Rolle UND Scope
 // (Klasse/Besitz). Siehe server/rbac.js und docs/SECURITY_PRIVACY.md.
 
+import { fileURLToPath } from 'node:url';
 import express from 'express';
 import multer from 'multer';
 import path from 'path';
@@ -4210,10 +4211,20 @@ router.get('/quran/reciters', requireAuth, (_req, res) => res.json({ reciters: R
 // On-Device-Spracherkennung (Auswendig-Modus): Modell + Wortschatz. Nur für
 // angemeldete Nutzer (Bandbreite), mit sehr langer Cache-Dauer -- der Inhalt
 // ist über die feste Prüfsumme unveränderlich.
-router.get('/asr/:file(model|vocab)', requireAuth, async (req, res) => {
-  const def = ASR_FILES[req.params.file];
+router.get('/asr/:file(model|vocab)', requireAuth, (req, res) => serveAsr(req.params.file, res));
+router.get('/asr/v3/models/tilawa-v3-lite-c16-l256-int8/1/model.onnx', requireAuth, (_req, res) => serveAsr('live', res));
+router.get('/asr/v3/reference/ref-v3.json', requireAuth, (_req, res, next) => {
+  const built = new URL('../client/dist/ort/ref-v3.json', import.meta.url);
+  const source = new URL('../client/node_modules/@tilawa/core/assets/ref-v3.json', import.meta.url);
+  res.sendFile(fileURLToPath(fs.existsSync(built) ? built : source), { maxAge: '1y', immutable: true }, err => {
+    if (err) next(err);
+  });
+});
+
+async function serveAsr(key, res) {
+  const def = ASR_FILES[key];
   try {
-    const file = await ensureAsrFile(req.params.file);
+    const file = await ensureAsrFile(key);
     res.setHeader('Cache-Control', 'private, max-age=31536000, immutable');
     res.setHeader('ETag', `"${def.sha256}"`);
     res.type(def.type);
@@ -4222,7 +4233,7 @@ router.get('/asr/:file(model|vocab)', requireAuth, async (req, res) => {
     console.error('[asr]', err.message);
     res.status(503).json({ error: 'Das Spracherkennungs-Modell ist gerade nicht verfügbar. Bitte später erneut versuchen.' });
   }
-});
+}
 
 // Ayah-für-Ayah-Audio (Rezitatoren ohne Sure-Zeitmarken). Der Client spielt die
 // Ayah-Dateien nacheinander ab und hebt die laufende Ayah hervor.
@@ -4643,6 +4654,10 @@ function cleanRecitationSession(body) {
     peeks: intIn(b.peeks, 100000),
     relocations: intIn(b.relocations, 100000),
     suspected: intIn(b.suspected, 100000),
+    wordIssues: Array.isArray(b.wordIssues) ? b.wordIssues.slice(0, 60)
+      .filter(x => typeof x?.word === 'string' && WORD_KEY.test(x.word)
+        && ['wrong_word', 'omitted_word', 'added_word', 'skipped_passage'].includes(x.kind))
+      .map(({ word, kind }) => ({ word, kind })) : [],
     approximateWords: Array.isArray(b.approximateWords) ? b.approximateWords.filter(x => typeof x === 'string' && WORD_KEY.test(x)).slice(0, 60) : [],
     missedWords: Array.isArray(b.missedWords) ? b.missedWords.filter((x) => typeof x === 'string' && WORD_KEY.test(x)).slice(0, 60) : [],
     complete: b.complete === true,

@@ -19,36 +19,19 @@
 import { HifzEngine, normalize, matchesWord } from '../hifzEngine.js';
 import { locate, previewLocation } from './locator.js';
 
+import { RecitationRecord, KIND } from './record.js';
+export { KIND };
+
 const WINDOW_BACK = 30; // Wörter vor der Position (Wiederholungen erkennen)
 const WINDOW_AHEAD = 480;
 const REBUILD_MARGIN = 100;
 const SEARCH_BUFFER = 24;
 const LOST_TOKENS = 5; // so viele unpassende Wörter -> woanders suchen
 const NEAR_AHEAD = 40; // Anschluss so weit voraus = Lücke, kein Sprung
-const MAX_MISSED_LIST = 60;
 
-export const KIND = Object.freeze({
-  MEMORY: 'memory', // bei verstecktem Text erkannt (ohne Hilfe)
-  READ: 'read', // bei sichtbarem Text erkannt (mitgelesen)
-  ASSISTED: 'assisted', // nach einer Hilfe erkannt
-  MISSED: 'missed', // ausgelassen (nicht rezitiert)
-});
-
-export class RecitationTracker {
-  /**
-   * @param index  buildQuranIndex(...)
-   * @param opts   { scope: { kind: 'free' } | { kind: 'focused', from, to, label }, reading: bool }
-   */
-  constructor(index, { scope = { kind: 'free' }, reading = false } = {}) {
-    this.index = index;
-    this.scope = scope;
-    this.range = scope.kind === 'focused' ? [scope.from, scope.to] : [0, index.total];
-    this.reading = !!reading; // Text gerade sichtbar (Anzeige „sichtbar" oder „Seite kurz zeigen")
-    this.gaps = new Set();
-    this.approximate = new Set();
-    this.marks = new Map(); // g -> KIND
-    this.hints = new Set(); // g: per Hilfe aufgedeckt
-    this.version = 0;
+export class RecitationTracker extends RecitationRecord {
+  constructor(index, options) {
+    super(index, options);
     this.seen = new Set();
     this.heard = []; // Suchpuffer (normalisierte Wörter)
     this.lost = [];
@@ -58,15 +41,9 @@ export class RecitationTracker {
     this.win = null; // [from, to)
     this.firstG = null;
     this.lastG = null;
-    this.stats = { hints: 0, ayahHints: 0, peeks: 0, relocations: 0, suspected: 0, segments: 0 };
-    if (scope.kind === 'focused') this._lock(this.range[0], 'start');
+    if (this.scope.kind === 'focused') this._lock(this.range[0], 'start');
     else { this.phase = 'searching'; this.cursor = null; }
   }
-
-  // ---- Anzeige ----------------------------------------------------------
-  /** Text sichtbar (Anzeige „sichtbar" oder kurz aufgedeckt)? Nur Zählweise. */
-  setReading(on) { this.reading = !!on; }
-  notePeek() { this.stats.peeks++; this._bump(); }
 
   // ---- Erkennung --------------------------------------------------------
   /** Endgültiges Segment der Spracherkennung (nicht überlappend, ID eindeutig). */
@@ -222,37 +199,6 @@ export class RecitationTracker {
     return true;
   }
 
-  // ---- Hilfen -----------------------------------------------------------
-  /** Nächstes Wort aufdecken (zählt nicht als rezitiert). */
-  hintNext() {
-    if (this.phase !== 'tracking') return;
-    const g = this._nextOpen();
-    if (g == null || this.hints.has(g)) return;
-    this.hints.add(g);
-    this.engine.hints.add(g - this.win[0]);
-    this.stats.hints++;
-    this._bump();
-  }
-
-  /** Aktuelle Ayah aufdecken (zählt nicht als rezitiert). */
-  hintAyah() {
-    if (this.phase !== 'tracking') return;
-    const g0 = this._nextOpen();
-    if (g0 == null) return;
-    const ix = this.index;
-    const [a, b] = ix.ayahRange(ix.surah[g0], ix.ayah[g0], ix.ayah[g0]);
-    for (let g = Math.max(a, g0); g < b; g++) {
-      this.hints.add(g);
-      if (g >= this.win[0] && g < this.win[1]) this.engine.hints.add(g - this.win[0]);
-    }
-    this.stats.ayahHints++;
-    this._bump();
-  }
-
-  _nextOpen() {
-    return this.cursor != null && this.cursor < this.range[1] ? this.cursor : null;
-  }
-
   dismissMismatch() {
     if (!this.engine || !this.mismatch) return;
     const s = this.engine.dismissMismatch();
@@ -282,48 +228,4 @@ export class RecitationTracker {
     this._bump();
   }
 
-  // ---- Stand ------------------------------------------------------------
-  _mark(g, kind) {
-    const prev = this.marks.get(g);
-    // Einmal ausgelassen bleibt sichtbar ausgelassen, außer es wird später tatsächlich rezitiert.
-    if (prev && prev !== KIND.MISSED) return;
-    this.marks.set(g, kind);
-    if (kind === KIND.MISSED) this.gaps.add(g); else this.gaps.delete(g);
-    if (this.firstG == null || g < this.firstG) this.firstG = g;
-    if (this.lastG == null || g > this.lastG) this.lastG = g;
-  }
-
-  _bump() { this.version++; }
-
-  counts() {
-    const c = { memory: 0, read: 0, assisted: 0, missed: 0 };
-    for (const k of this.marks.values()) c[k]++;
-    return c;
-  }
-
-  /** Zusammenfassung zum Speichern (nur Zahlen/Stellen, nie Audio). */
-  summary() {
-    const ix = this.index;
-    const missed = [];
-    for (const [g, k] of this.marks) if (k === KIND.MISSED && missed.length < MAX_MISSED_LIST) missed.push(ix.id(g));
-    const pages = new Set();
-    for (const g of this.marks.keys()) pages.add(ix.pageOf(g));
-    return {
-      scope: this.scope.kind === 'focused'
-        ? { kind: 'focused', label: this.scope.label || null, from: ix.verseKey(this.range[0]), to: ix.verseKey(Math.max(this.range[0], this.range[1] - 1)) }
-        : { kind: 'free' },
-      from: this.firstG == null ? null : ix.verseKey(this.firstG),
-      to: this.lastG == null ? null : ix.verseKey(this.lastG),
-      pages: [...pages].sort((a, b) => a - b).slice(0, 60),
-      counts: this.counts(),
-      hints: this.stats.hints,
-      ayahHints: this.stats.ayahHints,
-      peeks: this.stats.peeks,
-      relocations: this.stats.relocations,
-      suspected: this.stats.suspected,
-      missedWords: missed,
-      approximateWords: Array.from(this.approximate).slice(0, MAX_MISSED_LIST).map(g => ix.id(g)),
-      complete: this.phase === 'complete',
-    };
-  }
 }

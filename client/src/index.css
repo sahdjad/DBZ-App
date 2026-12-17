@@ -393,10 +393,23 @@ html {
     visibility: hidden;
     user-select: none;
   }
-  /* KI-Rezitation, Text sichtbar: aktuelles Wort nur dezent hinterlegt (der
-     Text bleibt voll lesbar, keine kräftige Farbe über dem Arabischen). */
-  .mushaf-word.is-recite-current { background: rgba(21, 101, 63, 0.12); }
-  .dark .mushaf-word.is-recite-current { background: rgba(74, 170, 116, 0.18); }
+  /* Die Schrift behält im Muṣḥaf ihre feste Breite, auch bei einer Korrektur. */
+  .mushaf-word.tartil-word {
+    transition: color .24s ease, opacity .18s ease;
+  }
+  @starting-style { .mushaf-word.tartil-word { opacity: 0; } }
+  .mushaf-word.is-recite-current { color: #008154; }
+  .dark .mushaf-word.is-recite-current { color: #76e3b4; }
+  .mushaf-word.tartil-uncertain, .mushaf-word.tartil-extra {
+    text-decoration: underline dotted #af6b12;
+    text-underline-offset: .32em;
+    text-decoration-thickness: 1.5px;
+  }
+  .mushaf-word.tartil-extra { text-decoration-color: rgb(var(--c-absent)); }
+  .mushaf-word.tartil-verse { opacity: .46; }
+  @media (prefers-reduced-motion: reduce) {
+    .mushaf-word.tartil-word { transition: none; }
+  }
   .mushaf-end { color: rgb(var(--c-mint)); } /* Ayah-Nummer im Endzeichen */
   /* ---- Vollbild-Leser (components/mushaf/) --------------------------------
      Wie in gängigen Qur'an-Apps: die Seite füllt den Bildschirm auf ruhigem
@@ -961,6 +974,18 @@ body {
 @media (prefers-reduced-motion: reduce) { .tartil-mic { transition:none } }
 
 /* Tartil – die Leseansicht behält ihre eigene Seitennavigation. */
+/* Beim Rezitieren bleibt die erste und letzte Zeile vollständig sichtbar.
+   Die Leisten dürfen ausblenden, ohne den Satzspiegel zu verschieben. */
+.mushaf-immersive[data-tartil] > .mushaf-bar { position: relative; flex-shrink: 0; }
+.mushaf-immersive[data-tartil] > .mushaf-bar.top-0 { order: -1; }
+.mushaf-immersive[data-tartil]:not(.is-framed) .mushaf-margin { display: none; }
+.mushaf-immersive[data-tartil] .mushaf-line:has(.mushaf-word-hidden) {
+  border-bottom: .5px solid rgba(54, 91, 67, .065);
+  padding-bottom: .18em;
+}
+.dark .mushaf-immersive[data-tartil] .mushaf-line:has(.mushaf-word-hidden) {
+  border-color: rgba(167, 224, 192, .09);
+}
 .mushaf-bar.tartil-floating {
   background: none;
   box-shadow: none;

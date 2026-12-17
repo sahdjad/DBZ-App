@@ -588,12 +588,12 @@ export default function MushafShell({
     );
   };
   const info = index ? index.pageInfo(page) : null;
-  const pageProps = { index, surahName, prefs, forceTextLayout, renderWord, version, framed, reserve: framed ? RESERVE_FRAMED : RESERVE };
+  const pageProps = { index, surahName, prefs, forceTextLayout, renderWord, version, framed, reserve: floatingControls && !framed ? 16 : framed ? RESERVE_FRAMED : RESERVE };
   const pageView = (p, side) => (cachedPage(p) ? <MushafPage data={cachedPage(p)} side={side} {...pageProps} /> : placeholder(p, true));
   const shown = unitPages(unit, spread);
 
   return createPortal(
-    <div className={`mushaf-immersive fixed inset-0 z-[70] flex flex-col ${framed ? 'is-framed' : ''}`} role="dialog" aria-modal="true" aria-label="Mushaf">
+    <div data-tartil={floatingControls || undefined} className={`mushaf-immersive fixed inset-0 z-[70] flex flex-col ${framed ? 'is-framed' : ''}`} role="dialog" aria-modal="true" aria-label="Mushaf">
       <div
         ref={scrollRef}
         onScroll={onScroll}
@@ -603,7 +603,7 @@ export default function MushafShell({
         onPointerCancel={onPointerCancel}
         onContextMenu={onContextMenu}
         className="flex-1 overflow-y-auto overflow-x-hidden overscroll-contain select-none"
-        style={{ touchAction: 'pan-y pinch-zoom', overscrollBehaviorX: 'none', paddingTop: 'env(safe-area-inset-top)', paddingBottom: 'env(safe-area-inset-bottom)' }}
+        style={{ touchAction: 'pan-y pinch-zoom', overscrollBehaviorX: 'none', paddingTop: floatingControls ? 0 : 'env(safe-area-inset-top)', paddingBottom: floatingControls ? 0 : 'env(safe-area-inset-bottom)' }}
         data-testid="mushaf-scroll"
       >
         {vertical ? (

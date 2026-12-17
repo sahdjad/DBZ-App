@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { NvidiaSpeech } from '../asr/nvidiaSpeech.js';
+import { LiveSpeech } from '../asr/liveSpeech.js';
 import { StreamingTranscriber } from '../asr/streamingCtc.js';
 import { sendSession, retrySessions } from '../recitation/outbox.js';
 
@@ -14,7 +14,7 @@ test('Fehler im AudioWorklet gibt das Mikrofon frei', async () => {
     audioWorklet = { addModule: async () => { throw Error('Modulfehler'); } };
     async close() {}
   };
-  const n = new NvidiaSpeech();
+  const n = new LiveSpeech();
   Object.defineProperty(n, 'supported', { value: true });
   n.ready = true;
   await n.start('a');
@@ -28,7 +28,7 @@ test('Verspätete Endergebnisse behalten Sitzung und Sichtbarkeit der Aufnahme',
     terminate() {}
   };
   const segments = [];
-  const n = new NvidiaSpeech({ onSegment: s => segments.push(s) });
+  const n = new LiveSpeech({ onRecitation: s => segments.push(s) });
   const ready = n.preload();
   const emit = data => n.worker.onmessage({ data });
   emit({ type: 'ready' });
@@ -36,11 +36,14 @@ test('Verspätete Endergebnisse behalten Sitzung und Sichtbarkeit der Aufnahme',
   n.session = 'a';
   n.runId = 3;
   n.audio = { node: {port:{}}, stream: { getTracks: () => [] } };
-  n.modes = [{at:0,reading:true},{at:100,reading:false}];
+  n.previousPosition = 0;
+  n.modes = [{at:0,reading:true},{at:1600,reading:false}];
   const end = n.stop();
   assert.equal(n.worker.last.type, 'flush');
-  emit({type:'commit',runId:2,text:'alt'});
-  emit({type:'commit',runId:3,words:[{text:'رب',startAbs:20,endAbs:80},{text:'العالمين',startAbs:120,endAbs:160}]});
+  const position = (runId, timeMs) => emit({ type: 'recitation', runId, event: { type:'position', state:'locked', timeMs } });
+  position(2, 300);
+  position(3, 100);
+  position(3, 160);
   emit({type:'flushed',runId:3});
   await end;
   assert.equal(n.session,null);
@@ -91,7 +94,7 @@ test('Audio-Rückstand wird in Reihenfolge gebündelt und vor dem Stoppen geleer
   globalThis.Worker = class {
     postMessage(m) { calls.push(m.type === 'audio' ? Array.from(m.data) : m.type); }
   };
-  const n = new NvidiaSpeech();
+  const n = new LiveSpeech();
   const ready = n.preload();
   const emit = data => n.worker.onmessage({ data });
   emit({type:'ready'});

@@ -13,6 +13,14 @@ function copyOrtWasm() {
     const dir = fileURLToPath(new URL('./public/ort/', import.meta.url));
     mkdirSync(dir, { recursive: true });
     copyFileSync(from, `${dir}ort-wasm-simd-threaded.wasm`);
+    const sdk = fileURLToPath(new URL('./node_modules/@tilawa/core/', import.meta.url));
+    copyFileSync(join(sdk, 'assets/ref-v3.json'), join(dir, 'ref-v3.json'));
+    const notices = ['LICENSE', 'NOTICE.md'].map(name => readFileSync(join(sdk, name), 'utf8'));
+    writeFileSync(join(dir, 'quellen.txt'), [
+      'Tilawa v3 Lite, unverändert · yazinsai · https://github.com/yazinsai/tilawa/releases/tag/models-v3',
+      'CC BY 4.0 · https://creativecommons.org/licenses/by/4.0/ · inkl. tlog von Tarteel (CC BY 4.0)',
+      'Qur’an-Referenz · Tanzil · https://tanzil.net', ...notices,
+    ].join('\n\n'));
   };
   return { name: 'dbz-copy-ort-wasm', config: copy };
 }
@@ -52,6 +60,8 @@ function versionFile() {
 export default defineConfig({
   plugins: [copyOrtWasm(), copyPdfjsAssets(), react(), versionFile()],
   define: { __BUILD_ID__: JSON.stringify(BUILD_ID) },
+  // Der Worker verwendet nur WASM. Keine GPU-Laufzeit oder externen Skripte laden.
+  resolve: { alias: { 'onnxruntime-web/all': 'onnxruntime-web/wasm' } },
   worker: { format: 'es' },
   server: {
     port: 5173,

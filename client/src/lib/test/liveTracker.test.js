@@ -1,0 +1,141 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import { buildQuranIndex } from '../recitation/quranIndex.js';
+import { LiveTracker, wordIndex } from '../recitation/liveTracker.js';
+import { reviewAyat } from '../recitation/review.js';
+import { KIND } from '../recitation/record.js';
+
+const ix = buildQuranIndex(JSON.parse(fs.readFileSync(new URL('../../../public/quran/index-v2.json', import.meta.url))));
+const at = word => ix.wordOf(2, 102, word);
+const ref = word => ({ surah: 2, ayah: 102, word });
+const position = (word, start = 1, confidence = 1, per = 0) => ({
+  type: 'position', state: 'locked', observed: [{ word: ref(word), span: { start: ref(start), end: ref(word) }, confidence, per }],
+});
+const check = (state, errorClass = 'wrong_word', word = 4) => ({
+  type: 'checker', id: 'check' + word, location: ref(word), state, errorClass,
+});
+const send = (tr, event, runId = 1, reading = false) => tr.accept({ runId, event, reading });
+
+test('Lautreferenz deckt alle 6236 Ayat ohne verschobene DBZ-Wortnummern ab', () => {
+  const reference = JSON.parse(fs.readFileSync(new URL('../../../node_modules/@tilawa/core/assets/ref-v3.json', import.meta.url)));
+  assert.equal(reference.ayahs.length, 6236);
+  let next = 0;
+  for (const {s, a, w} of reference.ayahs) {
+    const ids = new Set(w.map((_, i) => wordIndex(ix, {surah:s, ayah:a, word:i + 1})));
+    for (const g of ids) assert.equal(g, next++);
+    assert.equal(wordIndex(ix, {surah:s, ayah:a, word:w.length+1}),null);
+  }
+  assert.equal(next, ix.total);
+  assert.equal(wordIndex(ix, {surah:2, ayah:181, word:4}), ix.wordOf(2,181,3));
+  assert.equal(wordIndex(ix, ref(0)), null);
+});
+
+test('Freier Start holt den eindeutigen Anfang nach und hält die Position bei einem schwachen Sprung', () => {
+  const tr = new LiveTracker(ix);
+  send(tr, {...position(1), state:'ambiguous'});
+  assert.equal(tr.current,null);
+  send(tr,position(3));
+  assert.equal(tr.counts().memory,3);
+  assert.equal(tr.cursor,at(4));
+  send(tr,position(17,17,.22));
+  send(tr,{type:'position',state:'lost',observed:[]});
+  assert.equal(tr.current,at(3));
+  send(tr,position(24,22));
+  assert.equal(tr.current,at(24));
+  assert.equal(tr.marks.size,4);
+  assert.equal(tr.gaps.size,0);
+});
+
+test('Kontrollfolge 2:102 bestätigt 28 Wörter ohne falsche Kette von Wort 9 bis 20', () => {
+  const tr = new LiveTracker(ix);
+  for (let word=3;word<=28;word++) send(tr,position(word));
+  assert.equal(tr.counts().memory,28);
+  assert.deepEqual(tr.summary().missedWords,[]);
+  assert.deepEqual(tr.summary().wordIssues,[]);
+});
+
+test('Vorläufige Auslassung, Selbstkorrektur, unklare Stelle und endgültige Abweichung bleiben getrennt', () => {
+  const tr = new LiveTracker(ix);
+  send(tr,position(4));
+  send(tr,check('suspected','omitted_word'));
+  assert.equal(tr.gaps.size,0);
+  send(tr,position(6));
+  assert.equal(tr.checking.g,at(4));
+  send(tr,check('resolved','omitted_word'));
+  assert.equal(tr.checking,undefined);
+  assert.equal(tr.gaps.size,0);
+  send(tr,check('uncertain'));
+  assert.deepEqual(tr.summary().approximateWords,['2:102:4']);
+  send(tr,check('confirmed'));
+  send(tr,check('confirmed'));
+  assert.deepEqual(tr.summary().missedWords,['2:102:4']);
+  assert.deepEqual(tr.summary().wordIssues,[{ word:'2:102:4',kind:'wrong_word' }]);
+  assert.equal(tr.counts().memory,5);
+  send(tr,position(6));
+  assert.equal(tr.gaps.size,1);
+  send(tr,position(5),2);
+  assert.equal(tr.gaps.size,0);
+  assert.equal(tr.marks.get(at(4)),KIND.ASSISTED);
+});
+
+test('Mehrere schwache Wörter geben genau einen Hinweis, kein rotes Wort und keinen Fehler am vorherigen Wort', () => {
+  const tr = new LiveTracker(ix);
+  send(tr,position(6));
+  send(tr,check('suspected','skipped_passage',7));
+  send(tr,position(7,1,.28,.1));
+  send(tr,check('resolved','skipped_passage',7));
+  assert.deepEqual(tr.summary().approximateWords,[]);
+  send(tr,position(8,1,.06,.12));
+  send(tr,position(9,1,.04,.14));
+  assert.deepEqual(tr.summary().approximateWords,['2:102:7']);
+  assert.equal(tr.counts().missed,0);
+  send(tr,position(8),2);
+  assert.deepEqual(tr.summary().approximateWords,[]);
+  send(tr,position(9,1,.2,.1));
+  send(tr,position(10,1,.06,.12),3);
+  assert.deepEqual(tr.summary().approximateWords,[]);
+});
+
+test('Zusätzliches Wort und übersprungener Abschnitt erscheinen im Verlauf ohne doppelte Wertung', () => {
+  const tr = new LiveTracker(ix);
+  send(tr,position(5));
+  send(tr,check('confirmed','added_word'));
+  assert.equal(tr.counts().memory,5);
+  assert.equal(tr.counts().missed,0);
+  assert.equal(reviewAyat([tr.summary()],ix).length,1);
+  send(tr,check('confirmed','skipped_passage',6));
+  send(tr,position(22,22));
+  assert.equal(tr.counts().missed,1);
+  assert.equal(tr.issues.size,2);
+  assert.equal(reviewAyat([tr.summary()],ix)[0].count,1);
+});
+
+test('Gezielter Bereich, Hilfen, sichtbarer Text und Ende auch bei später Korrektur', () => {
+  const [from,to] = ix.ayahRange(2,102,102);
+  const tr = new LiveTracker(ix,{scope:{kind:'focused',from,to}});
+  assert.deepEqual(tr.passage(),{surah:2,fromAyah:102,toAyah:102});
+  tr.hintNext();
+  send(tr,position(3));
+  assert.equal(tr.marks.get(from),KIND.ASSISTED);
+  send(tr,position(4),1,true);
+  assert.equal(tr.marks.get(at(4)),KIND.READ);
+  send(tr,check('confirmed','omitted_word',1000));
+  assert.equal(tr.gaps.size,0);
+  send(tr,position(to-from,to-from));
+  send(tr,check('confirmed','omitted_word'));
+  assert.equal(tr.summary().complete,true);
+  assert.equal(tr.counts().missed,1);
+});
+
+test('Zurückgezogener Vers zählt nicht, auch nach erneutem Start werden keine Wörter erfunden', () => {
+  const tr = new LiveTracker(ix);
+  send(tr,position(3));
+  send(tr,{...position(7,7),withdrawn:[ref(1),ref(2),ref(3)]});
+  assert.equal(tr.marks.size,1);
+  assert.equal(tr.current,at(7));
+  tr.searchAgain();
+  assert.equal(tr.current,null);
+  send(tr,position(3,1,.1),2);
+  assert.equal(tr.current,null);
+});

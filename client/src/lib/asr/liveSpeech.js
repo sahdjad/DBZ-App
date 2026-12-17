@@ -1,15 +1,5 @@
-// On-Device-Qur'an-Spracherkennung (NVIDIA FastConformer)
-// mit derselben Schnittstelle wie BrowserSpeech (hifzSpeech.js): start(session),
-// stop(), supported, onSegment/onState/onInterim. Zusätzlich preload() und
-// onProgress für den einmaligen Modell-Download.
-//
-// Datenschutz: Audio wird ausschließlich im Browser des Geräts verarbeitet
-// (Web Worker + WebAssembly) und nie gespeichert oder verschickt.
-import { SAMPLE_RATE } from './streamingCtc.js';
-
-const MODEL_URL = '/api/asr/model';
-const VOCAB_URL = '/api/asr/vocab';
-const WASM_URL = '/ort/ort-wasm-simd-threaded.wasm';
+// Aufnahme und Lebenszyklus für Tartil. Die Tonspur bleibt im lokalen Worker.
+const SAMPLE_RATE = 16000;
 const WORKLET_URL = '/asr-capture-worklet.js';
 
 // Einfaches Heruntertakten mit Mittelwertbildung (wirkt als Tiefpass), falls
@@ -28,11 +18,11 @@ export function downsample(input, fromRate, toRate = SAMPLE_RATE) {
   return out;
 }
 
-export class NvidiaSpeech {
-  constructor({ onSegment, onState, onInterim, onProgress, onPerf } = {}) {
-    this.onSegment = onSegment ?? (() => {});
+export class LiveSpeech {
+  constructor({ onRecitation, onState, onSignal, onProgress, onPerf } = {}) {
+    this.onRecitation = onRecitation ?? (() => {});
     this.onState = onState ?? (() => {});
-    this.onInterim = onInterim ?? (() => {});
+    this.onSignal = onSignal ?? (() => {});
     this.onProgress = onProgress ?? (() => {});
     this.onPerf = onPerf ?? (() => {});
     this.worker = null;
@@ -40,7 +30,7 @@ export class NvidiaSpeech {
     this.ready = false;
     this.session = null;
     this.generation = 0;
-    this.counter = 0;
+    this.runId = 0;
     this.queue = [];
     this.inFlight = false;
     this.audio = null; // { ctx, stream, node, source }
@@ -57,6 +47,7 @@ export class NvidiaSpeech {
   preload() {
     if (this.readyPromise) return this.readyPromise;
     this.readyPromise = new Promise((resolve, reject) => {
+      this.cancelLoad = reject;
       const worker = new Worker(new URL('./asrWorker.js', import.meta.url), { type: 'module' });
       this.worker = worker;
       worker.onmessage = (e) => {
@@ -65,15 +56,22 @@ export class NvidiaSpeech {
         if (m.runId != null && m.runId !== this.runId) return;
         if (m.type === 'consumed') {
           this.inFlight = false;
+          if (m.windowSec) this.onPerf({ elapsed: m.elapsed, windowSec: m.windowSec, backlog: this.queue.length / 10 });
           this._sendAudio();
           return;
         }
         if (m.type === 'flushed') { this.endFlush?.(); return; }
         if (m.type === 'progress') this.onProgress(m);
-        else if (m.type === 'ready') { this.ready = true; resolve(); }
-        else if (m.type === 'commit') this._deliver(m.text, m.words);
-        else if (m.type === 'interim') { if (this.session != null) this.onInterim(m.text); }
-        else if (m.type === 'perf') this.onPerf(m);
+        else if (m.type === 'ready') { this.ready = true; this.cancelLoad = null; resolve(); }
+        else if (m.type === 'recitation' && this.session != null) {
+          const event = m.event;
+          const until = event.timeMs * 16;
+          // Beim schnellen Aus-/Einblenden das Aufnahmeintervall berücksichtigen.
+          const reading = this.modes.some((mode, i) => mode.reading && mode.at <= until &&
+            (this.modes[i + 1]?.at ?? Infinity) > this.previousPosition);
+          if (event.type === 'position' && event.state === 'locked') this.previousPosition = until;
+          this.onRecitation({ event, reading, session: this.session, runId: m.runId });
+        }
         else if (m.type === 'error') {
           if (!this.ready) { this.readyPromise = null; this.worker = null; worker.terminate(); reject(new Error(m.message)); }
           else { this.dispose(); this.onState('error', m.message); }
@@ -85,28 +83,9 @@ export class NvidiaSpeech {
         if (this.ready) { this.dispose(); this.onState('error', 'model'); return; }
         if (!this.ready) { this.readyPromise = null; this.worker = null; worker.terminate(); reject(new Error(e.message || 'Die Spracherkennung konnte nicht gestartet werden.')); }
       };
-      worker.postMessage({ type: 'init', modelUrl: MODEL_URL, vocabUrl: VOCAB_URL, wasmUrl: WASM_URL });
+      worker.postMessage({ type: 'init' });
     });
     return this.readyPromise;
-  }
-
-  _deliver(text, words) {
-    // Zeitbasis der Aufnahme verwenden, auch wenn die Erkennung später eintrifft.
-    if (words?.length) {
-      const groups = [];
-      for (const word of words) {
-        const reading = this.modes.some((mode, i) => mode.reading && mode.at < word.endAbs &&
-          (this.modes[i + 1]?.at ?? Infinity) > word.startAbs);
-        if (groups.at(-1)?.reading !== reading) groups.push({ reading, tokens: [] });
-        groups.at(-1).tokens.push(word.text);
-      }
-      for (const group of groups) this._segment(group.tokens.join(' '), group.reading);
-    } else this._segment(text, this.reading);
-  }
-
-  _segment(text, reading) {
-    if (this.session == null || !text) return;
-    this.onSegment({ session: this.session, reading, id: `nv${this.generation}:${++this.counter}`, final: true, text, reliable: true });
   }
 
   // Während WASM rechnet, das neue Audio sammeln. Nach der Bestätigung
@@ -123,11 +102,11 @@ export class NvidiaSpeech {
     this.worker.postMessage({ type: 'audio', runId: this.runId, data }, [data.buffer]);
   }
 
-  async start(session) {
+  async start(session, passage = null) {
     const intent = this.intent = (this.intent || 0) + 1;
     if (this.flushing) await this.flushing;
     if (intent !== this.intent) return;
-    this.runId = (this.runId || 0) + 1;
+    this.runId++;
     this._stopAudio();
     if (!this.supported) { this.onState('unsupported'); return; }
     const gen = ++this.generation;
@@ -136,8 +115,16 @@ export class NvidiaSpeech {
     this.inFlight = false;
     this.samples = 0;
     this.modes = [];
-    let pending;
+    this.previousPosition = 0;
+    this.hasSignal = false;
     try {
+      // WebKit braucht den Start des AudioContext innerhalb der Tipp-Geste.
+      const Ctx = globalThis.AudioContext || globalThis.webkitAudioContext;
+      let ctx;
+      try { ctx = new Ctx({ sampleRate: SAMPLE_RATE }); } catch { ctx = new Ctx(); }
+      const pending = this.audio = { ctx };
+      if (ctx.state === 'suspended') ctx.resume().catch(() => {});
+
       if (!this.ready) {
         this.onState('loading');
         await this.preload();
@@ -145,15 +132,10 @@ export class NvidiaSpeech {
       }
       this.onState('requesting');
       const stream = await navigator.mediaDevices.getUserMedia({
-        audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+        audio: { channelCount: 1, echoCancellation: false, noiseSuppression: false, autoGainControl: false },
       });
       if (gen !== this.generation) { stream.getTracks().forEach((t) => t.stop()); return; }
-      pending = { stream };
-      this.audio = pending;
-      const Ctx = globalThis.AudioContext || globalThis.webkitAudioContext;
-      let ctx;
-      try { ctx = new Ctx({ sampleRate: SAMPLE_RATE }); } catch { ctx = new Ctx(); }
-      pending.ctx = ctx;
+      pending.stream = stream;
       let source;
       try { source = ctx.createMediaStreamSource(stream); } catch {
         // Manche Browser erlauben keine abweichende Abtastrate -> Standardrate + selbst heruntertakten.
@@ -166,13 +148,23 @@ export class NvidiaSpeech {
       if (gen !== this.generation) return;
       const node = new AudioWorkletNode(ctx, 'dbz-capture');
       const rate = ctx.sampleRate;
+      this.worker.postMessage({ type: 'reset', runId: this.runId, passage });
       node.port.onmessage = (e) => {
         if (gen !== this.generation || !this.worker) return;
         const chunk = downsample(e.data, rate);
+        if (!this.hasSignal && chunk.some(x => Math.abs(x) > 0.012)) {
+          this.hasSignal = true;
+          this.onSignal();
+        }
         if (this.modes.at(-1)?.reading !== !!this.reading) this.modes.push({ reading: !!this.reading, at: this.samples });
         this.samples += chunk.length;
         this.queue.push(chunk);
-        if (!this.inFlight || this.queue.length >= 30) this._sendAudio();
+        if (!this.inFlight) this._sendAudio();
+        // Kein unbegrenzter Tonpuffer, wenn das Betriebssystem den Worker anhält.
+        else if (this.queue.length >= 80) {
+          this.dispose();
+          this.onState('error', 'timeout');
+        }
       };
       source.connect(node);
       // Nicht hörbar ausgeben, aber den Graphen "ziehen" (manche Browser verlangen ein Ziel).
@@ -196,7 +188,6 @@ export class NvidiaSpeech {
         track?.removeEventListener('ended', interrupt);
         ctx.removeEventListener('statechange', stateChanged);
       } };
-      this.worker.postMessage({ type: 'reset', runId: this.runId });
       if (track?.readyState === 'ended' || ctx.state !== 'running') interrupt();
       else this.onState('listening');
     } catch (err) {
@@ -213,7 +204,7 @@ export class NvidiaSpeech {
     if (!a) return;
     a.detach?.();
     try { a.node.port.onmessage = null; a.source.disconnect(); a.node.disconnect(); } catch { /* egal */ }
-    a.stream.getTracks().forEach((t) => t.stop());
+    a.stream?.getTracks().forEach((t) => t.stop());
     a.ctx?.close().catch(() => {});
   }
 
@@ -223,7 +214,6 @@ export class NvidiaSpeech {
     if (this.flushing) return this.flushing;
     const running = !!this.audio?.node;
     this._stopAudio();
-    this.onInterim('');
     ++this.generation;
     if (!running || !this.worker) { this.session = null; return Promise.resolve(); }
     this.flushing = new Promise((resolve) => {
@@ -251,6 +241,8 @@ export class NvidiaSpeech {
 
     this._stopAudio();
     this.queue.length = 0;
+    this.cancelLoad?.(new Error('Vorbereitung abgebrochen.'));
+    this.cancelLoad = null;
     this.worker?.terminate();
     this.worker = null;
     this.readyPromise = null;
