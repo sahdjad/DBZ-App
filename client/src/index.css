@@ -1058,3 +1058,15 @@ body {
 @media (prefers-reduced-motion: reduce) {
   .tartil-dock button { transition: none; transform: none !important; }
 }
+
+/* Die rote Linie zeigt die Stelle, ohne das gesuchte Wort zu verraten. */
+.mushaf-word.tartil-retry {
+  text-decoration: underline wavy rgb(var(--c-absent)) 1.5px;
+  text-underline-offset: .32em;
+}
+.mushaf-word.tartil-retry.mushaf-word-hidden {
+  visibility: visible;
+  color: transparent !important;
+  -webkit-text-fill-color: transparent;
+  text-shadow: none;
+}

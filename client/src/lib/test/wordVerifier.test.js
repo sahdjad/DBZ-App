@@ -342,3 +342,61 @@ test('Ein später Zusatzhinweis gilt nur bei derselben Lautfolge und ergibt kein
     assert.equal(tr.issues.size,0);
   }
 });
+
+test('2:102 – deutlicher Austausch vor einer Pause zeigt sofort Wort 12 und erlaubt Korrektur',()=>{
+  for (const action of ['stop','continue','correct','rewind']) {
+    const {v,tr,read,say}=setup(102);
+    read(102,1,11);
+    say('ظAلiمIن',false);
+    v.pause();
+    assert.equal(tr.current,at(102,11));
+    assert.equal(tr.checking?.reason,'different');
+    assert.equal(tr.checking.g,at(102,12));
+    assert.equal(tr.marks.has(at(102,12)),false);
+    assert.equal(tr.issues.size,0);
+    if (action==='continue') read(102,13,15);
+    if (action==='correct') read(102,12,15);
+    if (action==='rewind') read(102,10,15);
+    v.finish();
+    assert.equal(tr.checking,undefined);
+    assert.deepEqual(tr.summary().wordIssues,['stop','continue'].includes(action)
+      ? [{word:'2:102:12',kind:'wrong_word'}] : []);
+    if (action!=='stop') assert.equal(tr.current,at(102,15));
+  }
+});
+
+test('Verschmolzenes Wortende und abweichendes Wort bleiben an der richtigen Position',()=>{
+  const {v,tr,read,say}=setup(102);
+  read(102,1,10);
+  say(phones(102,11).slice(0,-1)+'ظلiمIن',false);
+  v.pause();
+  assert.equal(tr.checking?.g,at(102,12));
+  assert.equal(tr.current,at(102,11));
+  read(102,11,14);
+  assert.equal(tr.current,at(102,14));
+  assert.equal(tr.issues.size,0);
+});
+
+test('Erneuter Einstieg bleibt ohne Fehler, schwache Signale zählen nicht als klares Fremdwort',()=>{
+  const {v,tr,read}=setup(102);
+  read(102,1,11);
+  read(102,7,10);
+  assert.equal(tr.checking,undefined);
+  assert.equal(tr.current,at(102,10));
+  for (const p of 'ظAلiمIن|') v.phone({p,conf:.35,end:v.clock/40},40);
+  assert.notEqual(tr.checking?.reason,'different');
+});
+
+test('Pausierter Fehlversuch bleibt getrennt von der direkten Korrektur',()=>{
+  const {v,tr,read,lock}=setup(102);
+  read(102,1,11);
+  lock(102,11,1);
+  for (const p of 'AلiمIن') v.phone({p,conf:.4,end:v.clock/40},40);
+  v.pause();
+  assert.equal(tr.checking?.reason,'mismatch');
+  assert.equal(tr.issues.size,0);
+  read(102,12,13);
+  assert.equal(tr.current,at(102,13));
+  assert.equal(tr.issues.size,0);
+  assert.equal(tr.checking,undefined);
+});

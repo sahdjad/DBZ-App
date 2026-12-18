@@ -111,3 +111,52 @@ test('Audio-Rückstand wird in Reihenfolge gebündelt und vor dem Stoppen geleer
   emit({type:'flushed',runId:3});
   await end;
 });
+
+test('Mikrofon und erste Silben warten nicht auf die Modellinitialisierung', async () => {
+  const calls = [];
+  let stopped = 0;
+  globalThis.Worker = class {
+    postMessage(m) { calls.push(m.type); }
+    terminate() {}
+  };
+  globalThis.AudioContext = class {
+    state = 'running';
+    sampleRate = 16000;
+    audioWorklet = { addModule: async () => {} };
+    createMediaStreamSource() { return { connect() {}, disconnect() {} }; }
+    createGain() { return { gain: {}, connect() {} }; }
+    addEventListener() {}
+    removeEventListener() {}
+    async close() {}
+  };
+  globalThis.AudioWorkletNode = class {
+    port = {};
+    connect(dest) { return dest; }
+    disconnect() {}
+  };
+  Object.defineProperty(globalThis, 'navigator', { configurable: true, value: {
+    mediaDevices: { getUserMedia: async () => {
+      calls.push('mic');
+      return { getTracks: () => [{ stop: () => stopped++ }], getAudioTracks: () => [] };
+    } },
+  } });
+  const n = new LiveSpeech({onState: state => calls.push(state)});
+  const start = n.start('a');
+  assert.deepEqual(calls,['init','requesting','mic']);
+  await start;
+  assert.equal(n.ready,false);
+  n.audio.node.port.onmessage({data:Float32Array.of(.2)});
+  n.audio.node.port.onmessage({data:Float32Array.of(.3)});
+  assert.deepEqual(calls.slice(-3),['reset','listening','audio']);
+  n.worker.onmessage({data:{type:'ready'}});
+  n.worker.onmessage({data:{type:'consumed',runId:n.runId}});
+  assert.equal(calls.filter(x=>x==='audio').length,2);
+  n.dispose();
+  assert.equal(stopped,1);
+  await n.start('b');
+  n.worker.onmessage({data:{type:'error',message:'model'}});
+  await Promise.resolve();
+  assert.equal(stopped,2);
+  assert.equal(n.audio,null);
+  assert.equal(calls.at(-1),'error');
+});

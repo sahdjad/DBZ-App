@@ -153,6 +153,7 @@ export class WordVerifier {
     this.part = '';
     this.finalPhone = null;
     this.lowest = 1;
+    this.clearPhones = '';
     this.startMs = null;
   }
 
@@ -166,9 +167,15 @@ export class WordVerifier {
         this.finalPhone = {p:p.p,ms};
         this.lowest = Math.min(this.lowest,p.conf ?? 1);
       }
+      // Ein einzelner schwacher Laut darf zwei klar abweichende
+      // Konsonanten nicht unterdrücken. Positionen beim Trennen erhalten.
+      this.clearPhones += (p.conf ?? 1) >= .7 ? p.p : ' ';
       this.part += p.p;
       // Eine fehlende Wortgrenze darf keinen unbegrenzten Puffer erzeugen.
-      if (this.part.length > 80) this.part = this.part.slice(-40);
+      if (this.part.length > 80) {
+        this.part = this.part.slice(-40);
+        this.clearPhones = this.clearPhones.slice(-40);
+      }
     }
   }
 
@@ -181,12 +188,41 @@ export class WordVerifier {
     return true;
   }
 
+  // Deutlicher Konsonantenwechsel, auch wenn der Sucher am letzten
+  // richtigen Wort hängt. Kurze Fragmente und Wiederholungen ausnehmen.
+  different(i, text, lowest, clearPhones) {
+    const word = this.book.at(i);
+    if (!word || !this.started || text.length < 5 ||
+        unfinished(word,text) || this.fits(i+1,text) || this.rewind(text) != null) return false;
+    const consonants = text.replace(/[aiuAIU]/g,'');
+    if (consonants.length < 3) return false;
+    const reliable = lowest >= .55 ? consonants : clearPhones.replace(/[aiuAIU ~]/g,'');
+    return word.variants.every(v => {
+      if (text.startsWith(v) || text.endsWith(v) || v.includes(text)) return false;
+      const expected = v.replace(/[aiuAIU]/g,'');
+      return [...new Set(reliable)].filter(c => !expected.includes(c)).length >= 2;
+    });
+  }
+
+  joinedPrefix(i,text,lowest,clearPhones) {
+    return this.book.at(i)?.variants.flatMap(v => [v,v.replace(/[aiu]$/,'')])
+        .find(v => v.length >= 6 && text.startsWith(v) && this.fits(i,v) &&
+          this.different(i+1,text.slice(v.length),lowest,clearPhones.slice(v.length)));
+  }
+
   pause() {
     // Bei einer Lesepause bleibt ein angebrochenes Wort offen. Insbesondere
     // ein lang gedehnter Vokal allein ist keine Wortgrenze.
     if (!this.part || this.incomplete() || this.next == null) return;
-    if (this.fits(this.next,this.part) || this.fits(this.here,this.part)) this.closeWord();
-    else if (!unfinished(this.book.at(this.next),this.part)) this.wait();
+    if (this.fits(this.next,this.part) || this.fits(this.here,this.part) ||
+        this.rewind(this.part) != null || this.joinedPrefix(this.next,this.part,this.lowest,this.clearPhones) ||
+        this.different(this.next,this.part,this.lowest,this.clearPhones)) this.closeWord();
+    else if (!unfinished(this.book.at(this.next),this.part)) {
+      // Eine hörbare Pause trennt den nächsten Versuch von der Abweichung.
+      // Auch bei unsicherer Lautfolge die Stelle zeigen, noch nicht werten.
+      if (this.part.replace(/[aiuAIU~]/g,'').length >= 2) this.closeWord();
+      else this.wait('fragment');
+    }
   }
 
   finish() {
@@ -197,7 +233,7 @@ export class WordVerifier {
 
   closeWord() {
     if (!this.part) return;
-    this.buffer.push({text:this.part,timeMs:this.clock,lowest:this.lowest,startMs:this.startMs});
+    this.buffer.push({text:this.part,timeMs:this.clock,lowest:this.lowest,clearPhones:this.clearPhones,startMs:this.startMs});
     this.resetPart();
     if (this.buffer.length>MAX_WAITING) this.buffer.shift();
     this.drain();
@@ -250,7 +286,7 @@ export class WordVerifier {
     // eines zuvor gelesenen Worts kann ein erneuter Anlauf sein. Nur den
     // vorläufigen Hinweis zurückhalten, die eigentliche Prüfung läuft weiter.
     const text = this.buffer[0]?.text || this.part;
-    if (this.started && this.here != null && this.here >= word.base && this.here < this.next) {
+    if (reason !== 'different' && this.started && this.here != null && this.here >= word.base && this.here < this.next) {
       if (this.here < this.next-1) return;
       if (text.length>=4) {
         for (let j=this.next-1;j>=Math.max(word.base,this.next-6);j--) {
@@ -341,6 +377,15 @@ export class WordVerifier {
       if (this.split(i,text)) {
         this.commit(i,timeMs); this.commit(i+1,timeMs); q.shift(); continue;
       }
+      // Ohne Trennzeichen kann ein richtig gelesenes langes Wort mit
+      // einem fremden Wort verschmelzen. Nur vollständige Präfixe abtrennen.
+      const joined = this.joinedPrefix(i,text,q[0].lowest,q[0].clearPhones);
+      if (joined) {
+        this.commit(i,timeMs);
+        q[0].text = text.slice(joined.length);
+        q[0].clearPhones = q[0].clearPhones.slice(joined.length);
+        continue;
+      }
       // An einer verschluckten Grenze kann nach dem vollständigen Wort
       // direkt der übernächste Ausdruck folgen. Dafür muss auch der
       // akustische Prüfer dieselbe Auslassung melden.
@@ -401,12 +446,13 @@ export class WordVerifier {
           this.clear(); q.shift(); continue;
         }
       }
-      if (back==null && !unfinished(this.book.at(i),text)) this.wait(this.fits(i+1,text) ? 'omitted' : 'mismatch');
+      const different = back==null && this.different(i,text,q[0].lowest,q[0].clearPhones);
+      if (back==null && !unfinished(this.book.at(i),text)) this.wait(different ? 'different' : this.fits(i+1,text) ? 'omitted' : 'mismatch');
       if (final && q.length===1) {
         if (back==null && !unfinished(this.book.at(i),text)) {
           const checker=this.checks.get(i);
           const foreign=this.here!=null && this.here!==i && this.fits(this.here,text);
-          if (foreign || checker?.state==='confirmed') this.issue('wrong_word');
+          if (different || foreign || checker?.state==='confirmed') this.issue('wrong_word');
           else this.issue('wrong_word',true);
         }
         this.clear();

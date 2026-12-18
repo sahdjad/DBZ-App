@@ -57,7 +57,9 @@ function useModelCached() {
   return cached;
 }
 
-export default function HifzRecitationMode({ surahs }) {
+export function createSpeech() { return new LiveSpeech(); }
+
+export default function HifzRecitationMode({ surahs, initialSpeech }) {
   const { user } = useAuth();
   const consent = Boolean(user?.consentAt);
   const modelCached = useModelCached();
@@ -123,7 +125,8 @@ export default function HifzRecitationMode({ surahs }) {
     onState: (state, err) => {
       if (state === 'listening') {
         timing.current.listening ??= performance.now();
-        setReady(true);
+        setReady(speechRef.current.ready);
+        speechRef.current.readyPromise?.then(() => setReady(true)).catch(() => {});
       }
       if (state === 'error') {
         setReady(speechRef.current?.ready || false);
@@ -143,7 +146,7 @@ export default function HifzRecitationMode({ surahs }) {
   };
   const speechRef = useRef(null);
   if (!speechRef.current) {
-    speechRef.current = new LiveSpeech({
+    speechRef.current = Object.assign(initialSpeech || createSpeech(), {
       onRecitation: (x) => handlersRef.current.onRecitation(x),
       onState: (a, b) => handlersRef.current.onState(a, b),
       onSignal: () => handlersRef.current.onSignal(),
@@ -156,7 +159,7 @@ export default function HifzRecitationMode({ surahs }) {
   const supported = speech.supported;
   const [prepFailed, setPrepFailed] = useState(false);
   const [preparing, setPreparing] = useState(false);
-  const [ready, setReady] = useState(false);
+  const [ready, setReady] = useState(speech.ready);
   const prepare = useCallback(() => {
     setPrepFailed(false);
     setPreparing(true);
@@ -166,7 +169,7 @@ export default function HifzRecitationMode({ surahs }) {
     if (modelCached && supported && consent) prepare();
   }, [modelCached, supported, consent, prepare]);
   const listening = capture === 'listening';
-  const micBusy = capture === 'finishing' || capture === 'loading' || capture === 'requesting';
+  const micBusy = capture === 'finishing' || capture === 'requesting';
 
   // Übungszeit mitzählen (nur während das Mikrofon wirklich zuhört).
   const readingRef = useRef(readingNow);
@@ -370,7 +373,8 @@ export default function HifzRecitationMode({ surahs }) {
     const cls = [hidden ? 'mushaf-word-hidden' : 'tartil-word'];
     if (!hidden && tracker.scope.reviewWords?.some(word => word === index.pos[g] || word === index.pos[w.gEnd])) cls.push('tartil-review-word');
     if (tracker.approximate.has(g) || tracker.approximate.has(w.gEnd)) cls.push('tartil-uncertain');
-    if (kind === KIND.MISSED) cls.push('mushaf-word-missed');
+    if (listening && retryLine && (checking.g === g || checking.g === w.gEnd)) cls.push('tartil-retry');
+    else if (kind === KIND.MISSED) cls.push('mushaf-word-missed');
     else if ([g,w.gEnd].some(at => tracker.issues.get(at)?.kind === 'added_word')) cls.push('tartil-extra');
     else if (g === current || (w.gEnd != null && current > g && current <= w.gEnd)) cls.push('is-recite-current');
     else if (kind === KIND.ASSISTED) cls.push('text-sage-muted');
@@ -382,8 +386,10 @@ export default function HifzRecitationMode({ surahs }) {
   const nearby = g => current != null && Math.abs(current - g) <= 7;
   const issue = active ? [...tracker.issues.values()].reverse().find(x => nearby(x.g)) : null;
   const checking = active && tracker.checking;
+  const different = checking?.reason === 'different';
+  const retryLine = different || checking?.reason === 'mismatch';
   const review = checking?.g ?? issue?.g ?? (active ? [...tracker.approximate].reverse().find(nearby) : null);
-  const retry = checking?.reason === 'ending' ? 'Wortende wiederholen'
+  const retry = different ? 'Anderes Wort · wiederholen' : retryLine ? 'Wort prüfen · noch einmal' : checking?.reason === 'ending' ? 'Wortende wiederholen'
     : checking?.reason === 'omitted' ? 'Wort fehlt?' : 'Noch einmal';
   const reviewLabel = checking ? retry : issue ? issueLabels[issue.kind]
     : tracker?.soundHints.has(review) ? 'Laut prüfen' : 'Unsicher';
@@ -391,8 +397,9 @@ export default function HifzRecitationMode({ surahs }) {
   if (!tracker) status = index ? 'Mikrofon antippen und einfach losrezitieren – die App findet die Stelle selbst.' : 'Qur\'an-Index wird geladen …';
   else if (ended) status = 'Übung beendet.';
   else if (capture === 'finishing') status = 'Letzte Wörter werden ausgewertet …';
-  else if (capture === 'loading') status = progress?.phase === 'init' || !progress?.total ? 'Spracherkennung wird vorbereitet …' : `Spracherkennung wird einmalig geladen … ${fmtMb(progress.loaded)} / ${fmtMb(progress.total)}`;
-  else if (capture === 'requesting') status = 'Warte auf Mikrofonfreigabe …';
+  else if (capture === 'requesting') status = 'Mikrofon …';
+  else if (listening && !ready && progress?.total && !progress.phase && !modelCached)
+    status = `Hört zu · Modell laden ${fmtMb(progress.loaded)} / ${fmtMb(progress.total)}`;
   else if (capture === 'error') status = ERROR_TEXT[captureError] || 'Die Spracherkennung konnte nicht starten. Bitte erneut auf das Mikrofon tippen.';
   else if (capture === 'unsupported') status = 'Dieser Browser unterstützt die Spracherkennung nicht.';
   else if (capture === 'paused' || capture === 'idle') status = `Pausiert${where ? ` · ${where}` : ''}. Der Stand bleibt erhalten.`;
@@ -406,7 +413,7 @@ export default function HifzRecitationMode({ surahs }) {
   const showReturn = active && !following && trackPage != null && trackPage !== page;
 
   const showReview = review != null && listening && (checking || tracker.signal === 'locked');
-  const reviewText = showReview && <span className={issue && !checking ? 'text-status-absent' : 'text-status-late'}>
+  const reviewText = showReview && <span className={retryLine || (issue && !checking) ? 'text-status-absent' : 'text-status-late'}>
     {reviewLabel} · {surahName(index.surah[review])} {index.ayah[review]} · Wort {index.pos[review]}
   </span>;
   const statusBlock = (
@@ -460,7 +467,7 @@ export default function HifzRecitationMode({ surahs }) {
       <section data-dbz-recording={active || undefined} className="max-w-xl mx-auto" aria-label="Tartil">
         <div className="flex items-center justify-between">
           <button onClick={() => setSheet('history')} className="flex items-center gap-2 min-h-11 text-footnote text-sage"><History size={17} /> Verlauf</button>
-          <button onClick={() => setSheet('about')} className="flex items-center gap-1.5 min-h-11 text-footnote text-sage" aria-label="Über die DBZ-KI">DBZ · KI <Info size={16} /></button>
+          <button onClick={() => setSheet('about')} className="flex items-center gap-1.5 min-h-11 text-footnote text-sage" aria-label="Über Tartil">Über Tartil <Info size={16} /></button>
         </div>
         {!consent && <div className="mt-4"><Notice>Für die Spracherkennung fehlt noch deine Einwilligung (Konto → Datenschutz).</Notice></div>}
         {!supported && <div className="mt-4"><Notice>Die Spracherkennung läuft in diesem Browser nicht. Bitte Safari oder Chrome aktualisieren.</Notice></div>}
@@ -476,7 +483,7 @@ export default function HifzRecitationMode({ surahs }) {
           <span className="block mt-1 text-subhead text-sage-muted">Tippe aufs Mikrofon und beginne mit einer Ayah.</span>
         </button>
         <div role="status" className="text-center text-footnote text-mint-light mb-4">
-          {ready ? 'Bereit · Deine Stimme bleibt auf dem Gerät' : preparing ? (progress?.total && !progress.phase ? 'Modell laden · ' + Math.round(100 * progress.loaded / progress.total) + ' %' : 'Spracherkennung startet …') : consent && supported &&
+          {ready ? 'Bereit · Deine Stimme bleibt auf dem Gerät' : preparing ? (progress?.total && !progress.phase ? 'Modell laden · ' + Math.round(100 * progress.loaded / progress.total) + ' %' : 'Tippen und loslesen') : consent && supported &&
             <button className="inline-flex items-center gap-2 min-h-11 font-medium" onClick={prepare}><Download size={16} />{prepFailed ? 'Laden fehlgeschlagen · Erneut versuchen' : 'Sprachmodell vorladen · ca. 50 MB'}</button>}
         </div>
         {ready && speech.hasVerifier === false && <p className="text-center text-caption text-sage-muted mb-3">Wortvergleich aktiv · Zusätzliche Lautprüfung derzeit nicht verfügbar</p>}
@@ -498,9 +505,10 @@ export default function HifzRecitationMode({ surahs }) {
       {sheet === 'about' && (
         <Sheet title="Über Tartil" onClose={() => setSheet(null)}>
           <div className="space-y-3 text-sage text-subhead">
-            <p>Tartil ist eine Übungshilfe von DBZ, unabhängig von der Tarteel-App. Der Wortvergleich nutzt die lokale Spracherkennung von Tilawa.</p>
+            <p><strong>Entwickelt von Sahdjad Mahamadou für DBZ</strong></p>
+            <p>Die Übungsfunktionen orientieren sich an Tarteel. Tartil ist ein unabhängiges DBZ-Projekt und nutzt die lokale Spracherkennung von Tilawa.</p>
             <p>Beide Modelle und die Lautreferenz benötigen einmalig rund 36 MB, dazu kommen etwa 14 MB für die lokale Verarbeitung. Wir empfehlen WLAN. <a className="underline" href="/ort/quellen.txt" target="_blank" rel="noreferrer">Quellen und Lizenzen</a></p>
-            <p>Wörter erscheinen nach dem erkannten Wortende. Du kannst innerhalb der Ayah zurückgehen und wiederholen. Bei „Noch einmal“ oder „Wortende wiederholen“ bleibt das Mikrofon an. Liest du weiter, markiert die App bestätigte Wortfehler rot.</p>
+            <p>Wörter erscheinen nach dem erkannten Wortende. Du kannst innerhalb der Ayah zurückgehen und wiederholen. Bei „Noch einmal“ oder „Wortende wiederholen“ bleibt das Mikrofon an. Eine rote Linie zeigt, wo die App eine Abweichung vermutet. Wiederhole die Stelle, um dich zu korrigieren. Liest du weiter, markiert die App bestätigte Wortfehler rot.</p>
             <p>„Laut prüfen“ weist auf mögliche Verwechslungen einzelner Konsonanten hin. Gepunktete Stellen sind unsicher. Du kannst sie im Verlauf erneut üben.</p>
             <p>Die KI verfolgt die Wortfolge. Sie kann Harakāt, Aussprache und Tadschwīd nicht zuverlässig beurteilen.</p>
             <p>Deine Stimme bleibt auf dem Gerät. Deine Lehrkräfte können die gespeicherten Übungsstatistiken sehen.</p>

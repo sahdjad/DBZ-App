@@ -56,6 +56,7 @@ export class LiveSpeech {
         if (m.runId != null && m.runId !== this.runId) return;
         if (m.type === 'consumed') {
           this.inFlight = false;
+          if (this.queue.length < 40) this.queueLimit = 80;
           if (m.windowSec) this.onPerf({ elapsed: m.elapsed, windowSec: m.windowSec, backlog: this.queue.length / 10 });
           this._sendAudio();
           return;
@@ -64,6 +65,7 @@ export class LiveSpeech {
         if (m.type === 'progress') this.onProgress(m);
         else if (m.type === 'ready') {
           this.hasVerifier = m.hasVerifier;
+          this.queueLimit = Math.max(80, this.queue.length + 40);
           this.ready = true; this.cancelLoad = null; resolve();
         }
         else if (m.type === 'recitation' && this.session != null) {
@@ -92,10 +94,11 @@ export class LiveSpeech {
   }
 
   // Während WASM rechnet, das neue Audio sammeln. Nach der Bestätigung
-  // nur einmal über den gesamten Rückstand rechnen, in Originalreihenfolge.
+  // den Rückstand in Originalreihenfolge abarbeiten.
   _sendAudio() {
     if (!this.queue.length || !this.worker) return;
-    const chunks = this.queue.splice(0);
+    // Auch beim Kaltstart die Wortgrenzen und Pausen in kurzen Fenstern auswerten.
+    const chunks = this.queue.splice(0, 4);
     const data = chunks.length === 1 ? chunks[0] : new Float32Array(chunks.reduce((n,c) => n + c.length, 0));
     if (chunks.length > 1) {
       let offset = 0;
@@ -120,6 +123,7 @@ export class LiveSpeech {
     this.modes = [];
     this.previousPosition = 0;
     this.hasSignal = false;
+    this.queueLimit = this.ready ? 80 : 300;
     try {
       // WebKit braucht den Start des AudioContext innerhalb der Tipp-Geste.
       const Ctx = globalThis.AudioContext || globalThis.webkitAudioContext;
@@ -128,15 +132,22 @@ export class LiveSpeech {
       const pending = this.audio = { ctx };
       if (ctx.state === 'suspended') ctx.resume().catch(() => {});
 
-      if (!this.ready) {
-        this.onState('loading');
-        await this.preload();
-        if (gen !== this.generation) return;
-      }
+      // Der Worker verarbeitet init → reset → audio streng der Reihe nach.
+      // Die Systemfreigabe bleibt in der Tipp-Geste, auch beim ersten Download.
+      const run = this.runId;
+      if (!this.ready) this.preload().catch(() => {
+        if (run !== this.runId || this.session == null) return;
+        this.dispose();
+        this.onState('error', 'model');
+      });
       this.onState('requesting');
-      const stream = await navigator.mediaDevices.getUserMedia({
+      const permission = navigator.mediaDevices.getUserMedia({
         audio: { channelCount: 1, echoCancellation: false, noiseSuppression: false, autoGainControl: false },
       });
+      // Ein Fehler im Worklet darf keine verspätete Tonspur offen lassen.
+      const originalContext = ctx;
+      const module = Promise.resolve().then(() => originalContext.audioWorklet.addModule(WORKLET_URL)).then(() => null, err => err);
+      const stream = await permission;
       if (gen !== this.generation) { stream.getTracks().forEach((t) => t.stop()); return; }
       pending.stream = stream;
       let source;
@@ -146,8 +157,12 @@ export class LiveSpeech {
         if (gen !== this.generation) return;
         pending.ctx = ctx = new Ctx();
         source = ctx.createMediaStreamSource(stream);
+        await ctx.audioWorklet.addModule(WORKLET_URL);
       }
-      await ctx.audioWorklet.addModule(WORKLET_URL);
+      if (ctx === originalContext) {
+        const moduleError = await module;
+        if (moduleError) throw moduleError;
+      }
       if (gen !== this.generation) return;
       const node = new AudioWorkletNode(ctx, 'dbz-capture');
       const rate = ctx.sampleRate;
@@ -164,7 +179,7 @@ export class LiveSpeech {
         this.queue.push(chunk);
         if (!this.inFlight) this._sendAudio();
         // Kein unbegrenzter Tonpuffer, wenn das Betriebssystem den Worker anhält.
-        else if (this.queue.length >= 80) {
+        else if (this.queue.length >= this.queueLimit) {
           this.dispose();
           this.onState('error', 'timeout');
         }
@@ -196,6 +211,7 @@ export class LiveSpeech {
     } catch (err) {
       if (gen !== this.generation) return;
       this._stopAudio();
+      this.session = null;
       const name = err?.name === 'NotAllowedError' ? 'not-allowed' : err?.name === 'NotFoundError' ? 'audio-capture' : 'model';
       this.onState('error', name === 'model' ? (err?.message || 'model') : name);
     }
@@ -231,7 +247,7 @@ export class LiveSpeech {
         resolve();
       };
     });
-    this._sendAudio();
+    while (this.queue.length) this._sendAudio();
     this.worker.postMessage({ type: 'flush', runId: this.runId });
     return this.flushing;
   }

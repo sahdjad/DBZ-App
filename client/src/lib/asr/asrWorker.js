@@ -1,5 +1,6 @@
 // Ein Modell pro Worker. Jede Mikrofonaufnahme bekommt einen frischen Zustand.
 // Die laufende Lauterkennung verarbeitet jedes Sample genau einmal.
+import { fetchWordVerifier, MODEL_REGISTRY, verifierKey } from '@tilawa/core';
 import { createTilawa } from '@tilawa/core/web';
 import { storage, policy } from './liveModel.js';
 
@@ -17,15 +18,29 @@ async function init() {
     if (key === 'reference/ref-v3.json') referenceBytes = bytes;
     return bytes;
   };
+  // Der SDK-Standard lädt den Lautprüfer erst nach dem WASM-Warmup.
+  // Gleichzeitig laden, mit denselben Integritäts- und Cache-Prüfungen.
+  const assetBase = self.location.origin + '/api/asr/v3/';
+  const verifier = MODEL_REGISTRY.verifier;
+  const verifierId = verifierKey(verifier);
+  const extra = fetchWordVerifier({
+    storage, verifier, fetch: path => fetch(new URL(path,assetBase)),
+  }).catch(() => null);
   engine = await createTilawa({
     models: 'v3', tier: 'lite', providers: ['wasm'], threads: 1,
     telemetry: false, recordEvidence: true,
     storage: {
       ...storage,
-      async get(key) { return keepReference(key,await storage.get(key)); },
+      async get(key) {
+        if (key !== verifierId) return keepReference(key,await storage.get(key));
+        const result = await extra;
+        // Der optionale Prüfer darf den normalen Wortvergleich nicht blockieren.
+        if (!result) throw new Error('Lautprüfung nicht verfügbar');
+        return result.bytes;
+      },
       async put(key,bytes) { await storage.put(key,keepReference(key,bytes)); },
     },
-    assetBase: self.location.origin + '/api/asr/v3/',
+    assetBase,
     wasmPaths: { wasm: self.location.origin + '/ort/ort-wasm-simd-threaded.wasm' },
     onProgress({ stage, loaded }) {
       if (stage in progress) progress[stage] = loaded;

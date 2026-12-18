@@ -10,8 +10,7 @@ import MushafShell, { Sheet } from '../components/mushaf/MushafShell.jsx';
 import { clampPage, lastPage, rememberPage, fetchPage, cachedPage, MARK_COLORS, markColor } from '../lib/mushafPages.js';
 import { loadQuranIndex } from '../lib/recitation/quranIndex.js';
 import { splitTajweedAyah } from '../lib/tajweedWords.js';
-// KI-Rezitation (Erkennung, Qur'an-weite Suche) erst laden, wenn der Reiter
-// „Auswendig rezitieren" geöffnet wird -- „Lesen" bleibt dadurch schlank.
+import { modelCached } from '../lib/asr/liveModel.js';
 const HifzRecitationMode = lazy(() => import('./HifzRecitationMode.jsx'));
 import { HifzContent } from './Hifz.jsx';
 import { scrollBehavior } from '../lib/scroll.js';
@@ -91,6 +90,37 @@ const QURAN_TABS = [
 
 export default function QuranReader() {
   const [tab, setTab] = useState('lesen');
+  const { user } = useAuth();
+  const warm = useRef(null);
+  const [initialSpeech, setInitialSpeech] = useState(null);
+  // Nur bei bereits installierten Modellen. Kein Mikrofon vor dem Tipp.
+  useEffect(() => {
+    if (!user?.consentAt || tab !== 'lesen') return;
+    let cancelled = false;
+    modelCached().then(async cached => {
+      if (!cached || cancelled) return;
+      const { createSpeech } = await import('./HifzRecitationMode.jsx');
+      if (cancelled) return;
+      const speech = createSpeech();
+      if (!speech.supported) return;
+      warm.current = speech;
+      loadQuranIndex().catch(() => {});
+      await speech.preload();
+    }).catch(() => {}); // Regulärer Start kann die Vorbereitung erneut versuchen.
+    const release = () => {
+      cancelled = true;
+      warm.current?.dispose();
+      warm.current = null;
+    };
+    const timer = setTimeout(release, 30000);
+    return () => { clearTimeout(timer); release(); };
+  }, [tab, user?.id, user?.consentAt]);
+  const selectTab = next => {
+    if (next === tab) return;
+    setInitialSpeech(next === 'auswendig' ? warm.current : null);
+    if (next === 'auswendig') warm.current = null;
+    setTab(next);
+  };
   const [surahs, setSurahs] = useState(() => peek('/quran/surahs')?.surahs ?? null);
   const [marks, setMarks] = useState(() => peek('/quran/me'));
   const [selected, setSelected] = useState(null); // { n, ayah }
@@ -103,7 +133,7 @@ export default function QuranReader() {
 
   return (
     <AppLayout title="Qur'an">
-      <Segmented className="w-full sm:w-auto mb-5" options={QURAN_TABS.map(([k, label]) => [k, label])} value={tab} onChange={setTab} />
+      <Segmented className="w-full sm:w-auto mb-5" options={QURAN_TABS.map(([k, label]) => [k, label])} value={tab} onChange={selectTab} />
 
       {tab === 'lesen' && (
         pageView ? (
@@ -119,7 +149,7 @@ export default function QuranReader() {
         )
       )}
 
-      {tab === 'auswendig' && <Suspense fallback={<SkeletonRows rows={3} />}><HifzRecitationMode surahs={surahs} /></Suspense>}
+      {tab === 'auswendig' && <Suspense fallback={<SkeletonRows rows={3} />}><HifzRecitationMode initialSpeech={initialSpeech} surahs={surahs} /></Suspense>}
       {tab === 'lernstand' && <HifzContent />}
     </AppLayout>
   );
