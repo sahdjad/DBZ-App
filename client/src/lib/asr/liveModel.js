@@ -1,7 +1,8 @@
 // Nur unveränderliche Modelldaten, niemals Mikrofon- oder Kontodaten.
 const CACHE = 'dbz-asr-live-v3';
 const prefix = '/ort/cache/';
-const keys = ['tilawa-v3-lite-c16-l256-int8@1/model.onnx', 'reference/ref-v3.json'];
+const keys = ['tilawa-v3-lite-c16-l256-int8@1/model.onnx', 'reference/ref-v3.json',
+  'tilawa-v5-word-microscope-int8@1/model.onnx'];
 const path = key => prefix + key;
 
 export async function modelCached() {
@@ -32,4 +33,14 @@ export const storage = {
   },
 };
 
-export const policy = { confirm: { after: 'delay', ms: 1100 }, countSelfCorrections: false };
+// Nur konkrete Lautverwechslungen als Übungshinweis. Keine Benotung von
+// Vokalisation, Dehnungen oder Tadschwīd. Wortfehler bleiben davon getrennt.
+export const consonantClasses = [
+  'consonant_h_ha', 'consonant_ain_hamza', 'consonant_sad_sin', 'consonant_dad_dal',
+  'consonant_ta_ta', 'consonant_qaf_kaf', 'consonant_dhal_zay', 'consonant_tha_sin',
+  'consonant_zha_dhal', 'consonant_kha_ha', 'consonant_shin_sin',
+];
+export const policy = {
+  confirm: { after: 'delay', ms: 1100 }, countSelfCorrections: false,
+  pronunciation: { classes: consonantClasses, minConf: .85 },
+};

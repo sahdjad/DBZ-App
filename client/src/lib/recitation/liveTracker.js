@@ -24,6 +24,7 @@ export class LiveTracker extends RecitationRecord {
   constructor(index, options) {
     super(index, options);
     this.issues = new Map();
+    this.soundHints = new Set();
     this.pending = new Map();
     this.searchAgain();
   }
@@ -60,7 +61,13 @@ export class LiveTracker extends RecitationRecord {
     }
     if (event.type === 'checker') this._check(event);
     else if (event.type === 'word') this._word(event, reading);
-    else if (event.type === 'signal') this.signal = event.state;
+    else if (event.type === 'sound') {
+      const g = wordIndex(this.index,event.location);
+      if (this._inside(g) && this.marks.has(g) && !this.issues.has(g)) {
+        this.approximate.add(g);
+        this.soundHints.add(g);
+      }
+    } else if (event.type === 'signal') this.signal = event.state;
     this._bump();
   }
 
@@ -90,6 +97,7 @@ export class LiveTracker extends RecitationRecord {
     this.signal = 'locked';
     if (this.last != null && g > this.last+4) this.stats.relocations++;
     this.approximate.delete(g);
+    this.soundHints.delete(g);
     const previous = this.issues.get(g);
     if (previous && (previous.kind !== 'added_word' || previous.take !== this.take || previous.position >= g)) {
       this.issues.delete(g);
@@ -104,7 +112,7 @@ export class LiveTracker extends RecitationRecord {
   _check(e) {
     const g = wordIndex(this.index, e.location);
     if (!this._inside(g) || !Object.hasOwn(issueLabels, e.errorClass)) return;
-    const issue = { g, kind: e.errorClass, take: this.take, position: this.current, due: e.due };
+    const issue = { g, kind: e.errorClass, take: this.take, position: this.current, due: e.due, reason: e.reason };
     if (e.state === 'suspected') {
       if (!this.pending.has(e.id)) this.stats.suspected++;
       this.pending.set(e.id, issue);
@@ -121,6 +129,7 @@ export class LiveTracker extends RecitationRecord {
     }
     if (e.state !== 'confirmed') return;
     this.approximate.delete(g);
+    this.soundHints.delete(g);
     if (issue.kind === 'added_word' && this.gaps.has(g)) return;
     this.issues.set(g, issue);
     // Ein Einschub ersetzt kein Wort. Bei einer ausgelassenen Passage

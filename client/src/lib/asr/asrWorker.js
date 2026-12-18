@@ -35,7 +35,7 @@ async function init() {
   });
   book = createWordBook(JSON.parse(new TextDecoder().decode(referenceBytes)));
   referenceBytes = null;
-  postMessage({ type: 'ready' });
+  postMessage({ type: 'ready', hasVerifier: !!engine.model.wordVerifier });
 }
 
 async function handle(msg) {

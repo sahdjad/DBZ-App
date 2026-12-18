@@ -17,8 +17,8 @@ function copyOrtWasm() {
     copyFileSync(join(sdk, 'assets/ref-v3.json'), join(dir, 'ref-v3.json'));
     const notices = ['LICENSE', 'NOTICE.md'].map(name => readFileSync(join(sdk, name), 'utf8'));
     writeFileSync(join(dir, 'quellen.txt'), [
-      'Tilawa v3 Lite, unverändert · yazinsai · https://github.com/yazinsai/tilawa/releases/tag/models-v3',
-      'CC BY 4.0 · https://creativecommons.org/licenses/by/4.0/ · inkl. tlog von Tarteel (CC BY 4.0)',
+      'Tilawa v3 Lite und v5 Word Microscope, unverändert · MIT · yazinsai · https://github.com/yazinsai/tilawa/releases/tag/models-v3',
+      'Trainingsdaten u. a. tlog von Tarteel · https://huggingface.co/datasets/tarteel-ai/tlog · CC BY 4.0 · https://creativecommons.org/licenses/by/4.0/',
       'Qur’an-Referenz · Tanzil · https://tanzil.net', ...notices,
     ].join('\n\n'));
   };

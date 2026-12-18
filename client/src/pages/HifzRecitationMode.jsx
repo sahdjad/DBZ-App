@@ -383,7 +383,10 @@ export default function HifzRecitationMode({ surahs }) {
   const issue = active ? [...tracker.issues.values()].reverse().find(x => nearby(x.g)) : null;
   const checking = active && tracker.checking;
   const review = checking?.g ?? issue?.g ?? (active ? [...tracker.approximate].reverse().find(nearby) : null);
-  const reviewLabel = checking ? 'Noch einmal' : issue ? issueLabels[issue.kind] : 'Unsicher';
+  const retry = checking?.reason === 'ending' ? 'Wortende wiederholen'
+    : checking?.reason === 'omitted' ? 'Wort fehlt?' : 'Noch einmal';
+  const reviewLabel = checking ? retry : issue ? issueLabels[issue.kind]
+    : tracker?.soundHints.has(review) ? 'Laut prüfen' : 'Unsicher';
   let status;
   if (!tracker) status = index ? 'Mikrofon antippen und einfach losrezitieren – die App findet die Stelle selbst.' : 'Qur\'an-Index wird geladen …';
   else if (ended) status = 'Übung beendet.';
@@ -403,14 +406,15 @@ export default function HifzRecitationMode({ surahs }) {
   const showReturn = active && !following && trackPage != null && trackPage !== page;
 
   const showReview = review != null && listening && (checking || tracker.signal === 'locked');
+  const reviewText = showReview && <span className={issue && !checking ? 'text-status-absent' : 'text-status-late'}>
+    {reviewLabel} · {surahName(index.surah[review])} {index.ayah[review]} · Wort {index.pos[review]}
+  </span>;
   const statusBlock = (
     <div className="space-y-1">
       <p className="flex items-center gap-2 text-footnote" role="status" aria-live="polite">
         {micState === 'on' || micState === 'search' ? <span className="h-2 w-2 rounded-full bg-status-present animate-pulse motion-reduce:animate-none shrink-0" aria-hidden="true" /> : null}
         {capture === 'error' && <AlertTriangle size={14} className="text-status-absent shrink-0" />}
-        {showReview ? <span className={issue && !checking ? 'text-status-absent' : 'text-status-late'}>
-          {reviewLabel} · {surahName(index.surah[review])} {index.ayah[review]} · Wort {index.pos[review]}
-        </span> : <span className={capture === 'error' ? 'text-status-absent' : 'text-sage'}>{status}</span>}
+        {reviewText || <span className={capture === 'error' ? 'text-status-absent' : 'text-sage'}>{status}</span>}
       </p>
       {slowDevice && listening && <p className="text-caption text-status-late">Dieses Gerät kommt kurz nicht hinterher – Wörter erscheinen etwas verzögert.</p>}
       {noAudio && listening && <p className="text-caption text-status-late">Das Mikrofon scheint nichts zu empfangen. Bitte Mikrofonberechtigung prüfen.</p>}
@@ -473,8 +477,9 @@ export default function HifzRecitationMode({ surahs }) {
         </button>
         <div role="status" className="text-center text-footnote text-mint-light mb-4">
           {ready ? 'Bereit · Deine Stimme bleibt auf dem Gerät' : preparing ? (progress?.total && !progress.phase ? 'Modell laden · ' + Math.round(100 * progress.loaded / progress.total) + ' %' : 'Spracherkennung startet …') : consent && supported &&
-            <button className="inline-flex items-center gap-2 min-h-11 font-medium" onClick={prepare}><Download size={16} />{prepFailed ? 'Laden fehlgeschlagen · Erneut versuchen' : 'Sprachmodell vorladen · ca. 47 MB'}</button>}
+            <button className="inline-flex items-center gap-2 min-h-11 font-medium" onClick={prepare}><Download size={16} />{prepFailed ? 'Laden fehlgeschlagen · Erneut versuchen' : 'Sprachmodell vorladen · ca. 50 MB'}</button>}
         </div>
+        {ready && speech.hasVerifier === false && <p className="text-center text-caption text-sage-muted mb-3">Wortvergleich aktiv · Zusätzliche Lautprüfung derzeit nicht verfügbar</p>}
         <div className="rounded-3xl border border-line/70 bg-card px-4 divide-y divide-line/70">
           {[
             [Target, 'Gezielt üben', 'Sure, Ayat, Seiten oder Juzʾ wählen', () => setRangeSheet(true)],
@@ -494,8 +499,9 @@ export default function HifzRecitationMode({ surahs }) {
         <Sheet title="Über Tartil" onClose={() => setSheet(null)}>
           <div className="space-y-3 text-sage text-subhead">
             <p>Tartil ist eine Übungshilfe von DBZ, unabhängig von der Tarteel-App. Der Wortvergleich nutzt die lokale Spracherkennung von Tilawa.</p>
-            <p>Modell und Lautreferenz benötigen einmalig rund 33 MB, dazu kommen etwa 14 MB für die lokale Verarbeitung. Wir empfehlen WLAN. <a className="underline" href="/ort/quellen.txt" target="_blank" rel="noreferrer">Quellen und Lizenzen</a></p>
-            <p>Wörter erscheinen nach dem erkannten Wortende. Du kannst innerhalb der Ayah zurückgehen und wiederholen. Bei „Noch einmal“ bleibt das Mikrofon an. Liest du weiter, werden bestätigte Abweichungen rot markiert. Gepunktete Wörter sind unsicher.</p>
+            <p>Beide Modelle und die Lautreferenz benötigen einmalig rund 36 MB, dazu kommen etwa 14 MB für die lokale Verarbeitung. Wir empfehlen WLAN. <a className="underline" href="/ort/quellen.txt" target="_blank" rel="noreferrer">Quellen und Lizenzen</a></p>
+            <p>Wörter erscheinen nach dem erkannten Wortende. Du kannst innerhalb der Ayah zurückgehen und wiederholen. Bei „Noch einmal“ oder „Wortende wiederholen“ bleibt das Mikrofon an. Liest du weiter, markiert die App bestätigte Wortfehler rot.</p>
+            <p>„Laut prüfen“ weist auf mögliche Verwechslungen einzelner Konsonanten hin. Gepunktete Stellen sind unsicher. Du kannst sie im Verlauf erneut üben.</p>
             <p>Die KI verfolgt die Wortfolge. Sie kann Harakāt, Aussprache und Tadschwīd nicht zuverlässig beurteilen.</p>
             <p>Deine Stimme bleibt auf dem Gerät. Deine Lehrkräfte können die gespeicherten Übungsstatistiken sehen.</p>
           </div>
@@ -518,7 +524,7 @@ export default function HifzRecitationMode({ surahs }) {
           onChromeChange={visible => { setChrome(visible); if (!visible) setShowPages(false); }}
           floatingControls={active}
           showPageSlider={!active || showPages}
-          status={statusBlock}
+          status={chrome ? statusBlock : null}
           bottom={controls}
           overlay={(
             <>
@@ -534,6 +540,11 @@ export default function HifzRecitationMode({ surahs }) {
                   <button onClick={togglePeek} className="rounded-full bg-elevated border border-line px-4 py-2 text-footnote text-ivory shadow-float inline-flex items-center gap-1.5">
                     <EyeOff size={15} /> Wieder verbergen
                   </button>
+                </div>
+              )}
+              {!chrome && reviewText && (
+                <div className="absolute inset-x-3 z-[3] flex justify-center pointer-events-none" style={{ bottom: 'calc(env(safe-area-inset-bottom) + .75rem)' }}>
+                  <p role="status" aria-live="polite" className="rounded-full bg-elevated px-4 py-2 text-center text-footnote font-semibold shadow-float">{reviewText}</p>
                 </div>
               )}
               {!chrome && (micState === 'on' || micState === 'search') && (
@@ -567,6 +578,7 @@ export default function HifzRecitationMode({ surahs }) {
             <ReviewActions list={[tracker.summary()]} index={index} surahName={surahName} onReview={begin} summary />
             {timing.current.listening != null && <details className="text-footnote text-sage">
               <summary className="cursor-pointer py-2">Geschwindigkeit auf diesem Gerät</summary>
+              <p>{speech.hasVerifier ? 'Wortvergleich und zusätzliche Lautprüfung aktiv' : 'Wortvergleich ohne zusätzliche Lautprüfung'}</p>
               <p>Start bis Mikrofon bereit · {Math.round(timing.current.listening - timing.current.start)} ms</p>
               {timing.current.first != null && <p>Zuordnung ab Mikrofonstart · {timing.current.first} ms (inkl. Sprechpausen)</p>}
               {timing.current.signal != null && timing.current.first != null && <p>Erstes Signal bis Zuordnung · {Math.max(0, Math.round(timing.current.first + timing.current.listening - timing.current.signal))} ms</p>}

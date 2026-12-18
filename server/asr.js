@@ -7,6 +7,12 @@ import path from 'path';
 
 const RELEASE = 'https://github.com/yazinsai/tilawa/releases/download/v0.2.0';
 export const ASR_FILES = {
+  verifier: {
+    release: 'https://github.com/yazinsai/tilawa/releases/download/models-v3',
+    name: 'tilawa-v5-word-microscope-int8-1.onnx', size: 2293351,
+    sha256: '419d9d508b8898e015043e64611961d63cbcee956f963f965b62f63827058013',
+    type: 'application/octet-stream',
+  },
   live: {
     release: 'https://github.com/yazinsai/tilawa/releases/download/models-v3',
     name: 'tilawa-v3-lite-c16-l256-int8-1.onnx', size: 24869045,

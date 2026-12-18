@@ -1,3 +1,6 @@
+import { AcousticEvidence, WordEnd } from './wordEnd.js';
+import { consonantClasses } from './liveModel.js';
+
 // Zweite Prüfung im lokalen Worker. Eine Positionsmeldung kann bereits mitten
 // in einer Silbe eintreffen. Erst die Lautfolge eines ganzen Worts darf die
 // Anzeige vorwärts bewegen. Wir geben keine Laut- oder Audiodaten an React.
@@ -39,7 +42,7 @@ export function createWordBook(reference) {
     const row = ref && starts.get(key(ref.surah,ref.ayah));
     return row && ref.word >= 1 && ref.word <= row.words.length ? row.base+ref.word-1 : null;
   }
-  return {at,index,total};
+  return {at,index,total,vocab:reference.inventory?.vocab || []};
 }
 
 // Die Pausen- und Einzelwortformen kommen aus der Referenz. Kurze Vokale
@@ -58,7 +61,7 @@ function unfinished(word, text) {
 }
 
 export class WordVerifier {
-  constructor(book, emit, anchor = null) {
+  constructor(book, emit, anchor = null, signal = null) {
     this.book = book;
     this.emit = emit;
     this.next = book.index(anchor);
@@ -67,7 +70,12 @@ export class WordVerifier {
     this.support = new Map();
     this.buffer = [];
     this.checks = new Map();
-    this.part = '';
+    this.signal = signal;
+    this.evidence = new AcousticEvidence(book.vocab);
+    this.recent = new Map();
+    this.notes = new Map();
+    this.insertion = null;
+    this.resetPart();
     this.clock = 0;
     this.notice = null;
     this.here = null;
@@ -79,7 +87,24 @@ export class WordVerifier {
         const i = this.book.index(e.location);
         // Prüfer kann eine alternative Fundstelle beschreiben. Er liefert
         // Zusatzinformation, nie die Erlaubnis zum Verswechsel.
-        if (i != null && e.errorClass !== 'skipped_passage') {
+        if (i == null) continue;
+        if (consonantClasses.includes(e.errorClass)) {
+          // Ein verzögertes v5-Ergebnis darf nur die passende, tatsächlich
+          // gelesene Stelle annotieren. Keine Sprünge oder roten Wortfehler.
+          if (e.state === 'confirmed' && e.confidence >= .85) {
+            if (this.recent.has(i)) this.note(i,e);
+            else if (this.next!=null && i>=this.next && i<=this.next+2) {
+              this.notes.set(i,e);
+              if(this.notes.size>6) this.notes.delete(this.notes.keys().next().value);
+            }
+          }
+          continue;
+        }
+        if (e.errorClass==='added_word' && this.insertion?.index===i && this.recent.has(i)) {
+          this.checkInsertion(i,e);
+          continue;
+        }
+        if (['wrong_word','omitted_word','added_word'].includes(e.errorClass)) {
           if (e.state === 'resolved') this.checks.delete(i);
           else this.checks.set(i,e);
           if (this.checks.size > 24) this.checks.delete(this.checks.keys().next().value);
@@ -105,33 +130,75 @@ export class WordVerifier {
     }
   }
 
+  // Ein Einschub und eine Selbstkorrektur klingen oft gleich. Nur bei
+  // übereinstimmender Position UND Lautfolge eine späte Meldung übernehmen.
+  checkInsertion(i,e) {
+    const candidate=this.insertion;
+    if (candidate?.index!==i || e?.errorClass!=='added_word' || e.state==='suspected') return;
+    this.insertion=null;
+    if (!['confirmed','uncertain'].includes(e.state) || e.observed!==candidate.text ||
+        Math.abs(e.timeMs-candidate.timeMs)>4000) return;
+    this.emit({type:'checker',id:'extra',state:e.state,errorClass:'added_word',
+      location:this.book.at(i).ref,timeMs:e.timeMs});
+  }
+
+  note(i,e) {
+    const read = this.recent.get(i);
+    if (!read || (e.occurrence && e.occurrence !== read.occurrence) ||
+        Math.abs(e.timeMs-read.timeMs)>4200) return;
+    this.emit({type:'sound',location:this.book.at(i).ref,timeMs:e.timeMs});
+  }
+
+  resetPart() {
+    this.part = '';
+    this.finalPhone = null;
+    this.lowest = 1;
+    this.startMs = null;
+  }
+
   phone(p, frameMs) {
     this.clock = (p.end+1)*frameMs;
     if (p.p === '|') this.closeWord();
     else {
+      const ms = (p.start ?? p.end)*frameMs;
+      this.startMs ??= ms;
+      if (!/[aiu]/.test(p.p)) {
+        this.finalPhone = {p:p.p,ms};
+        this.lowest = Math.min(this.lowest,p.conf ?? 1);
+      }
       this.part += p.p;
       // Eine fehlende Wortgrenze darf keinen unbegrenzten Puffer erzeugen.
       if (this.part.length > 80) this.part = this.part.slice(-40);
     }
   }
 
+  // Ohne gesprochene Fortsetzung kann der Decoder einen Laut aus dem
+  // Kontext ergänzen. Auch beim Stoppen oder Wiederanlauf nie nachtragen.
+  incomplete() {
+    if (!this.signal || !this.part || this.signal.complete(this.finalPhone,this.evidence)) return false;
+    if (this.next != null && this.fits(this.next,this.part)) this.wait('ending');
+    this.resetPart();
+    return true;
+  }
+
   pause() {
     // Bei einer Lesepause bleibt ein angebrochenes Wort offen. Insbesondere
     // ein lang gedehnter Vokal allein ist keine Wortgrenze.
-    if (!this.part || this.next == null) return;
+    if (!this.part || this.incomplete() || this.next == null) return;
     if (this.fits(this.next,this.part) || this.fits(this.here,this.part)) this.closeWord();
     else if (!unfinished(this.book.at(this.next),this.part)) this.wait();
   }
 
   finish() {
-    if (this.part) this.closeWord();
+    if (this.part && !this.incomplete()) this.closeWord();
     this.drain(true);
+    this.clear();
   }
 
   closeWord() {
     if (!this.part) return;
-    this.buffer.push({text:this.part,timeMs:this.clock});
-    this.part = '';
+    this.buffer.push({text:this.part,timeMs:this.clock,lowest:this.lowest,startMs:this.startMs});
+    this.resetPart();
     if (this.buffer.length>MAX_WAITING) this.buffer.shift();
     this.drain();
   }
@@ -141,19 +208,42 @@ export class WordVerifier {
   // Ein fehlender Laut im Wortinneren darf nur bei einem unabhängigen
   // stabilen Treffer und passendem Ende überbrückt werden. Das Ende selbst
   // kann nie durch einen vorhergesagten Positionswechsel ersetzt werden.
-  supported(i, text, timeMs) {
+  supported(i, {text, timeMs, startMs}) {
     if (!text || text.length<3 || !this.support.has(i) ||
         Math.abs(this.support.get(i)-timeMs)>5200 || this.checks.has(i)) return false;
     return this.book.at(i).variants.some(v=>{
       if (text.length!==v.length-1 || !text.endsWith(v.slice(-2))) return false;
       for(let j=0;j<v.length-2;j++) {
-        if ((/[aAuUiI]/.test(v[j]) || j===0) && v.slice(0,j)+v.slice(j+1)===text) return true;
+        if (v.slice(0,j)+v.slice(j+1)!==text) continue;
+        if (/[aAuUiI]/.test(v[j])) return true;
+        if (j===0 && this.evidence.heard(v[j],startMs-240,startMs+160)) return true;
       }
       return false;
     });
   }
 
-  wait() {
+  // Gelegentlich verschmelzen Laute im Decoder. Die zweite Spur muss
+  // die fehlenden Laute in richtiger Reihenfolge belegen. Ein abgeschnittenes
+  // Wortende wird nie ergänzt. Keine Freigabe auf Grund der Textposition.
+  recovered(i,{text,startMs,timeMs}) {
+    if (this.checks.has(i) || text.length<2) return false;
+    return this.book.at(i).variants.some(v=>{
+      const n=v.length-text.length;
+      if ((n!==1 && n!==2) || v.at(-1)!==text.at(-1)) return false;
+      if (v.endsWith(text) && /[ء-ي]/.test(v.slice(0,n))) {
+        return this.evidence.sequence(v.slice(0,n+1),startMs-480,Math.min(startMs+480,timeMs));
+      }
+      // Bei einem verschmolzenen Konsonanten brauchen wir das ganze
+      // Wort auf der frühen Spur, einschließlich der Laute davor und danach.
+      if (n!==1 || text.length<4 || !this.evidence.sequence(v,startMs-120,timeMs+80)) return false;
+      for(let j=1;j<v.length-1;j++){
+        if(v.slice(0,j)+v.slice(j+1)===text) return true;
+      }
+      return false;
+    });
+  }
+
+  wait(reason) {
     const word = this.book.at(this.next);
     if ((!this.started && !this.hasAnchor) || this.notice != null || !word) return;
     // Ein Rücksprung der Suche innerhalb derselben Ayah oder der Rest
@@ -170,7 +260,7 @@ export class WordVerifier {
     }
     if (word.variants.some(v=>text.length>v.length && text.startsWith(v))) return;
     this.notice = this.next;
-    this.emit({type:'checker',state:'suspected',id:'local',due:true,errorClass:'wrong_word',
+    this.emit({type:'checker',state:'suspected',id:'local',due:true,reason,errorClass:'wrong_word',
       location:word.ref,timeMs:this.clock});
   }
 
@@ -184,8 +274,21 @@ export class WordVerifier {
   commit(i, timeMs) {
     this.clear();
     this.started = true;
+    const check = this.checks.get(i);
     this.checks.delete(i);
     this.emit({type:'word',word:this.book.at(i).ref,timeMs});
+    if (this.insertion?.index===i) {
+      if (this.insertion.followed) this.insertion=null;
+      else {
+        this.insertion.followed=true;
+        this.checkInsertion(i,check);
+      }
+    }
+    const occurrence = (this.recent.get(i)?.occurrence || 0)+1;
+    this.recent.set(i,{occurrence,timeMs});
+    if (this.recent.size>16) this.recent.delete(this.recent.keys().next().value);
+    if (this.notes.has(i)) this.note(i,this.notes.get(i));
+    this.notes.delete(i);
     this.next = i+1;
   }
 
@@ -194,6 +297,7 @@ export class WordVerifier {
     const i = this.next;
     // Beim freien Einstieg kann das Mikrofon mitten im ersten Wort starten.
     // Bei festem Start einen unklaren Anlaut zur Wiederholung anbieten.
+    this.notes.delete(i);
     if (this.started || this.hasAnchor) {
       if (!this.started && kind === 'wrong_word' && this.checks.get(i)?.state !== 'confirmed') uncertain = true;
       this.emit({type:'checker',id:'local',state:uncertain?'uncertain':'confirmed',
@@ -231,7 +335,7 @@ export class WordVerifier {
     while (q.length && this.book.at(this.next)) {
       const i=this.next;
       const {text,timeMs}=q[0], after=q[1]?.text;
-      if (this.fits(i,text) || this.supported(i,text,timeMs)) {
+      if (this.fits(i,text) || this.supported(i,q[0]) || this.recovered(i,q[0])) {
         this.commit(i,timeMs); q.shift(); continue;
       }
       if (this.split(i,text)) {
@@ -256,10 +360,25 @@ export class WordVerifier {
       if (back!=null && (this.fits(back+1,after) || (!this.fits(i+1,text) && back===i-1))) {
         this.commit(back,timeMs); q.shift(); continue;
       }
+      // Die Folge hinter einer Lücke kann das erwartete Wort enthalten
+      // (z. B. zweimal Sulaymān in 2:102). Vor einer Selbstkorrektur
+      // deshalb das dritte Wort der Fortsetzung abwarten.
+      if (back==null && after) {
+        const skipped = [2,3].find(d=>this.book.at(i+d)?.base===this.book.at(i).base &&
+          this.fits(i+d,text) && this.fits(i+d+1,after) && (!q[2] || this.fits(i+d+2,q[2].text)));
+        if (skipped && q.length===2 && !final) break;
+        if (skipped && q.length>=3 && q.slice(0,3).every(x=>x.lowest>=.6)) {
+          for (let j=0;j<skipped;j++) this.issue('omitted_word');
+          continue;
+        }
+      }
       // Das erwartete Wort im zweiten Anlauf, ohne Fehlerwertung.
       if (after && this.fits(i,after)) {
         if (this.checks.get(i)?.errorClass==='added_word' && this.checks.get(i).state==='confirmed') this.issue('added_word');
-        else this.clear();
+        else {
+          this.clear();
+          if (back==null && !unfinished(this.book.at(i),text)) this.insertion={index:i,text,timeMs};
+        }
         q.shift(); continue;
       }
       // Erst der weitergelesene Kontext unterscheidet eine Selbstkorrektur
@@ -268,7 +387,11 @@ export class WordVerifier {
         this.issue('omitted_word'); continue;
       }
       if (after && this.fits(i+1,after) && (this.fits(i+2,q[2]?.text) || final)) {
-        this.issue('wrong_word',unfinished(this.book.at(i),text));
+        // Eine einzige schwach erkannte Konsonantenverwechslung
+        // ohne zweite Bestätigung ist kein gesicherter Wortfehler.
+        const weak = q[0].lowest < .5 && this.checks.get(i)?.state !== 'confirmed' &&
+          this.book.at(i).variants.some(v=>v.length===text.length && [...v].filter((p,j)=>p!==text[j]).length===1);
+        this.issue('wrong_word',weak || unfinished(this.book.at(i),text));
         q.shift(); continue;
       }
       // Mehrere wiederholte Wörter nach einem abgebrochenen Versuch.
@@ -278,7 +401,7 @@ export class WordVerifier {
           this.clear(); q.shift(); continue;
         }
       }
-      if (back==null && !unfinished(this.book.at(i),text)) this.wait();
+      if (back==null && !unfinished(this.book.at(i),text)) this.wait(this.fits(i+1,text) ? 'omitted' : 'mismatch');
       if (final && q.length===1) {
         if (back==null && !unfinished(this.book.at(i),text)) {
           const checker=this.checks.get(i);
@@ -335,26 +458,22 @@ export class WordVerifier {
 // liefert bei v3 die fortlaufenden Lautzellen im selben Array. Nach jeder
 // Berechnung sofort leeren, damit keine Aufnahmehistorie im Worker wächst.
 export function verifiedTake(take, book, emit, anchor) {
-  const verifier = new WordVerifier(book,emit,anchor);
-  let silence = 0;
+  const signal = new WordEnd();
+  const verifier = new WordVerifier(book,emit,anchor,signal);
   function consume(events,final) {
     const cells = take.evidence();
     verifier.events(events);
     for (const cell of cells) {
+      verifier.evidence.add(cell.heads,cell.frameMs);
       for (const phone of cell.phonemes) verifier.phone(phone,cell.frameMs);
     }
     cells.length = 0;
     if (final) verifier.finish();
-    else if (silence >= 9600) verifier.pause();
+    else if (signal.pauseMs >= 320) verifier.pause();
   }
   return {
     async pushAudio(data) {
-      for (let n=0;n<data.length;n+=320) {
-        let power = 0;
-        const end = Math.min(data.length,n+320);
-        for (let j=n;j<end;j++) power += data[j]*data[j];
-        silence = power/(end-n) < .000025 ? silence+end-n : 0;
-      }
+      signal.push(data);
       consume(await take.pushAudio(data,16000),false);
     },
     async end() { consume(await take.end(),true); },

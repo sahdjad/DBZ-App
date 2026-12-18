@@ -62,7 +62,10 @@ export class LiveSpeech {
         }
         if (m.type === 'flushed') { this.endFlush?.(); return; }
         if (m.type === 'progress') this.onProgress(m);
-        else if (m.type === 'ready') { this.ready = true; this.cancelLoad = null; resolve(); }
+        else if (m.type === 'ready') {
+          this.hasVerifier = m.hasVerifier;
+          this.ready = true; this.cancelLoad = null; resolve();
+        }
         else if (m.type === 'recitation' && this.session != null) {
           const event = m.event;
           const until = event.timeMs * 16;

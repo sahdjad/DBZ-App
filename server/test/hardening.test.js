@@ -1188,3 +1188,15 @@ test('Genehmigungen (Szenarien C, D, E, I, J): Antrag statt Löschung, Freigabe 
   const mine = (await teacher('GET', '/change-requests/mine')).data.requests.map((r) => r.status);
   assert.ok(mine.includes('executed') && mine.includes('rejected') && mine.includes('withdrawn') && mine.includes('expired'));
 });
+
+test('Tartil-Modelle und Lautreferenz erfordern Anmeldung und stimmen mit der Modellliste überein', async () => {
+  const { ASR_FILES } = await import('../asr.js');
+  const registry = JSON.parse(fs.readFileSync(new URL('../../client/node_modules/@tilawa/core/dist/models-v3.json',import.meta.url)));
+  const anon = client();
+  for (const [file, spec] of [[ASR_FILES.live,registry.tiers.find(t=>t.tier==='lite')],[ASR_FILES.verifier,registry.verifier]]) {
+    assert.equal(file.sha256,spec.sha256);
+    assert.equal(file.size,spec.bytes);
+    assert.equal((await anon('GET','/asr/v3/'+spec.base+'model.onnx')).status,401);
+  }
+  assert.equal((await anon('GET','/asr/v3/reference/ref-v3.json')).status,401);
+});

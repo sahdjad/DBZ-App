@@ -4213,6 +4213,7 @@ router.get('/quran/reciters', requireAuth, (_req, res) => res.json({ reciters: R
 // ist über die feste Prüfsumme unveränderlich.
 router.get('/asr/:file(model|vocab)', requireAuth, (req, res) => serveAsr(req.params.file, res));
 router.get('/asr/v3/models/tilawa-v3-lite-c16-l256-int8/1/model.onnx', requireAuth, (_req, res) => serveAsr('live', res));
+router.get('/asr/v3/models/tilawa-v5-word-microscope-int8/1/model.onnx', requireAuth, (_req, res) => serveAsr('verifier', res));
 router.get('/asr/v3/reference/ref-v3.json', requireAuth, (_req, res, next) => {
   const built = new URL('../client/dist/ort/ref-v3.json', import.meta.url);
   const source = new URL('../client/node_modules/@tilawa/core/assets/ref-v3.json', import.meta.url);

@@ -220,3 +220,125 @@ test('Nur ein bestätigter Einschub bleibt beim nächsten korrekten Wort erhalte
   assert.deepEqual(tr.summary().wordIssues,[{word:'2:136:31',kind:'added_word'}]);
   assert.equal(tr.summary().missedWords.length,0);
 });
+
+test('Ein vom Modell ergänzter Schlusslaut ohne Ausklang zählt weder bei Pause noch bei Stopp', async()=>{
+  const text=ref.ayahs.find(x=>x.s===2 && x.a===102).waqf[6][0];
+  const samples=ms=>new Float32Array(ms*16).fill(.05);
+  for(const [tail,pause,expected] of [[100,true,0],[140,true,0],[160,false,0],[200,false,0],[240,true,1],[340,false,1]]){
+    const events=[],cells=[];
+    const result=verifiedTake({
+      evidence:()=>cells,
+      async pushAudio(){ return []; },
+      async end(){ return []; }
+    },book,e=>events.push(e),id(102,7));
+    cells.push({frameMs:40,phonemes:[...text].map((p,j)=>({p,start:j,end:j,conf:.99}))});
+    await result.pushAudio(samples((text.length-1)*40+tail));
+    if(pause) await result.pushAudio(new Float32Array(400*16));
+    if(pause && !expected) assert.ok(events.some(e=>e.reason==='ending'));
+    await result.end();
+    assert.equal(events.filter(e=>e.type==='word').length,expected);
+    assert.ok(!events.some(e=>e.state==='confirmed'));
+  }
+});
+
+test('Beim neuen Anlauf nach einem abgebrochenen Wort bleibt der Zähler bis zum Wortende stehen',async()=>{
+  const text=ref.ayahs.find(x=>x.s===2 && x.a===102).waqf[6][0];
+  const events=[],cells=[];
+  const take=verifiedTake({evidence:()=>cells,async pushAudio(){return [];},async end(){return [];}},
+    book,e=>events.push(e),id(102,7));
+  const say=async(start,tail)=>{
+    cells.push({frameMs:40,phonemes:[...text].map((p,j)=>({p,start:start+j,end:start+j}))});
+    await take.pushAudio(new Float32Array(16*((text.length-1)*40+tail)).fill(.04));
+    await take.pushAudio(new Float32Array(16*400));
+  };
+  await say(0,120);
+  assert.deepEqual(events.map(e=>e.state),['suspected']);
+  await say(text.length+12,240);
+  await take.end();
+  assert.deepEqual(events.map(e=>e.state||e.type),['suspected','resolved','word']);
+  assert.deepEqual(events.at(-1).word,id(102,7));
+});
+
+test('Zwei Auslassungen brauchen eine eindeutige Fortsetzung und erhalten getrennte Positionen',()=>{
+  const {tr,read}=setup(102);
+  read(102,1,6);
+  read(102,9,10);
+  assert.equal(tr.current,at(102,6));
+  read(102,11,11);
+  assert.deepEqual(tr.summary().wordIssues,[7,8].map(w=>({word:'2:102:'+w,kind:'omitted_word'})));
+  assert.equal(tr.current,at(102,11));
+});
+
+test('Zusätzlicher Lautprüfer annotiert nur die erkannte Stelle und lässt einen neuen Versuch zu',()=>{
+  const {v,tr,read}=setup(102);
+  read(102,1,7);
+  const event={type:'checker',state:'confirmed',errorClass:'consonant_qaf_kaf',location:id(102,7),confidence:.96,timeMs:v.clock,occurrence:1};
+  v.events([{...event,location:id(138,10)},{...event,state:'uncertain'},{...event,confidence:.6},{...event,errorClass:'ghunna'}]);
+  assert.equal(tr.approximate.size,0);
+  v.events([event]);
+  assert.equal(tr.current,at(102,7));
+  assert.deepEqual(tr.summary().approximateWords,['2:102:7']);
+  assert.deepEqual(tr.summary().wordIssues,[]);
+  read(102,7,8);
+  v.events([event]);
+  assert.equal(tr.approximate.size,0);
+  assert.equal(tr.counts().memory,8);
+});
+
+test('Bei einer schwachen Konsonantenverwechslung an einer Stelle bleibt die Wertung offen',()=>{
+  for (const confidence of [.3,.97]) {
+    const {v,tr,read,lock}=setup(102);
+    read(102,1,8);
+    lock(102,9,1);
+    const changed=phones(102,9).replace('ف','س');
+    assert.notEqual(changed,phones(102,9));
+    for (const p of changed+'|') v.phone({p,conf:p==='س'?confidence:1,end:v.clock/40},40);
+    assert.equal(tr.current,at(102,8));
+    assert.equal(tr.checking.g,at(102,9));
+    read(102,10,11);
+    assert.equal(tr.marks.get(at(102,9)),confidence<.5?undefined:'missed');
+    assert.equal(tr.approximate.has(at(102,9)),confidence<.5);
+    assert.equal(tr.current,at(102,11));
+  }
+});
+
+test('Zweite Lautspur ergänzt einen verschmolzenen Konsonanten nur mit vollständigem Beleg',()=>{
+  const text=phones(102,11);
+  const fragment=text.replace('ن','');
+  assert.notEqual(fragment,text);
+  for(const full of [true,false]){
+    const {v,tr,say}=setup(102,11);
+    const vocab=ref.inventory.vocab;
+    const seq=full?text:fragment;
+    const inter1=new Float32Array(seq.length*vocab.length).fill(-20);
+    [...seq].forEach((p,k)=>{inter1[vocab.length*k+vocab.findIndex(x=>x.char===p)]=-.02;});
+    v.evidence.add({vocab:vocab.length,inter1,nFrames:seq.length,startFrame:0},40);
+    say(fragment);
+    assert.equal(tr.current,full?at(102,11):null);
+  }
+});
+
+test('Ähnliches Folgewort während einer Selbstkorrektur löst keine doppelte Auslassung aus',()=>{
+  const {tr,read}=setup(102);
+  read(102,1,6);
+  read(102,9,9);
+  read(102,7,10);
+  assert.equal(tr.current,at(102,10));
+  assert.equal(tr.counts().memory,10);
+  assert.equal(tr.issues.size,0);
+});
+
+test('Ein später Zusatzhinweis gilt nur bei derselben Lautfolge und ergibt keine Lücke',()=>{
+  for(const [observed,expected] of [[phones(138,10),true],['unpassend',false]]){
+    const {tr,v,read}=setup(136,29);
+    read(136,29,30);
+    read(138,10,10);
+    read(136,31,31);
+    assert.equal(tr.approximate.size,0);
+    v.events([{type:'checker',state:'uncertain',location:id(136,31),timeMs:v.clock,
+      errorClass:'added_word',observed}]);
+    assert.equal(tr.approximate.has(at(136,31)),expected);
+    assert.equal(tr.counts().missed,0);
+    assert.equal(tr.issues.size,0);
+  }
+});
