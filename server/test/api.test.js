@@ -2645,7 +2645,10 @@ test('Hausaufgaben-Übersicht: x von y pro Schüler und Woche; Audio + schriftli
   const r = await me('POST', `/assignments/${text2.id}/submit`, { text: 'Antwort 2' });
   assert.equal(r.status, 400, 'zweite schriftliche am selben Tag gesperrt');
   // Woche der Frist abfragen (Frist kann am Wochenende schon in der nächsten Woche liegen).
-  const ov = (await teacher('GET', `/homework-overview?classId=class_3&week=${due.slice(0, 10)}`)).data;
+  // Die API gruppiert nach lokaler Schulzeit. Sonntagabend UTC kann schon Montag sein.
+  const dueLocal = new Date(due);
+  const day = new Date(+dueLocal - dueLocal.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+  const ov = (await teacher('GET', `/homework-overview?classId=class_3&week=${day}`)).data;
   const row = ov.students.find((x) => x.id === st.id);
   assert.ok(row.total >= 3);
   assert.equal(row.done, 2);
