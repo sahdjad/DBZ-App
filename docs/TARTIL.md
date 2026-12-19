@@ -61,6 +61,9 @@ Die folgenden Tests nutzen öffentliche Aufnahmen von Alafasy im selben Format w
 | Vor 2:137 eine Pause von 650 ms und 2:136 ab 41,52 s einfügen | Der neue Anlauf hebt den vorläufigen Hinweis auf. Keine bleibende Markierung. |
 | 2:102 bei 2,90 s, 5,35 s und 14,90 s abbrechen und Stille anfügen | Nur 3, 6 und 13 vollständige Wörter zählen. |
 | 2:102 bis 8,21 s, 800 ms Pause, erneut ab 3,73 s bis 11,70 s | Wort 8 erst beim tatsächlichen Weiterlesen anzeigen, keine doppelte Zählung. |
+| 2:136 bis 42,96 s, 650 ms Pause, 2:136 ab 41,52 s, dann ganz 2:137 | Keine rote Markierung. Gibt der Decoder dabei ein Wort mit doppeltem Laut aus (gemessen: الله in 2:137:16 als „لAههu“), zählt es nur als unsicher. |
+| 1:2 bis 1:5 frei, ohne Pause dazwischen | Stelle nach dem eindeutigen Weiterlesen gefunden, 1:2 nachgetragen. Der Artikel am Ayah-Anfang ohne Hamzat al-Waṣl (1:3:1 als „رaحمAنi“) zählt normal. Bekannte Grenze: das Modell lieferte 1:3:2 einmal ohne Schluss-م – das bleibt eine Wortabweichung. |
+| 1:2 allein frei | Die Wortfolge steht mehrfach im Qur’an. Die App bleibt bei „Mehrere Stellen passen“ und empfiehlt am Ende „Gezielt üben“. |
 
 Bei zu einem Lautblock verschmolzenen oder zerstückelten Wörtern können einzelne Positionen verdeckt bleiben. Ein eingeschobenes Wort direkt vor dem richtigen Wort kann wie eine Selbstkorrektur klingen. Diese Fälle getrennt von Auslassungen und Ersetzungen auswerten.
 
