@@ -958,7 +958,7 @@ body {
   .dbz-tab-lens { border-radius: 2rem }
   body:has(.mushaf-immersive) .dbz-tabbar,
   body:has([data-dbz-fullscreen]) .dbz-tabbar,
-  body:has(input:focus,textarea:focus,[contenteditable=true]:focus) .dbz-tabbar { visibility:hidden; pointer-events:none }
+  body:has(input:not([type=checkbox],[type=radio],[type=range],[type=file],[type=button],[type=submit]):focus,textarea:focus,[contenteditable=true]:focus) .dbz-tabbar { visibility:hidden; pointer-events:none }
 }
 
 .tartil-mic {
@@ -1069,4 +1069,13 @@ body {
   color: transparent !important;
   -webkit-text-fill-color: transparent;
   text-shadow: none;
+}
+
+/* Nur auf Wunsch in der iOS-App. Übergangsereignisse bleiben erhalten. */
+html.dbz-simple-ios *, html.dbz-simple-ios *::before, html.dbz-simple-ios *::after {
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+  transition-duration: 1ms !important;
+  animation-duration: 1ms !important;
+  animation-iteration-count: 1 !important;
 }

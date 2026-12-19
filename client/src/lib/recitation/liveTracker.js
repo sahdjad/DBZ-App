@@ -40,6 +40,12 @@ export class LiveTracker extends RecitationRecord {
     this._bump();
   }
 
+  // Nach einem App-Wechsel ist die offene Seite kein Beleg für die
+  // nächste Sure. Markierungen und Verlauf bleiben in searchAgain erhalten.
+  shouldSearchOnResume(background, elapsedMs) {
+    return this.scope.kind === 'free' && (!!background || elapsedMs >= 15000);
+  }
+
   // Übergreifende Seiten und Juzʾ werden frei erkannt und unten auf den
   // erlaubten Bereich begrenzt. Ein einzelner Sure-Bereich bekommt einen Anker.
   passage() {
@@ -112,7 +118,7 @@ export class LiveTracker extends RecitationRecord {
   _check(e) {
     const g = wordIndex(this.index, e.location);
     if (!this._inside(g) || !Object.hasOwn(issueLabels, e.errorClass)) return;
-    const issue = { g, kind: e.errorClass, take: this.take, position: this.current, due: e.due, reason: e.reason };
+    const issue = { g, kind: e.errorClass, take: this.take, position: this.current, due: e.due, reason: e.reason, alternative: e.alternative };
     if (e.state === 'suspected') {
       if (!this.pending.has(e.id)) this.stats.suspected++;
       this.pending.set(e.id, issue);

@@ -108,7 +108,7 @@ export class LiveSpeech {
     this.worker.postMessage({ type: 'audio', runId: this.runId, data }, [data.buffer]);
   }
 
-  async start(session, passage = null, anchor = null) {
+  async start(session, passage = null, anchor = null, free = !passage && !anchor) {
     const intent = this.intent = (this.intent || 0) + 1;
     if (this.flushing) await this.flushing;
     if (intent !== this.intent) return;
@@ -166,7 +166,7 @@ export class LiveSpeech {
       if (gen !== this.generation) return;
       const node = new AudioWorkletNode(ctx, 'dbz-capture');
       const rate = ctx.sampleRate;
-      this.worker.postMessage({ type: 'reset', runId: this.runId, passage, anchor });
+      this.worker.postMessage({ type: 'reset', runId: this.runId, passage, anchor, free });
       node.port.onmessage = (e) => {
         if (gen !== this.generation || !this.worker) return;
         const chunk = downsample(e.data, rate);

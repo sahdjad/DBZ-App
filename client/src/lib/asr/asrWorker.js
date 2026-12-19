@@ -61,7 +61,7 @@ async function handle(msg) {
     const session = msg.passage ? engine.startMemorization(msg.passage, policy) : engine.startFreeRecitation(policy);
     take = verifiedTake(session,book,event => {
       postMessage({ type: 'recitation', runId:msg.runId, event });
-    },msg.anchor);
+    },msg.anchor,msg.free);
     return;
   }
   if (msg.runId !== runId || !take) return;

@@ -151,3 +151,17 @@ test('Zurückgezogener Vers zählt nicht, auch nach erneutem Start werden keine 
   send(tr,position(3,1,.1),2);
   assert.equal(tr.current,null);
 });
+
+test('Nach App-Wechsel oder längerer Pause frei suchen und bisherige Wörter behalten',()=>{
+  const free=new LiveTracker(ix);
+  read(free,1,6);
+  assert.equal(free.shouldSearchOnResume(false,800),false);
+  assert.equal(free.shouldSearchOnResume(true,800),true);
+  assert.equal(free.shouldSearchOnResume(false,15000),true);
+  free.searchAgain();
+  assert.equal(free.anchor(),null);
+  assert.equal(free.current,null);
+  assert.equal(free.counts().memory,6);
+  const focused=new LiveTracker(ix,{scope:{kind:'focused',from:at(1),to:at(12)}});
+  assert.equal(focused.shouldSearchOnResume(true,30000),false);
+});

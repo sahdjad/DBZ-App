@@ -56,7 +56,16 @@ export default function PullToRefresh({ scrollRef, contentRef, onRefresh }) {
       if (iconRef.current && !s.busy) iconRef.current.style.transform = `rotate(${Math.min(1, px / PULL_THRESHOLD) * 270}deg)`;
     };
 
+    const cancel = () => {
+      if (s.startY == null) return;
+      if (s.pull) paint(0, true);
+      s.startY = null;
+      s.pull = 0;
+      s.armed = false;
+    };
     const onStart = (e) => {
+      cancel();
+      if (e.target.closest?.('button,a[href],input,select,textarea,summary,label,[role="button"],[role="tab"],[role="switch"],[contenteditable="true"]')) return;
       if (s.busy || e.touches.length !== 1 || root.scrollTop > 0 || innerScrolled(e.target, root)) { s.startY = null; return; }
       s.startY = e.touches[0].clientY;
       s.startX = e.touches[0].clientX;
@@ -64,15 +73,16 @@ export default function PullToRefresh({ scrollRef, contentRef, onRefresh }) {
     };
     const onMove = (e) => {
       if (s.startY == null) return;
+      if (!e.cancelable || e.touches.length !== 1) { cancel(); return; }
       const dy = e.touches[0].clientY - s.startY;
       const dx = e.touches[0].clientX - s.startX;
       // Erst entscheiden: senkrecht nach unten ziehen? Sonst gehört die Geste dem Inhalt.
       if (!s.decided) {
-        if (Math.abs(dy) < 4 && Math.abs(dx) < 4) return;
+        if (Math.abs(dy) < 10 && Math.abs(dx) < 10) return;
         s.decided = true;
         if (dy <= 0 || Math.abs(dx) > Math.abs(dy) || root.scrollTop > 0) { s.startY = null; return; }
       }
-      if (dy <= 0) { s.pull = 0; paint(0); return; }
+      if (dy <= 0) { s.armed = false; s.pull = 0; paint(0); return; }
       e.preventDefault(); // kein Mitscrollen/Zurückfedern des Browsers
       s.pull = pullDistance(dy);
       if (!s.armed && s.pull >= PULL_THRESHOLD) s.armed = true;
@@ -96,7 +106,7 @@ export default function PullToRefresh({ scrollRef, contentRef, onRefresh }) {
     const onEnd = async () => {
       if (s.startY == null) return;
       s.startY = null;
-      if (!s.armed) { paint(0, true); return; }
+      if (!s.armed) { if (s.pull) paint(0, true); return; }
       haptic(); // beim Loslassen: auf dem iPhone nur innerhalb einer Berührung zuverlässig
       s.busy = true;
       paint(PULL_HOLD, true);
@@ -111,12 +121,12 @@ export default function PullToRefresh({ scrollRef, contentRef, onRefresh }) {
     root.addEventListener('touchstart', onStart, { passive: true });
     root.addEventListener('touchmove', onMove, { passive: false });
     root.addEventListener('touchend', onEnd, { passive: true });
-    root.addEventListener('touchcancel', onEnd, { passive: true });
+    root.addEventListener('touchcancel', cancel, { passive: true });
     return () => {
       root.removeEventListener('touchstart', onStart);
       root.removeEventListener('touchmove', onMove);
       root.removeEventListener('touchend', onEnd);
-      root.removeEventListener('touchcancel', onEnd);
+      root.removeEventListener('touchcancel', cancel);
     };
   }, [scrollRef, contentRef, onRefresh]);
 

@@ -1,3 +1,4 @@
+import SimilarAyat from './SimilarAyat.jsx';
 import { isCleanReview, reviewAyat } from '../lib/recitation/review.js';
 import { sendSession } from '../lib/recitation/outbox.js';
 // „Auswendig rezitieren" – KI-Rezitation auf der echten Mushaf-Seite, im
@@ -123,6 +124,11 @@ export default function HifzRecitationMode({ surahs, initialSpeech }) {
       rerender();
     },
     onState: (state, err) => {
+      if (state === 'requesting' && metaRef.current?.freshSearch) {
+        // Erst nach dem Abschluss der vorherigen Aufnahme zurücksetzen.
+        trackerRef.current.searchAgain();
+        metaRef.current.freshSearch = false;
+      }
       if (state === 'listening') {
         timing.current.listening ??= performance.now();
         setReady(speechRef.current.ready);
@@ -237,12 +243,25 @@ export default function HifzRecitationMode({ surahs, initialSpeech }) {
     metaRef.current = { id: newSessionId(), startedAt: new Date().toISOString(), activeSec: 0, hiddenSec: 0, visibleSec: 0 };
     setEnded(false); setSaveState('idle'); setFollowing(true); setPeek(false); setSheet(null);
     if (tr.phase === 'tracking') setPage(index.pageOf(tr.cursor));
-    speech.start(metaRef.current.id, trackerRef.current.passage(), trackerRef.current.anchor());
+    speech.start(metaRef.current.id, tr.passage(), tr.anchor(), scope.kind === 'free');
     rerender();
   };
-  const resume = () => { if (trackerRef.current && !ended) { setCaptureError(null); speech.start(metaRef.current.id, trackerRef.current.passage(), trackerRef.current.anchor()); } };
+  const resume = () => {
+    const tr = trackerRef.current, m = metaRef.current;
+    if (!tr || !m || ended) return;
+    setCaptureError(null);
+    setFollowing(true);
+    m.freshSearch = tr.shouldSearchOnResume(m.background, Date.now() - (m.pausedAt ?? Date.now()));
+    m.background = false;
+    m.pausedAt = null;
+    speech.start(m.id, tr.passage(), m.freshSearch ? null : tr.anchor(), tr.scope.kind === 'free');
+  };
   const pause = (background = false) => {
     const current = metaRef.current;
+    if (current) {
+      current.background ||= background === true;
+      current.pausedAt ??= Date.now();
+    }
     setCapture('paused');
     speech.stop().then(() => { if (current === metaRef.current) save(background === true); });
   };
@@ -414,7 +433,9 @@ export default function HifzRecitationMode({ surahs, initialSpeech }) {
 
   const showReview = review != null && listening && (checking || tracker.signal === 'locked');
   const reviewText = showReview && <span className={retryLine || (issue && !checking) ? 'text-status-absent' : 'text-status-late'}>
-    {reviewLabel} · {surahName(index.surah[review])} {index.ayah[review]} · Wort {index.pos[review]}
+    {checking?.alternative
+      ? `Ähnlich wie ${checking.alternative.surah}:${checking.alternative.ayah} · Wort ${index.pos[review]} prüfen`
+      : `${reviewLabel} · ${surahName(index.surah[review])} ${index.ayah[review]} · Wort ${index.pos[review]}`}
   </span>;
   const statusBlock = (
     <div className="space-y-1">
@@ -490,10 +511,11 @@ export default function HifzRecitationMode({ surahs, initialSpeech }) {
         <div className="rounded-3xl border border-line/70 bg-card px-4 divide-y divide-line/70">
           {[
             [Target, 'Gezielt üben', 'Sure, Ayat, Seiten oder Juzʾ wählen', () => setRangeSheet(true)],
+            [BookOpenText, 'Mutaschābihāt', 'Ähnliche Ayat · Juzʾ 29 und 30', () => setSheet('similar')],
             [Mic, 'Seite ' + page + ' üben', 'Direkt ab dem ersten Wort', startPage],
             [BookOpen, 'Seite ansehen', 'Muṣḥaf ohne Mikrofon öffnen', () => setOpen(true)],
           ].map(([Icon, title, detail, action]) => (
-            <button key={title} className="w-full flex items-center text-left gap-4 py-4 disabled:opacity-50" disabled={!index || (Icon !== BookOpen && (!consent || !supported))} onClick={action}>
+            <button key={title} className="w-full flex items-center text-left gap-4 py-4 disabled:opacity-50" disabled={!index || (Icon !== BookOpen && Icon !== BookOpenText && (!consent || !supported))} onClick={action}>
               <Icon size={22} strokeWidth={1.7} className="shrink-0 text-mint-light" />
               <span className="flex-1"><span className="block text-body font-medium text-ivory">{title}</span><span className="block text-footnote text-sage-muted">{detail}</span></span>
               <ChevronRight className="text-sage-muted" size={17} />
@@ -502,6 +524,11 @@ export default function HifzRecitationMode({ surahs, initialSpeech }) {
         </div>
         <p className="mt-4 text-center text-caption text-sage-muted">KI-Übungshilfe von DBZ · Keine Tadschwīd-Bewertung</p>
       </section>
+      {sheet === 'similar' && index && (
+        <Sheet title="Mutaschābihāt" onClose={() => setSheet(null)}>
+          <SimilarAyat index={index} surahName={surahName} begin={consent && supported ? begin : null} />
+        </Sheet>
+      )}
       {sheet === 'about' && (
         <Sheet title="Über Tartil" onClose={() => setSheet(null)}>
           <div className="space-y-3 text-sage text-subhead">

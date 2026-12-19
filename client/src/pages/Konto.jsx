@@ -1,3 +1,4 @@
+import SimpleModeButton from '../components/SimpleModeButton.jsx';
 import { useEffect, useState } from 'react';
 import { UserCog, Save, KeyRound, Users, Link2, Unlink, RefreshCw, Copy, Monitor, Sun, Moon, Bell, BellOff, Trash2, Languages, Contact as IdCard } from 'lucide-react';
 import AppLayout from '../components/AppLayout.jsx';
@@ -625,6 +626,7 @@ function AppVersionCard() {
         <div className="text-sm text-sage">Stand: <span className="text-ivory">{buildLabel()}</span></div>
         <Button size="sm" variant="outline" onClick={check} loading={busy}><RefreshCw size={16} /> Nach Updates suchen</Button>
       </div>
+      <SimpleModeButton />
       <p className="mt-3 flex flex-wrap gap-x-4 gap-y-1 text-footnote text-sage-muted">
         <a href="#/impressum" className="hover:underline">Impressum</a><a href="#/datenschutz" className="hover:underline">Datenschutz</a>
       </p>

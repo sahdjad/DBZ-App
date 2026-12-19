@@ -46,7 +46,7 @@ export function nativeTabsPayload(tabs, activeIndex, countFor, labelFor = (t) =>
   };
 }
 
-function call(method, options = {}) {
+async function call(method, options = {}) {
   const cap = window.Capacitor;
   if (cap?.nativePromise) return cap.nativePromise('DBZTabBar', method, options);
   const plugin = cap?.Plugins?.DBZTabBar;

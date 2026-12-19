@@ -1,3 +1,4 @@
+import { simpleMode } from './simpleMode.js';
 // Leichtes haptisches Feedback (kurzes "Ticken") beim Antippen.
 // - Native iPhone-App (Capacitor): echte Taptic Engine (Haptics-Plugin).
 // - Android (Chrome): Vibrations-Schnittstelle.
@@ -18,7 +19,7 @@ export function setHapticsEnabled(on) {
 }
 
 export function haptic(kind = 'light') {
-  if (!hapticsEnabled()) return;
+  if (simpleMode() || !hapticsEnabled()) return;
   const now = Date.now();
   if (now - last < 60) return; // nicht doppelt bei einem Tippen
   last = now;
@@ -27,9 +28,10 @@ export function haptic(kind = 'light') {
     const cap = typeof window !== 'undefined' ? window.Capacitor : null;
     if (cap?.isNativePlatform?.() && cap.Plugins?.Haptics) {
       const H = cap.Plugins.Haptics;
-      if (kind === 'success') H.notification({ type: 'SUCCESS' });
-      else if (kind === 'warning') H.notification({ type: 'WARNING' });
-      else H.impact({ style: kind === 'medium' ? 'MEDIUM' : 'LIGHT' });
+      const result = kind === 'success' || kind === 'warning'
+        ? H.notification({ type: kind.toUpperCase() })
+        : H.impact({ style: kind === 'medium' ? 'MEDIUM' : 'LIGHT' });
+      Promise.resolve(result).catch(() => {});
       return;
     }
     if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
@@ -51,6 +53,7 @@ export function haptic(kind = 'light') {
     // Auswahllisten oder die Tastatur) -> vorherigen Fokus sofort zurückgeben.
     const prev = document.activeElement;
     label.click();
+    if (label.contains(document.activeElement)) document.activeElement.blur();
     if (prev && prev !== document.body && prev !== document.activeElement && typeof prev.focus === 'function') {
       try { prev.focus({ preventScroll: true }); } catch { /* egal */ }
     }

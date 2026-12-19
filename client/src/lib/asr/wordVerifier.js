@@ -19,6 +19,24 @@ export function createWordBook(reference) {
     total += row.words.length;
     rows.push(row);
   }
+  // Gleicher Vers oder gleicher Beginn. Nur zur Kandidatensuche
+  // normalisieren, die Entscheidung fällt anhand der gehörten Wörter.
+  const groups = new Map();
+  const startsAt = new Map();
+  for (const row of rows) {
+    const k = row.words.slice(0,3).join('|').replace(short,'');
+    if (!groups.has(k)) groups.set(k,[]);
+    const group = groups.get(k);
+    group.push(row);
+    startsAt.set(row.base,group);
+  }
+  function candidates(i) {
+    const word=at(i);
+    const group=word && startsAt.get(word.base);
+    if (!group || group.length<2) return [];
+    const offset=i-word.base;
+    return group.filter(row=>row.words.length>offset).map(row=>row.base+offset);
+  }
   const recent = new Map();
   function at(i) {
     if (!Number.isInteger(i) || i < 0 || i >= total) return null;
@@ -42,7 +60,39 @@ export function createWordBook(reference) {
     const row = ref && starts.get(key(ref.surah,ref.ayah));
     return row && ref.word >= 1 && ref.word <= row.words.length ? row.base+ref.word-1 : null;
   }
-  return {at,index,total,vocab:reference.inventory?.vocab || []};
+  // Erst bei stockender Zuordnung aufbauen. Das längste Wort schränkt
+  // die Suche ein, anschließend die vollständige Folge prüfen.
+  let lookup;
+  function uniqueStart(words) {
+    if (!lookup) {
+      lookup = new Map();
+      for (const row of rows) {
+        row.words.forEach((v,n) => {
+          const i = row.base+n;
+          const forms=[v,...row.waqf[n],...row.iso[n]];
+          if (n===0) forms.push(...forms.filter(form=>ARTICLE.test(form)).map(form=>form.slice(2)));
+          for (const form of forms) {
+            if (!form) continue;
+            const k = form.replace(short,'');
+            if (!lookup.has(k)) lookup.set(k,[]);
+            const list = lookup.get(k);
+            if (list.at(-1)!==i) list.push(i);
+          }
+        });
+      }
+    }
+    const keys = words.map(w => w.text.replace(short,''));
+    const slot = keys.reduce((best,k,j)=>k.length>keys[best].length ? j : best,0);
+    let found=null;
+    for (const i of lookup.get(keys[slot]) || []) {
+      const start=i-slot;
+      if (!words.every((w,j)=>matches(at(start+j),w.text))) continue;
+      if (found!=null) return null;
+      found=start;
+    }
+    return found;
+  }
+  return {at,index,uniqueStart,candidates,total,vocab:reference.inventory?.vocab || []};
 }
 
 // Die Pausen- und Einzelwortformen kommen aus der Referenz. Kurze Vokale
@@ -79,8 +129,9 @@ function unfinished(word, text) {
 }
 
 export class WordVerifier {
-  constructor(book, emit, anchor = null, signal = null) {
+  constructor(book, emit, anchor = null, signal = null, free = !anchor) {
     this.book = book;
+    this.free = free;
     this.emit = emit;
     this.next = book.index(anchor);
     this.hasAnchor = this.next != null;
@@ -131,6 +182,20 @@ export class WordVerifier {
       }
       if (e.type !== 'position') continue;
       const best = e.observed?.[0];
+      // Das SDK hält auch eine bereits eindeutige letzte Silbe manchmal
+      // bis zum nächsten Vers zurück. Nur Kandidaten vormerken. Solange
+      // mehrere passen, darf selbst ein perfekter Positionswert nichts zählen.
+      if (this.free && this.next==null && e.state==='locked' && !e.hold && e.spanHold &&
+          best?.confidence===1 && best.per===0 && best.span?.start?.word===1 && best.word?.word>=4) {
+        const start=this.book.index(best.span.start);
+        const options=this.book.candidates(start);
+        if (options.length>1) {
+          this.next=start;
+          this.options=options;
+          this.here=this.book.index(best.word);
+          this.drain();
+        }
+      }
       if (e.state !== 'locked' || e.hold || e.spanHold || !best || best.confidence < .6) {
         if (this.next == null) this.emit({type:'signal',state:e.state==='lost'?'lost':'ambiguous',timeMs:e.timeMs});
         continue;
@@ -143,6 +208,7 @@ export class WordVerifier {
       if (this.next == null) {
         this.next = this.book.index(best.span?.start);
         if (this.next == null) continue;
+        if (this.free) this.options = this.book.candidates(this.next);
         this.drain();
       }
     }
@@ -253,7 +319,10 @@ export class WordVerifier {
     if (!this.part) return;
     this.buffer.push({text:this.part,timeMs:this.clock,lowest:this.lowest,clearPhones:this.clearPhones,startMs:this.startMs});
     this.resetPart();
-    if (this.buffer.length>MAX_WAITING) this.buffer.shift();
+    if (this.buffer.length > (this.options?.length>1 ? 64 : MAX_WAITING)) {
+      this.buffer.shift();
+      if (this.options?.length>1) this.options = this.options.map(i=>i+1);
+    }
     this.drain();
   }
 
@@ -297,14 +366,27 @@ export class WordVerifier {
     });
   }
 
+  // Der ähnliche Vers ist ein Hinweis für die Übung, kein Beweis
+  // für einen Wechsel. Nur nach einem tatsächlich gelesenen Anfang.
+  alternative(i, item) {
+    const expected=this.book.at(i);
+    if (!expected || expected.ref.word<4 || !item || item.lowest<.7 ||
+        ![1,2,3].every(n=>this.recent.has(i-n))) return null;
+    const matchesAt=this.book.candidates(i).filter(j=>j!==i && this.fits(j,item.text) &&
+      [1,2,3].every(n=>this.fits(j-n,this.book.at(i-n).variants[0])));
+    return matchesAt.length===1 ? this.book.at(matchesAt[0]).ref : null;
+  }
+
   wait(reason) {
     const word = this.book.at(this.next);
-    if ((!this.started && !this.hasAnchor) || this.notice != null || !word) return;
+    if (this.options?.length>1 || (!this.started && !this.hasAnchor) || this.notice != null || !word) return;
     // Ein Rücksprung der Suche innerhalb derselben Ayah oder der Rest
     // eines zuvor gelesenen Worts kann ein erneuter Anlauf sein. Nur den
     // vorläufigen Hinweis zurückhalten, die eigentliche Prüfung läuft weiter.
     const text = this.buffer[0]?.text || this.part;
-    if (reason !== 'different' && this.started && this.here != null && this.here >= word.base && this.here < this.next) {
+    const alternative = reason==='different' || reason==='mismatch'
+      ? this.alternative(this.next,this.buffer[0]) : null;
+    if (!alternative && reason !== 'different' && this.started && this.here != null && this.here >= word.base && this.here < this.next) {
       if (this.here < this.next-1) return;
       if (text.length>=4) {
         for (let j=this.next-1;j>=Math.max(word.base,this.next-6);j--) {
@@ -314,7 +396,7 @@ export class WordVerifier {
     }
     if (word.variants.some(v=>text.length>v.length && text.startsWith(v))) return;
     this.notice = this.next;
-    this.emit({type:'checker',state:'suspected',id:'local',due:true,reason,errorClass:'wrong_word',
+    this.emit({type:'checker',state:'suspected',id:'local',due:true,reason:alternative?'similar':reason,alternative,errorClass:'wrong_word',
       location:word.ref,timeMs:this.clock});
   }
 
@@ -386,6 +468,28 @@ export class WordVerifier {
   drain(final=false) {
     if (this.next == null) return;
     const q=this.buffer;
+    if (this.options?.length>1) {
+      // Eine Modellposition allein kann z.B. die 31 Wiederholungen in
+      // Ar-Raḥmān nicht unterscheiden. Auch beim Stopp nichts raten.
+      const possible=this.options.filter(start=>q.every((w,j)=>this.fits(start+j,w.text)));
+      if (possible.length===1 && q.at(-1)?.lowest>=.55) {
+        this.next=possible[0];
+        this.options=null;
+      } else {
+        // Wenn ein Laut verloren ging, erst nach einer eindeutigen Folge
+        // neu einsteigen. Kein falscher Fehler am vermuteten Versanfang.
+        const tail=q.slice(-5);
+        const recovered=!possible.length && tail.length===5 && tail.every(w=>w.lowest>=.55)
+          ? this.book.uniqueStart(tail) : null;
+        if (recovered==null) {
+          this.emit({type:'signal',state:'ambiguous',timeMs:this.clock});
+          return;
+        }
+        q.splice(0,q.length-tail.length);
+        this.next=recovered;
+        this.options=null;
+      }
+    }
     while (q.length && this.book.at(this.next)) {
       const i=this.next;
       const {text,timeMs}=q[0], after=q[1]?.text;
@@ -472,7 +576,8 @@ export class WordVerifier {
         if (back==null && !unfinished(this.book.at(i),text)) {
           const checker=this.checks.get(i);
           const foreign=this.here!=null && this.here!==i && this.fits(this.here,text);
-          if ((different || foreign || checker?.state==='confirmed') && !(checker?.state!=='confirmed' && doubledOnly(this.book.at(i),text))) this.issue('wrong_word');
+          if (this.alternative(i,q[0]) && checker?.state!=='confirmed') this.issue('wrong_word',true);
+          else if ((different || foreign || checker?.state==='confirmed') && !(checker?.state!=='confirmed' && doubledOnly(this.book.at(i),text))) this.issue('wrong_word');
           else this.issue('wrong_word',true);
         }
         this.clear();
@@ -513,8 +618,23 @@ export class WordVerifier {
       // Auch bei hoher Sicherheit der Suchfunktion darf ein einzelnes
       // fremdes Wort die App nicht zu einer anderen Ayah springen lassen.
       for(let i=this.here-4;i<=this.here;i++) {
-        if (pair(i) && this.fits(i+2,q[offset+2].text)) return {start:i,offset};
+        if (this.book.at(i)?.ref.surah!==this.book.at(this.next).ref.surah ||
+            !pair(i) || !this.fits(i+2,q[offset+2].text)) continue;
+        if (this.book.at(i).base===this.book.at(this.next).base) return {start:i,offset};
+        const words=q.slice(offset);
+        if (words.every(w=>w.lowest>=.5) && this.book.uniqueStart(words)===i) return {start:i,offset};
       }
+    }
+    // Ein veralteter Suchtreffer darf die freie Rezitation nicht festhalten.
+    // Bei gleichem Wortlaut mehr Kontext abwarten, keine Lücke dazwischen werten.
+    if (!this.free || (!this.started && !this.hasAnchor) || q.length<4) return null;
+    for (let n=Math.min(7,q.length);n>=4;n--) {
+      const words=q.slice(-n);
+      if (words.some(w=>w.lowest<.5)) continue;
+      const start=this.book.uniqueStart(words);
+      if (start==null || this.book.at(start).ref.surah===this.book.at(this.next).ref.surah) continue;
+      const corroborated=this.here!=null && this.here>=start && this.here<=start+n;
+      if (corroborated || n>=5) return {start,offset:q.length-n};
     }
     return null;
   }
@@ -523,9 +643,9 @@ export class WordVerifier {
 // Gemeinsamer Pfad für Browser und Audiotests. Die gepinnte SDK-Version
 // liefert bei v3 die fortlaufenden Lautzellen im selben Array. Nach jeder
 // Berechnung sofort leeren, damit keine Aufnahmehistorie im Worker wächst.
-export function verifiedTake(take, book, emit, anchor) {
+export function verifiedTake(take, book, emit, anchor, free) {
   const signal = new WordEnd();
-  const verifier = new WordVerifier(book,emit,anchor,signal);
+  const verifier = new WordVerifier(book,emit,anchor,signal,free);
   function consume(events,final) {
     const cells = take.evidence();
     verifier.events(events);

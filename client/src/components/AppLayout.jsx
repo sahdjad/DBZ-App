@@ -1,3 +1,4 @@
+import { useSimpleMode } from '../lib/simpleMode.js';
 import { useState, useEffect, useRef, createContext, useContext } from 'react';
 import { NavLink, useNavigate, useLocation } from 'react-router-dom';
 import { startUpdateWatcher, applyUpdate } from '../lib/update.js';
@@ -584,10 +585,14 @@ export default function AppLayout({ children, title, back, actions, wide = false
 // Untere Leiste – nur auf dem Handy. Fest am unteren Rand (wie WhatsApp),
 // mattes Glas, Inhalt scrollt darunter durch; eine Linse gleitet weich zum
 // aktiven Bereich (Liquid Touch). Symbole geben beim Drücken sofort nach.
+let nativeTabsUnavailable = false; // Nach Ausfall bis zum nächsten App-Start die Web-Leiste behalten.
 function MobileTabBar({ tabs, badges, pathname }) {
   // Platz, den die Leiste unten belegt (inkl. Abstand zum Rand), als CSS-Variable
   // -- darauf sitzen z. B. die Seitenleiste im Qur'an, die Auswahlleiste und der
   // Aufnahme-Balken. Ab iPad ist die Leiste ausgeblendet (0).
+  const simple = useSimpleMode();
+  const [fallback, setFallback] = useState(nativeTabsUnavailable);
+  const native = isNativeShell() && !fallback && !simple;
   const navRef = useRef(null);
   const innerRef = useRef(null);
   const lensRef = useRef(null);
@@ -605,7 +610,7 @@ function MobileTabBar({ tabs, badges, pathname }) {
     ro.observe(el);
     window.addEventListener('resize', set);
     return () => { ro.disconnect(); window.removeEventListener('resize', set); root.style.setProperty('--dbz-tabbar-h', '0px'); };
-  }, []);
+  }, [native]);
   const section = `/${pathname.split('/')[1] || ''}`;
   const inTabs = tabs.some((t) => t.to === section);
   const moreBadge = badges.linkedTotal || 0;
@@ -616,13 +621,16 @@ function MobileTabBar({ tabs, badges, pathname }) {
   const [hover, setHover] = useState(null); // Tab unter dem Finger beim Ziehen
 
   // In der iPhone-App: Apples echte Tab-Leiste (Liquid Glass) statt der Web-Leiste.
-  const native = isNativeShell();
+
   const badgeKey = tabs.map((t) => (t.to === '/mehr' ? moreBadge : badgeFor(t.to, badges))).join(',');
   useEffect(() => {
     if (!native) return undefined;
     const root = document.documentElement;
     // Offene Dialoge/Blätter (aria-modal) und Vollbild-Ansichten wie der Chat (data-dbz-fullscreen) liegen in der Webansicht unter der nativen
     // Leiste – solange einer offen ist, tritt die Leiste zurück (HIG: Modal verdeckt Tabs).
+    let timer;
+    let request = 0;
+    const invalidate = () => { clearTimeout(timer); request += 1; };
     let last = '';
     let sent = '';
     let raf = 0;
@@ -635,6 +643,7 @@ function MobileTabBar({ tabs, badges, pathname }) {
       const key = `${modal}|${dark}|${wide}`;
       if (!force && key === last) return;
       last = key;
+      if (wide || modal) invalidate();
       if (wide) { sent = null; hideNativeTabs().catch(() => {}); root.style.setProperty('--dbz-tabbar-h', '0px'); return; }
       if (modal) { sent = null; hideNativeTabs().catch(() => {}); return; }
       const payload = { ...nativeTabsPayload(tabs, activeIndex, (t) => (t.to === '/mehr' ? moreBadge : badgeFor(t.to, badges)), (t) => TAB_LABEL[t.to] || t.label), dark };
@@ -642,7 +651,23 @@ function MobileTabBar({ tabs, badges, pathname }) {
       const json = JSON.stringify(payload);
       if (json === sent && root.style.getPropertyValue('--dbz-tabbar-h')) return;
       sent = json;
-      setNativeTabs(payload).then((r) => root.style.setProperty('--dbz-tabbar-h', `${Math.ceil(Number(r?.height) || 0)}px`)).catch(() => {});
+      // Nur die aktuelle Anfrage darf Höhe oder Navigation verändern.
+      invalidate();
+      const id = request;
+      const fail = () => {
+        if (request !== id) return;
+        invalidate();
+        nativeTabsUnavailable = true;
+        setFallback(true);
+      };
+      timer = setTimeout(fail, 1800);
+      setNativeTabs(payload).then((r) => {
+        if (request !== id) return;
+        clearTimeout(timer);
+        const height = Math.ceil(Number(r?.height));
+        if (!(height > 0 && height < window.innerHeight / 2)) { fail(); return; }
+        root.style.setProperty('--dbz-tabbar-h', `${height}px`);
+      }).catch(fail);
     };
     sync(true);
     const onResize = () => sync(true);
@@ -655,7 +680,7 @@ function MobileTabBar({ tabs, badges, pathname }) {
     mo.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['aria-modal', 'data-dbz-fullscreen'] });
     mo.observe(root, { attributes: true, attributeFilter: ['class'] });
     window.addEventListener('resize', onResize);
-    return () => { document.removeEventListener('focusin', onFocus); document.removeEventListener('focusout', onFocus); mo.disconnect(); cancelAnimationFrame(raf); window.removeEventListener('resize', onResize); };
+    return () => { invalidate(); document.removeEventListener('focusin', onFocus); document.removeEventListener('focusout', onFocus); mo.disconnect(); cancelAnimationFrame(raf); window.removeEventListener('resize', onResize); };
   }, [native, tabs.map((t) => t.to).join(','), activeIndex, badgeKey]);
   // Verschwindet die Web-Leiste (Abmelden, Anmeldeseite), verschwindet auch die native.
   useEffect(() => (native ? () => { hideNativeTabs().catch(() => {}); document.documentElement.style.setProperty('--dbz-tabbar-h', '0px'); } : undefined), [native]);
@@ -669,7 +694,7 @@ function MobileTabBar({ tabs, badges, pathname }) {
   // --- Liquid Touch: Linse folgt dem Finger, dehnt sich wie ein Tropfen, hebt
   // sich beim Drücken an und schnappt federnd in den nächsten Tab (lib/liquid.js).
   const st = useRef({ x: 0, v: 0, target: 0, slot: 0, scale: 1, pressScale: 1, raf: 0, drag: null, suppress: false, ready: false });
-  const reduce = typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+  const reduce = simple || typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
   const render = () => {
     const s = st.current;
     const lens = lensRef.current;
@@ -712,7 +737,7 @@ function MobileTabBar({ tabs, badges, pathname }) {
     const ro = new ResizeObserver(measure);
     ro.observe(el);
     return () => { ro.disconnect(); cancelAnimationFrame(st.current.raf); };
-  }, [n]);
+  }, [n, native]);
   // Aktiver Bereich hat gewechselt (Tippen, Zurück, Link) -> federnd hingleiten.
   useEffect(() => {
     const s = st.current;
@@ -727,6 +752,7 @@ function MobileTabBar({ tabs, badges, pathname }) {
   const onPointerDown = (e) => {
     if (e.pointerType === 'mouse' && e.button !== 0) return;
     const s = st.current;
+    s.suppress = false;
     s.drag = { x0: e.clientX, moved: false, hist: [[e.clientX, e.timeStamp]], idx: activeIndex };
     s.pressScale = 1.12; // Tropfen hebt sich
     animate(clampRubber(fingerX(e), 0, (n - 1) * s.slot, s.slot), { response: 0.3, damping: 0.85 });

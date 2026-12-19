@@ -75,3 +75,11 @@ Das bestehende Capacitor-Projekt lädt die Web-App von Render. Ein reines Web-Up
 - Auf beiden Geräten dieselbe Stelle korrekt, dann mit einer Auslassung, einem ersetzten und einem zusätzlichen Wort rezitieren. Danach dasselbe mit einer sofortigen Selbstkorrektur testen. Sure, Ayah, Wortnummer und Art des Hinweises festhalten. Falsche Warnungen und übersehene Stellen separat zählen.
 - Mehrdeutige Anfänge, längere Pausen, Seitenwechsel, Abbruch, Mikrofonentzug, App-Wechsel, erneutes Öffnen und eine längere Übung im Stromsparmodus prüfen. Sichtbaren und verdeckten Text während derselben Aufnahme umschalten.
 - Erst nach diesen Messungen über native Beschleunigung entscheiden. Die Wortprüfung läuft im gemeinsamen Web-Client. Sie enthält kein neues iOS-Modul.
+
+## Ähnliche Ayat und Wechsel beim freien Rezitieren
+
+Bei einem mehrdeutigen Einstieg hält Tartil die Wertung zurück. Der Wortvergleich gruppiert ähnliche Anfänge anhand der ersten bis zu drei Wörter ohne kurze Vokale. Erst der weitere Lautverlauf kann die Stelle unterscheiden. Ein isolierter mehrfach identischer Vers kann deshalb ohne Seitenwechsel und ohne Wertung enden. Bei einem Wechsel zu einer entfernten Stelle muss die neue Wortfolge eindeutig sein. Eine gezielte Übung bleibt an ihre Stelle gebunden.
+
+Unter **Qur’an → Tartil → Mutaschābihāt** stehen zehn Vergleichspaare aus Juzʾ 30 und vier aus Juzʾ 29. Die markierten Wörter lassen sich verdecken. „Üben“ startet die jeweilige Stelle. Die Paare sind eine redaktionelle Auswahl. Die Erkennung verwendet die Referenz des gesamten Qur’an unabhängig von der Auswahl.
+
+`node --test client/src/lib/test/similarAyat.test.js` prüft unter anderem 282 Verspositionen mit mehrfach identischer Lautreferenz. Dieser Test prüft die Zuordnung mit vorgegebenen Lauten. Für die Erkennung echter Stimmen sind zusätzliche Audioproben erforderlich.

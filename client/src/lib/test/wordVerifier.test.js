@@ -444,3 +444,32 @@ test('Hamzat al-Qaṭʿ am Ayah-Anfang (أُولَٰئِكَ, إِنَّ) bleibt
     assert.equal(tr.marks.has(at(ayah,1)),false,`2:${ayah}:1 darf ohne Hamza nicht als gelesen zählen`);
   }
 });
+
+test('Hūd → Al-Baqarah auch bei stehen gebliebenem Sucher, gezielte Übung bleibt gebunden',()=>{
+  const anchor={surah:11,ayah:6,word:11};
+  for (const free of [false,true]) {
+    const out=[];
+    const v=new WordVerifier(book,e=>out.push(e),anchor,null,free);
+    let frame=0;
+    for(let w=1;w<=6;w++){
+      for (const p of phones(102,w)+'|') v.phone({p,conf:.95,end:frame++},40);
+      if (w<5) assert.equal(out.filter(e=>e.type==='word').length,0);
+    }
+    const words=out.filter(e=>e.type==='word');
+    assert.equal(words.length,free?6:0);
+    if(free) assert.deepEqual(words.at(-1).word,id(102,6));
+    assert.equal(out.some(e=>e.state==='confirmed'),false);
+  }
+});
+
+test('Identische vier Wörter in mehreren Suren reichen trotz Suchtreffer nicht für einen Sprung',()=>{
+  const {v,tr,read,say}=setup(102);
+  read(102,1,6);
+  const a=ref.ayahs.find(x=>x.s===26 && x.a===9);
+  const first=a.p.split('|').slice(0,4);
+  assert.equal(first.length,4);
+  assert.equal(book.uniqueStart(first.map(text=>({text}))),null);
+  v.events([{type:'position',state:'locked',observed:[{word:{surah:26,ayah:9,word:4},confidence:.99,per:0}]}]);
+  for(const text of first) say(text);
+  assert.equal(tr.current,at(102,6));
+});

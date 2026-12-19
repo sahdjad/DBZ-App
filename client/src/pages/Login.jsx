@@ -1,5 +1,6 @@
+import SimpleModeButton from '../components/SimpleModeButton.jsx';
 import { useState, useEffect } from 'react';
-import { useNavigate, Link } from 'react-router-dom';
+import { Navigate, Link } from 'react-router-dom';
 import { LogIn, Download } from 'lucide-react';
 import { useAuth } from '../lib/AuthContext.jsx';
 import { api } from '../lib/api.js';
@@ -9,7 +10,6 @@ import LanguageSwitch from '../components/LanguageSwitch.jsx';
 
 export default function Login() {
   const { user, login } = useAuth();
-  const navigate = useNavigate();
   const toast = useToast();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -34,16 +34,17 @@ export default function Login() {
     setInstallPrompt(null);
   };
 
-  if (user) navigate('/dashboard', { replace: true });
+  if (user) return <Navigate to="/dashboard" replace />;
 
   const submit = async (e, creds) => {
     e?.preventDefault();
+    if (busy) return;
+    document.activeElement?.blur?.();
     const em = creds?.email ?? email;
     const pw = creds?.password ?? password;
     setBusy(true);
     try {
       await login(em, pw);
-      navigate('/dashboard', { replace: true });
     } catch (err) {
       toast.push(err.message || 'Anmeldung fehlgeschlagen', 'error');
     } finally {
@@ -54,7 +55,7 @@ export default function Login() {
   return (
     // Vollflächiger Hero: Klassenfoto füllt den ganzen Bildschirm (Handy, iPad,
     // Desktop), Logo + Anmeldekarte mittig darüber.
-    <div className="relative min-h-[100dvh] w-full overflow-hidden bg-[#0B1F14]">
+    <div className="relative min-h-screen min-h-[100dvh] w-full overflow-hidden bg-[#0B1F14]">
       <img
         src="/hero.jpg"
         alt=""
@@ -66,7 +67,7 @@ export default function Login() {
       <div className="absolute right-4 z-20" style={{ top: 'max(env(safe-area-inset-top), 0.75rem)' }}>
         <LanguageSwitch compact saveToAccount={false} />
       </div>
-      <div className="relative z-10 min-h-[100dvh] flex flex-col items-center justify-center px-4 py-10">
+      <div className="relative z-10 min-h-screen min-h-[100dvh] flex flex-col items-center justify-center px-4 py-10">
         <div className="w-full max-w-sm">
           {/* Marke */}
           <div className="text-center mb-6">
@@ -131,6 +132,7 @@ export default function Login() {
               Einladung? <Link to="/registrieren" className="text-mint-light hover:underline">Konto erstellen</Link>
             </p>
 
+            <SimpleModeButton />
           </Card>
 
           <p className="text-center text-footnote text-white/60 mt-6">
