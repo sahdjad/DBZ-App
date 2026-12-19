@@ -400,3 +400,47 @@ test('Pausierter Fehlversuch bleibt getrennt von der direkten Korrektur',()=>{
   assert.equal(tr.issues.size,0);
   assert.equal(tr.checking,undefined);
 });
+
+test('Doppelt erkannter Konsonant (Decoder-Artefakt) ergibt keinen roten Wortfehler, nur einen unsicheren Hinweis',()=>{
+  // Messung 19.12.: In 2:137 hörte das Modell الله einmal als „لAههu“ (ه doppelt),
+  // die Folgewörter passten – bisher rot als falsches Wort markiert.
+  const {tr,read,say,v}=setup(137);
+  read(137,1,15);
+  say('لAههu');
+  read(137,17,19);
+  v.finish();
+  assert.deepEqual(tr.summary().wordIssues,[]);
+  assert.equal(tr.marks.has(at(137,19)),true);
+  assert.equal(tr.approximate.has(at(137,16)),true);
+});
+
+test('Ein echtes fremdes Wort an derselben Stelle bleibt ein Wortfehler',()=>{
+  const {tr,read,say,v}=setup(137);
+  read(137,1,15);
+  say('كiتAبu');
+  read(137,17,19);
+  v.finish();
+  assert.deepEqual(tr.summary().wordIssues,[{word:'2:137:16',kind:'wrong_word'}]);
+});
+
+test('Artikel am Ayah-Anfang ohne Hamzat al-Waṣl (über das Ayah-Ende weitergelesen) zählt normal',()=>{
+  // Messung 19.12.: In 1:3 kam ٱلرَّحْمَٰن als „رaحمAنi“ ohne „ءa“ – bisher rot.
+  const {tr,read,say,v}=setup(2);
+  read(2,1,ref.ayahs.find(x=>x.s===2 && x.a===2).p.split('|').length);
+  assert.equal(phones(3,1),'ءaلaذIنa');
+  say('لaذIنa');
+  read(3,2,4);
+  v.finish();
+  assert.deepEqual(tr.summary().wordIssues,[]);
+  assert.equal(tr.marks.has(at(3,1)),true);
+});
+
+test('Hamzat al-Qaṭʿ am Ayah-Anfang (أُولَٰئِكَ, إِنَّ) bleibt Pflicht',()=>{
+  for (const ayah of [5,6]) {
+    const {tr,say,read,v}=setup(ayah);
+    say(phones(ayah,1).slice(2));
+    read(ayah,2,4);
+    v.finish();
+    assert.equal(tr.marks.has(at(ayah,1)),false,`2:${ayah}:1 darf ohne Hamza nicht als gelesen zählen`);
+  }
+});

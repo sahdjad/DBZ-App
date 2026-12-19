@@ -47,11 +47,29 @@ export function createWordBook(reference) {
 
 // Die Pausen- und Einzelwortformen kommen aus der Referenz. Kurze Vokale
 // sind im Modell gelegentlich stumm. Keine Gleichsetzung von Konsonanten.
+// Artikel am Ayah-Anfang (ٱلرَّحْمَٰن, ٱلْحَمْد …): Die Referenz enthält dort nur die
+// Form nach einer Pause mit Hamzat al-Waṣl („ءa…“). Beim Weiterlesen über das
+// Ayah-Ende fällt sie weg. Nur vor ل oder einem Sonnenbuchstaben abziehen.
+const ARTICLE = /^ءa[لتثدذرزسشصضطظن]/;
+const wasl = (word, v) => word.ref?.word === 1 && ARTICLE.test(v) ? v.slice(2) : null;
 function matches(word, text) {
   if (!word || !text) return false;
-  return word.variants.some(v => v === text ||
+  const same = v => v === text ||
     (v.length >= 3 && v.replace(short,'') === text.replace(short,'') &&
-      Math.abs(v.length-text.length) <= 1));
+      Math.abs(v.length-text.length) <= 1);
+  return word.variants.some(v => same(v) || (wasl(word,v) != null && same(wasl(word,v))));
+}
+// CTC-Decoder geben einen Laut gelegentlich doppelt aus (z. B. „لAههu“ für
+// الله). Das ist kein Beleg für ein anderes Wort – nur ein unsicherer Treffer.
+export function doubledOnly(word, text) {
+  if (!word || !text) return false;
+  return word.variants.some(v => {
+    if (text.length !== v.length+1) return false;
+    for (let j=0;j<text.length-1;j++) {
+      if (text[j]===text[j+1] && !/[aiuAIU]/.test(text[j]) && text.slice(0,j)+text.slice(j+1)===v) return true;
+    }
+    return false;
+  });
 }
 function unfinished(word, text) {
   return word?.variants.some(v=>v.length>text.length && (v.startsWith(text) ||
@@ -434,8 +452,10 @@ export class WordVerifier {
       if (after && this.fits(i+1,after) && (this.fits(i+2,q[2]?.text) || final)) {
         // Eine einzige schwach erkannte Konsonantenverwechslung
         // ohne zweite Bestätigung ist kein gesicherter Wortfehler.
-        const weak = q[0].lowest < .5 && this.checks.get(i)?.state !== 'confirmed' &&
-          this.book.at(i).variants.some(v=>v.length===text.length && [...v].filter((p,j)=>p!==text[j]).length===1);
+        const unconfirmed = this.checks.get(i)?.state !== 'confirmed';
+        const weak = unconfirmed && ((q[0].lowest < .5 &&
+          this.book.at(i).variants.some(v=>v.length===text.length && [...v].filter((p,j)=>p!==text[j]).length===1)) ||
+          doubledOnly(this.book.at(i),text));
         this.issue('wrong_word',weak || unfinished(this.book.at(i),text));
         q.shift(); continue;
       }
@@ -452,7 +472,7 @@ export class WordVerifier {
         if (back==null && !unfinished(this.book.at(i),text)) {
           const checker=this.checks.get(i);
           const foreign=this.here!=null && this.here!==i && this.fits(this.here,text);
-          if (different || foreign || checker?.state==='confirmed') this.issue('wrong_word');
+          if ((different || foreign || checker?.state==='confirmed') && !(checker?.state!=='confirmed' && doubledOnly(this.book.at(i),text))) this.issue('wrong_word');
           else this.issue('wrong_word',true);
         }
         this.clear();
