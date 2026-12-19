@@ -24,6 +24,8 @@ export class LiveTracker extends RecitationRecord {
   constructor(index, options) {
     super(index, options);
     this.issues = new Map();
+    // Anzeige und Bewertung getrennt halten, auch bei Seitenwechseln.
+    this.entryAyat = new Map();
     this.soundHints = new Set();
     this.pending = new Map();
     this.searchAgain();
@@ -58,7 +60,11 @@ export class LiveTracker extends RecitationRecord {
 
   _inside(g) { return g != null && g >= this.range[0] && g < this.range[1]; }
 
-  accept({ event, reading, runId }) {
+  showsAyah(g) {
+    return this._inside(g) && this.entryAyat.has(this.index.verseKey(g));
+  }
+
+  accept({ event, reading, runId, capturedMs }) {
     if (runId !== this.take) {
       this.take = runId;
       this.pending.clear();
@@ -66,7 +72,7 @@ export class LiveTracker extends RecitationRecord {
       this.joinStart = null;
     }
     if (event.type === 'checker') this._check(event);
-    else if (event.type === 'word') this._word(event, reading);
+    else if (event.type === 'word') this._word(event, reading, capturedMs);
     else if (event.type === 'sound') {
       const g = wordIndex(this.index,event.location);
       if (this._inside(g) && this.marks.has(g) && !this.issues.has(g)) {
@@ -86,7 +92,7 @@ export class LiveTracker extends RecitationRecord {
     return {surah:ix.surah[g], ayah:ix.ayah[g], word:ix.pos[g]+(ix.pos[g]>join ? 1 : 0)};
   }
 
-  _word(e, reading) {
+  _word(e, reading, capturedMs) {
     const g = wordIndex(this.index,e.word);
     const first = this.joinStart;
     this.joinStart = null;
@@ -99,6 +105,18 @@ export class LiveTracker extends RecitationRecord {
     if (join != null && e.word.word === join+1) {
       if (first?.g !== g) return;
       reading ||= first.reading;
+    }
+    // Erst ein fertig geprüftes Wort zeigt die Einstiegs-Ayah. Pausen,
+    // Wiederholungen und kleine Auslassungen sind kein neuer Einstieg.
+    const verse = this.index.verseKey(g);
+    const jump = this.scope.kind === 'free' && this.current != null &&
+      this.index.verseKey(this.current) !== verse && Math.abs(g - this.cursor) > 4;
+    if ((this.current == null || jump) && this.index.pos[g] > 1 && !this.entryAyat.has(verse)) {
+      this.entryAyat.set(verse, { take: this.take, at: capturedMs });
+    } else {
+      const shown = this.entryAyat.get(verse);
+      // Beim Treffer liegen oft schon mehrere gesprochene Wörter im Puffer.
+      if (shown?.at != null && (shown.take !== this.take || e.timeMs == null || e.timeMs > shown.at)) reading = true;
     }
     this.signal = 'locked';
     if (this.last != null && g > this.last+4) this.stats.relocations++;

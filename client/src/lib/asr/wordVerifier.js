@@ -182,6 +182,20 @@ export class WordVerifier {
       }
       if (e.type !== 'position') continue;
       const best = e.observed?.[0];
+      // Ein langer Folgeton kann die nächste Positionsmeldung verzögern.
+      // Den Vorschlag nur mit zwei vollständigen, eindeutigen Wörtern nutzen.
+      if (this.free && this.next == null) {
+        this.entryPair = null;
+        if (e.state === 'ambiguous' && !e.hold && !e.spanHold && best?.confidence >= .6 &&
+            best.per === 0 && best.span?.start?.word > 1) {
+          const start = this.book.index(best.span.start);
+          if (start != null && this.book.index(best.word) === start + 1 &&
+              this.book.at(start).base === this.book.at(start + 1).base) {
+            this.entryPair = start;
+            this.drain();
+          }
+        }
+      }
       // Das SDK hält auch eine bereits eindeutige letzte Silbe manchmal
       // bis zum nächsten Vers zurück. Nur Kandidaten vormerken. Solange
       // mehrere passen, darf selbst ein perfekter Positionswert nichts zählen.
@@ -466,8 +480,18 @@ export class WordVerifier {
   }
 
   drain(final=false) {
-    if (this.next == null) return;
     const q=this.buffer;
+    if (this.next == null && this.entryPair != null && q.length === 2) {
+      const start = this.entryPair;
+      this.entryPair = null;
+      if (q.every((w,j) => w.lowest >= .55 && this.book.at(start+j).variants.includes(w.text)) &&
+          (q[0].text + q[1].text).replace(/[aiuAIU]/g,'').length >= 5 &&
+          this.book.uniqueStart(q) === start) {
+        this.next = start;
+        this.here = start + 1;
+      }
+    }
+    if (this.next == null) return;
     if (this.options?.length>1) {
       // Eine Modellposition allein kann z.B. die 31 Wiederholungen in
       // Ar-Raḥmān nicht unterscheiden. Auch beim Stopp nichts raten.

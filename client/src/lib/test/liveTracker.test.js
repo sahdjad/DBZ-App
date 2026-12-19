@@ -165,3 +165,44 @@ test('Nach App-Wechsel oder längerer Pause frei suchen und bisherige Wörter be
   const focused=new LiveTracker(ix,{scope:{kind:'focused',from:at(1),to:at(12)}});
   assert.equal(focused.shouldSearchOnResume(true,30000),false);
 });
+
+test('2:102 mitten in der Ayah zeigt den ganzen Vers, wertet nur gesprochene Wörter', () => {
+  const tr = new LiveTracker(ix);
+  const [from,to] = ix.ayahRange(2,102,102);
+  send(tr,position(7,5));
+  assert.equal(tr.showsAyah(at(5)),false);
+  for (const word of [5,6,7]) {
+    tr.accept({event:{...spoken(word),timeMs:word*500},capturedMs:3600,runId:1});
+  }
+  for (let g=from;g<to;g++) assert.equal(tr.showsAyah(g),true);
+  assert.equal(tr.showsAyah(from-1),false);
+  assert.equal(tr.showsAyah(to),false);
+  assert.equal(tr.cursor,at(8));
+  assert.deepEqual(tr.counts(),{memory:3,read:0,assisted:0,missed:0});
+  send(tr,{...spoken(8),timeMs:4100});
+  assert.equal(tr.marks.get(at(8)),KIND.READ);
+  send(tr,check('confirmed','wrong_word',9));
+  assert.equal(tr.marks.get(at(9)),KIND.MISSED);
+  assert.equal(tr.marks.size,5);
+  assert.equal(tr.hints.size,0);
+});
+
+test('Versanfang, kurze Pause und Wiederholung behalten die Wortanzeige', () => {
+  const tr = new LiveTracker(ix);
+  read(tr,1,6);
+  read(tr,4,8,2);
+  assert.equal(tr.showsAyah(at(9)),false);
+  tr.searchAgain();
+  send(tr,spoken(14),3);
+  assert.equal(tr.showsAyah(at(1)),true);
+  assert.equal(new LiveTracker(ix).showsAyah(at(1)),false);
+});
+
+test('Freier Wechsel mitten in eine neue Ayah zeigt nur diese vollständig', () => {
+  const tr = new LiveTracker(ix);
+  send(tr,{type:'word',word:{surah:11,ayah:2,word:1}});
+  send(tr,spoken(5));
+  assert.equal(tr.showsAyah(at(1)),true);
+  assert.equal(tr.showsAyah(ix.wordOf(11,2,2)),false);
+  assert.equal(tr.counts().memory,2);
+});

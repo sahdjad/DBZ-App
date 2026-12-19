@@ -473,3 +473,17 @@ test('Identische vier Wörter in mehreren Suren reichen trotz Suchtreffer nicht 
   for(const text of first) say(text);
   assert.equal(tr.current,at(102,6));
 });
+
+test('Freier Einstieg mitten in 2:102 wartet auf zwei eindeutige ganze Wörter',()=>{
+  for (const [ayah,first,unique] of [[102,5,true],[136,2,false]]) {
+    const out=[];
+    const v=new WordVerifier(book,e=>{if(e.type==='word') out.push(e.word.word);});
+    v.events([{type:'position',state:'ambiguous',observed:[{
+      word:id(ayah,first+1),span:{start:id(ayah,first)},confidence:.63,per:0}]}]);
+    let frame=0;
+    for(const p of phones(ayah,first)+'|'+phones(ayah,first+1)) v.phone({p,conf:.9,end:frame++},40);
+    assert.deepEqual(out,[]);
+    v.phone({p:'|',conf:.9,end:frame++},40);
+    assert.deepEqual(out,unique?[first,first+1]:[]);
+  }
+});

@@ -179,7 +179,7 @@ export default function HifzRecitationMode({ surahs, initialSpeech }) {
 
   // Übungszeit mitzählen (nur während das Mikrofon wirklich zuhört).
   const readingRef = useRef(readingNow);
-  readingRef.current = readingNow;
+  readingRef.current = readingNow || !!tracker?.showsAyah(tracker.current);
   useEffect(() => {
     if (!listening) return undefined;
     const t = setInterval(() => {
@@ -388,7 +388,7 @@ export default function HifzRecitationMode({ surahs, initialSpeech }) {
       : w.gEnd == null || tailKind ? firstKind : undefined;
     if (g < range[0] || g >= range[1]) return { className: 'opacity-40' };
     const known = !!kind || tracker.hints.has(g) || tracker.hints.has(w.gEnd);
-    const hidden = hideMode && !known;
+    const hidden = hideMode && !known && !tracker.showsAyah(g);
     const cls = [hidden ? 'mushaf-word-hidden' : 'tartil-word'];
     if (!hidden && tracker.scope.reviewWords?.some(word => word === index.pos[g] || word === index.pos[w.gEnd])) cls.push('tartil-review-word');
     if (tracker.approximate.has(g) || tracker.approximate.has(w.gEnd)) cls.push('tartil-uncertain');
