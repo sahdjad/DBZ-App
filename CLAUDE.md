@@ -54,7 +54,8 @@ Der Nutzer schreibt Deutsch; Antworten, Commits, PRs und Code-Kommentare auf Deu
 - Alle Apple-/iOS-Skills aus `dpearson2699/swift-ios-skills` und `Prisma-Labs-Dev/apple-skills` (u. a. Liquid Glass,
   Haptik, Push, UIKit/SwiftUI, App-Review, Barrierefreiheit, Wallet) für die native App (`mobile/`, `docs/IOS-APP.md`)
   sowie Web-Feinschliff-Skills
-  (Handy-Gefühl `mobile-native`, Bewegung, Belastungstest `break-ui`) liegen in `.claude/skills/`
+  (Handy-Gefühl `mobile-native`, Bewegung, Belastungstest `break-ui`) sowie `watch` (Videos/Bildschirmaufnahmen auswerten,
+  **nur lokal**, siehe `.claude/settings.json`) liegen in `.claude/skills/`
   (Quellen/Lizenzen: `.claude/skills/QUELLEN.md`); Prüfstand: `docs/APP-STORE-PRUEFUNG.md`.
 
 ## Wo es weitergeht

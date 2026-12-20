@@ -40,3 +40,13 @@ nichts dauerhaft global speichert. Vorher durchgesehen: Text und Referenzen; kei
 Auf Wunsch des Betreibers. `apple-design-hig` bringt Node-Skripte mit (`scripts/`: Kontrast-Prüfung, Verweis-Prüfung,
 `pull-hig.mjs` lädt nur Apples HIG-Seiten von developer.apple.com) – durchgesehen, keine weiteren Netzzugriffe, werden
 weder von `npm test` noch vom Linter erfasst und nur bei Bedarf von Hand gestartet.
+
+## Erweiterung 20.12.2026: `watch` aus bradautomates/claude-video
+
+Auf Wunsch des Betreibers: github.com/bradautomates/claude-video (03ceb42, MIT, siehe `watch/LICENSE`), nur der
+Skill-Ordner `skills/watch` (ohne Plugin-Hook). Macht aus einem Video oder einer Bildschirmaufnahme Einzelbilder mit
+Zeitstempel und ein Transkript – z. B. um iPhone-Aufnahmen von Tartil auszuwerten. Python-Skripte (ffmpeg, yt-dlp)
+durchgesehen: Netzzugriffe nur zu Google (Gemini), Groq, OpenAI sowie Installationsquellen (uv, Homebrew, PyTorch).
+**In der DBZ nur lokal:** `.claude/settings.json` setzt `WATCH_ENGINE=local` und `WATCH_WHISPER_BACKEND=none`, damit
+keine Aufnahme an fremde Dienste geht; der Skill selbst trägt dieselbe Regel oben. Die Tests unter `.claude/` laufen nicht mit
+`npm test`/ESLint mit.
