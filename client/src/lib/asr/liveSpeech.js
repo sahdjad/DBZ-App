@@ -1,6 +1,6 @@
 // Aufnahme und Lebenszyklus für Tartil. Die Tonspur bleibt im lokalen Worker.
 const SAMPLE_RATE = 16000;
-const WORKLET_URL = '/asr-capture-worklet.js';
+const WORKLET_URL = '/asr-capture-worklet.js?v=2';
 
 // Einfaches Heruntertakten mit Mittelwertbildung (wirkt als Tiefpass), falls
 // der Browser keinen 16-kHz-AudioContext erlaubt (z. B. Firefox).
@@ -169,7 +169,9 @@ export class LiveSpeech {
       this.worker.postMessage({ type: 'reset', runId: this.runId, passage, anchor, free, practice: !!this.practice });
       node.port.onmessage = (e) => {
         if (gen !== this.generation || !this.worker) return;
+        if (e.data === 'finished') { this.finishCapture?.(); return; }
         const chunk = downsample(e.data, rate);
+        if (!chunk.length) return;
         if (!this.hasSignal && chunk.some(x => Math.abs(x) > 0.012)) {
           this.hasSignal = true;
           this.onSignal();
@@ -232,10 +234,14 @@ export class LiveSpeech {
   stop() {
     this.intent = (this.intent || 0) + 1;
     if (this.flushing) return this.flushing;
-    const running = !!this.audio?.node;
-    this._stopAudio();
-    ++this.generation;
-    if (!running || !this.worker) { this.session = null; return Promise.resolve(); }
+    const capture = this.audio;
+    if (!capture?.node || !this.worker) {
+      this._stopAudio();
+      ++this.generation;
+      this.session = null;
+      return Promise.resolve();
+    }
+    let tailTimer;
     this.flushing = new Promise((resolve) => {
       const timer = setTimeout(() => {
         this.dispose();
@@ -243,14 +249,32 @@ export class LiveSpeech {
       }, 8000);
       this.endFlush = () => {
         clearTimeout(timer);
+        clearTimeout(tailTimer);
+        this.finishCapture = null;
         this.session = null;
         this.endFlush = this.flushing = null;
         resolve();
       };
     });
-    while (this.queue.length) this._sendAudio();
-    this.worker.postMessage({ type: 'flush', runId: this.runId });
-    return this.flushing;
+    const pending = this.flushing;
+    this.finishCapture = () => {
+      clearTimeout(tailTimer);
+      this.finishCapture = null;
+      ++this.generation;
+      this._stopAudio();
+      while (this.queue.length) this._sendAudio();
+      this.worker.postMessage({ type: 'flush', runId: this.runId });
+    };
+    // Das Mikrofon sofort freigeben. Nur die bereits aufgenommenen Samples
+    // im Worklet abholen. Ein suspendiertes WebKit kann die Antwort verlieren.
+    capture.detach?.();
+    capture.detach = null;
+    capture.stream?.getTracks().forEach(t => t.stop());
+    capture.stream = null;
+    tailTimer = setTimeout(this.finishCapture, 150);
+    try { capture.node.port.postMessage('finish'); }
+    catch { this.finishCapture(); }
+    return pending;
   }
 
   dispose() {

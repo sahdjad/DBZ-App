@@ -647,6 +647,7 @@ export default function HifzRecitationMode({ surahs, initialSpeech }) {
             {timing.current.timeout && <p role="alert" className="text-status-late">{ERROR_TEXT.timeout}</p>}
             {tracker.phase === 'searching' && <p className="text-footnote text-sage">Für die freie Suche waren zu wenige eindeutige Wörter erkennbar. Wähle für kurze Ayat „Gezielt üben“.</p>}
             <SummaryStats counts={tracker.counts()} summary={tracker.summary()} meta={metaRef.current} surahName={surahName} />
+            <WordComparison tracker={tracker} />
             <SoundReview tracker={tracker} clips={speech.clipBuffer} />
             {tracker.scope.test && speech.hasVerifier === false && <p className="text-footnote text-sage">Zusätzliche Lautprüfung war nicht verfügbar.</p>}
             {tracker.scope.test && <Button className="w-full" onClick={()=>{closeSession(); setOpen(false); setSheet('training');}}>Nächste Runde</Button>}
@@ -703,6 +704,38 @@ function BarButton({ onClick, label, caption, icon: Icon, pressed, disabled, tit
       <Icon size={21} strokeWidth={1.8} aria-hidden="true" />
       <span>{caption || label}</span>
     </button>
+  );
+}
+
+function WordComparison({ tracker }) {
+  const words = [...tracker.issues.values()].filter(x => x.expected).sort((a,b) => a.g-b.g);
+  if (!words.length) return null;
+  const row = ({g, expected, candidate, kind}) => (
+    <div key={g} className="py-2">
+      <p className="text-footnote font-semibold">{tracker.index.surah[g]}:{tracker.index.ayah[g]} · Wort {tracker.index.id(g).split(':')[2]}</p>
+      <dl className="grid grid-cols-2 gap-3 mt-2 text-center">
+        <div>
+          <dt className="text-caption text-sage">Erwartet</dt>
+          <dd className="text-2xl leading-loose text-brand"><bdi lang="ar" dir="rtl">{expected}</bdi></dd>
+        </div>
+        <div className="border-l border-line">
+          <dt className="text-caption text-sage">Mögliche Lesung</dt>
+          {candidate ? <dd className="text-2xl leading-loose text-status-late"><bdi lang="ar" dir="rtl">{candidate}</bdi></dd>
+            : <dd className="text-subhead text-sage py-3">{kind === 'omitted_word' ? 'Ausgelassen' : 'Nicht eindeutig'}</dd>}
+        </div>
+      </dl>
+    </div>
+  );
+  return (
+    <section className="border-y border-line py-3">
+      <h3 className="font-semibold">Wortvergleich</h3>
+      {row(words[0])}
+      {words.length > 1 && <details>
+        <summary className="py-3 text-subhead font-medium cursor-pointer">Weitere Stellen ({words.length-1})</summary>
+        {words.slice(1).map(row)}
+      </details>}
+      <p className="text-caption text-sage">Die Erkennung kann sich irren. Der Vergleich bleibt nur für diese Übung sichtbar.</p>
+    </section>
   );
 }
 

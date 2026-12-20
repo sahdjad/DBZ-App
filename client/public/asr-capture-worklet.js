@@ -7,8 +7,19 @@ class DbzCaptureProcessor extends AudioWorkletProcessor {
     this.size = Math.round(sampleRate / 10);
     this.buf = new Float32Array(this.size);
     this.len = 0;
+    this.done = false;
+    this.port.onmessage = ({ data }) => {
+      if (data !== 'finish' || this.done) return;
+      this.done = true;
+      if (this.len) {
+        const tail = this.buf.slice(0, this.len);
+        this.port.postMessage(tail, [tail.buffer]);
+      }
+      this.port.postMessage('finished');
+    };
   }
   process(inputs) {
+    if (this.done) return false;
     const ch = inputs[0] && inputs[0][0];
     if (ch) {
       let i = 0;

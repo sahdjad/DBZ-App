@@ -519,3 +519,42 @@ test('62:2 fehlender Gleitlaut und doppelt erkanntes Folgewort bleiben unsicher'
   assert.deepEqual(tr.summary().wordIssues,[]);
   assert.equal(tr.current,ix.wordOf(62,2,7));
 });
+
+test('Wortvergleich zeigt eine eindeutige Lesung erst nach Anschluss und bleibt lokal',()=>{
+  const {tr,read}=setup(136,24);
+  read(136,24,30);
+  read(138,10,10);
+  assert.equal(tr.issues.size,0);
+  read(137,1,3);
+  const issue=tr.issues.get(at(136,31));
+  assert.equal(issue.expected,ref.ayahs.find(x=>x.s===2&&x.a===136).w[30]);
+  assert.equal(issue.candidate,'عَـٰبِدُونَ');
+  assert.equal(JSON.stringify(tr.summary()).includes(issue.candidate),false);
+  assert.equal(JSON.stringify(tr.summary()).includes(issue.expected),false);
+});
+
+test('Keine Lesung aus mehrdeutiger Pausenform oder abgeschnittener Lautfolge',()=>{
+  const sample=createWordBook({ayahs:[{s:1,a:1,w:['كِتَابٌ','كِتَابٍ'],p:'كiتAبuن|كiتAبiن',
+    waqf:[['كiتAب'],['كiتAب']],iso:[[],[]]}]});
+  assert.equal(sample.exactReading('كiتAب'),undefined);
+  assert.equal(sample.exactReading('كiتAبuن'),'كِتَابٌ');
+  assert.equal(book.exactReading('AلiمIن'),undefined);
+});
+
+test('2:102 – kein geratenes Ersatzwort nach Auslassung oder sofortiger Korrektur',()=>{
+  for (const action of ['omit','correct','unknown']) {
+    const {tr,read,say,v}=setup(102);
+    read(102,1,11);
+    if (action!=='omit') say('AلiمIن');
+    if (action==='correct') read(102,12,12);
+    read(102,13,16);
+    v.finish();
+    const issue=tr.issues.get(at(102,12));
+    if (action==='correct') assert.equal(issue,undefined);
+    else {
+      assert.ok(issue.expected);
+      assert.equal(issue.candidate,undefined);
+      assert.equal(issue.kind,action==='omit'?'omitted_word':'wrong_word');
+    }
+  }
+});

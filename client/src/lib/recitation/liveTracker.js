@@ -174,6 +174,9 @@ export class LiveTracker extends RecitationRecord {
     this.soundHints.delete(g);
     this.pronunciation.delete(g);
     if (issue.kind === 'added_word' && this.gaps.has(g)) return;
+    // Nur für die Auswertung dieser Sitzung. summary() speichert Position und Art.
+    if (e.expected) issue.expected = e.expected;
+    if (issue.kind === 'wrong_word' && e.candidate) issue.candidate = e.candidate;
     this.issues.set(g, issue);
     // Ein Einschub ersetzt kein Wort. Bei einer ausgelassenen Passage
     // wird nur der bestätigte Anfang markiert, nie eine ganze Kette.

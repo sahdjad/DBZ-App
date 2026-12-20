@@ -13,8 +13,8 @@ const MAX_WAITING = 12;
 export function createWordBook(reference) {
   const starts = new Map(), rows = [];
   let total = 0;
-  for (const {s,a,p,waqf,iso} of reference.ayahs) {
-    const row = {s,a,base:total,words:p.split('|'),waqf,iso};
+  for (const {s,a,p,waqf,iso,w} of reference.ayahs) {
+    const row = {s,a,base:total,words:p.split('|'),waqf,iso,w};
     starts.set(key(s,a),row);
     total += row.words.length;
     rows.push(row);
@@ -49,7 +49,7 @@ export function createWordBook(reference) {
     const row = rows[lo], n = i-row.base;
     const variants = new Set([row.words[n], ...row.waqf[n], ...row.iso[n]]);
     const entry = {
-      ref:{surah:row.s,ayah:row.a,word:n+1}, base:row.base,
+      arabic:row.w?.[n], ref:{surah:row.s,ayah:row.a,word:n+1}, base:row.base,
       variants:[...variants].filter(Boolean),
     };
     if (recent.size >= 640) recent.clear();
@@ -63,7 +63,7 @@ export function createWordBook(reference) {
   // Erst bei stockender Zuordnung aufbauen. Das längste Wort schränkt
   // die Suche ein, anschließend die vollständige Folge prüfen.
   let lookup;
-  function uniqueStart(words) {
+  function ensureLookup() {
     if (!lookup) {
       lookup = new Map();
       for (const row of rows) {
@@ -81,6 +81,23 @@ export function createWordBook(reference) {
         });
       }
     }
+  }
+  // Keine Fuzzy-Suche für die Anzeige. Auch Pausenformen können mehrdeutig sein.
+  function exactReading(text) {
+    const k=text.replace(short,'');
+    if (k.length<3) return;
+    ensureLookup();
+    let result;
+    for (const i of lookup.get(k) || []) {
+      const entry=at(i);
+      if (!entry.variants.some(v=>v===text || wasl(entry,v)===text)) continue;
+      if (!entry.arabic || (result && result!==entry.arabic)) return;
+      result=entry.arabic;
+    }
+    return result;
+  }
+  function uniqueStart(words) {
+    ensureLookup();
     const keys = words.map(w => w.text.replace(short,''));
     const slot = keys.reduce((best,k,j)=>k.length>keys[best].length ? j : best,0);
     let found=null;
@@ -92,7 +109,7 @@ export function createWordBook(reference) {
     }
     return found;
   }
-  return {at,index,uniqueStart,candidates,total,vocab:reference.inventory?.vocab || []};
+  return {at,index,exactReading,uniqueStart,candidates,total,vocab:reference.inventory?.vocab || []};
 }
 
 // Die Pausen- und Einzelwortformen kommen aus der Referenz. Kurze Vokale
@@ -458,7 +475,7 @@ export class WordVerifier {
     this.next = i+1;
   }
 
-  issue(kind, uncertain=false) {
+  issue(kind, uncertain=false, single=false) {
     this.clear();
     const i = this.next;
     // Beim freien Einstieg kann das Mikrofon mitten im ersten Wort starten.
@@ -472,7 +489,13 @@ export class WordVerifier {
         if (!this.started || this.book.at(i).variants.some(v => v !== heard &&
             v.replace(/iيI/g,'iI').replace(/uوU/g,'uU') === heard)) uncertain = true;
       }
-      this.emit({type:'checker',id:'local',state:uncertain?'uncertain':'confirmed',
+      const expected = !uncertain && ['wrong_word','omitted_word'].includes(kind) && this.book.at(i).arabic;
+      const item = this.buffer[0];
+      const observed = this.checks.get(i)?.observed;
+      const candidate = expected && single && item?.lowest>=.7 && (!observed || observed===item.text)
+        ? this.book.exactReading(item.text) : undefined;
+      this.emit({type:'checker',id:'local',...(expected ? {expected} : {}),
+        ...(candidate && candidate!==expected ? {candidate} : {}),state:uncertain?'uncertain':'confirmed',
         location:this.book.at(i).ref,errorClass:kind,timeMs:this.clock});
     }
     this.checks.delete(i);
@@ -621,7 +644,7 @@ export class WordVerifier {
         const weak = unconfirmed && ((q[0].lowest < .5 &&
           this.book.at(i).variants.some(v=>v.length===text.length && [...v].filter((p,j)=>p!==text[j]).length===1)) ||
           doubledOnly(this.book.at(i),text));
-        this.issue('wrong_word',weak || unfinished(this.book.at(i),text));
+        this.issue('wrong_word',weak || unfinished(this.book.at(i),text),this.fits(i+2,q[2]?.text));
         q.shift(); continue;
       }
       // Mehrere wiederholte Wörter nach einem abgebrochenen Versuch.

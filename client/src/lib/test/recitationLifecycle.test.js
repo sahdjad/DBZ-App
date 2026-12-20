@@ -160,3 +160,54 @@ test('Mikrofon und erste Silben warten nicht auf die Modellinitialisierung', asy
   assert.equal(n.audio,null);
   assert.equal(calls.at(-1),'error');
 });
+
+test('Stoppen gibt das Mikrofon sofort frei und wartet auf bereits aufgenommene Restsamples', async () => {
+  const calls = [];
+  const n = new LiveSpeech();
+  let stopped = 0;
+  n.worker = { postMessage(m) { calls.push(m.type==='audio' ? Array.from(m.data) : m.type); } };
+  const port = { postMessage(m){ calls.push(m); } };
+  n.audio = {node:{port},stream:{getTracks:()=>[{stop(){stopped++;}}]}};
+  const done = n.stop();
+  assert.equal(stopped,1);
+  assert.equal(n.stop(),done);
+  assert.deepEqual(calls,['finish']);
+  n.queue.push(Float32Array.of(7,8));
+  n.finishCapture();
+  assert.deepEqual(calls,['finish',[7,8],'flush']);
+  n.endFlush();
+  await done;
+  assert.equal(stopped,1);
+});
+
+test('Stoppen blockiert bei fehlender Worklet-Antwort keine neue Aufnahme', async () => {
+  const n = new LiveSpeech();
+  const calls=[];
+  n.worker={postMessage(m){calls.push(m.type); n.endFlush();}};
+  n.audio={node:{port:{postMessage(){}}}};
+  await n.stop();
+  assert.deepEqual(calls,['flush']);
+  assert.equal(n.finishCapture,null);
+});
+
+test('Worklet sendet den unvollständigen Block exakt einmal ohne aufgefüllte Stille',async()=>{
+  const {readFileSync}=await import('node:fs');
+  const {runInNewContext}=await import('node:vm');
+  const messages=[];
+  let worklet;
+  runInNewContext(readFileSync(new URL('../../../public/asr-capture-worklet.js',import.meta.url),'utf8'),{
+    sampleRate:16000,
+    AudioWorkletProcessor:class {port={postMessage(data){messages.push(data);}};},
+    registerProcessor(name,Processor){worklet=new Processor();},
+  });
+  worklet.process([[new Float32Array(1600).fill(.25)]]);
+  worklet.process([[new Float32Array(128).fill(.5)]]);
+  worklet.port.onmessage({data:'finish'});
+  worklet.port.onmessage({data:'finish'});
+  assert.equal(worklet.process([[new Float32Array(32)]]),false);
+  assert.equal(messages.length,3);
+  assert.equal(messages[0].length,1600);
+  assert.equal(messages[1].length,128);
+  assert.equal(messages[1][127],.5);
+  assert.equal(messages[2],'finished');
+});
