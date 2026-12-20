@@ -27,6 +27,7 @@ export class LiveTracker extends RecitationRecord {
     // Anzeige und Bewertung getrennt halten, auch bei Seitenwechseln.
     this.entryAyat = new Map();
     this.contextBefore = new Map();
+    this.passed = new Set();
     this.soundHints = new Set();
     this.pronunciation = new Map();
     this.soundDetails = new Map();
@@ -140,6 +141,13 @@ export class LiveTracker extends RecitationRecord {
       // Beim Treffer liegen oft schon mehrere gesprochene Wörter im Puffer.
       if (shown?.at != null && (shown.take !== this.take || e.timeMs == null || e.timeMs > shown.at)) reading = true;
     }
+    // Kurze Lücken erst nach einem bestätigten Folgewort sichtbar machen.
+    // Kein Fortschritt, kein Fehler und kein Aufdecken bei einem Suchsprung.
+    if (this.last!=null && g>this.last+1 && g<=this.last+5 &&
+        this.index.surah[this.last]===surah) {
+      for (let k=this.last+1;k<g;k++) if (!this.marks.has(k)) this.passed.add(k);
+    }
+    if (this.passed.delete(g)) reading=true;
     this.signal = 'locked';
     if (this.last != null && g > this.last+4) this.stats.relocations++;
     this.approximate.delete(g);
@@ -184,6 +192,7 @@ export class LiveTracker extends RecitationRecord {
     // Nur für die Auswertung dieser Sitzung. summary() speichert Position und Art.
     if (e.expected) issue.expected = e.expected;
     if (issue.kind === 'wrong_word' && e.candidate) issue.candidate = e.candidate;
+    this.passed.delete(g);
     this.issues.set(g, issue);
     // Ein Einschub ersetzt kein Wort. Bei einer ausgelassenen Passage
     // wird nur der bestätigte Anfang markiert, nie eine ganze Kette.

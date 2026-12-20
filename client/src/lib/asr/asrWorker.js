@@ -8,6 +8,12 @@ import { createWordBook, verifiedTake } from './wordVerifier.js';
 
 let engine, take, runId, book;
 let pending = Promise.resolve();
+// Alle Meldungen eines Audioblocks zusammen an React senden, in Originalreihenfolge.
+let events = [];
+function sendEvents() {
+  if (events.length) postMessage({type:'recitation',runId,events});
+  events = [];
+}
 
 async function init() {
   const progress = { model: 0, reference: 0 };
@@ -60,19 +66,20 @@ async function handle(msg) {
     runId = msg.runId;
     const config = msg.practice && engine.model.wordVerifier ? practicePolicy : policy;
     const session = msg.passage ? engine.startMemorization(msg.passage, config) : engine.startFreeRecitation(config);
-    take = verifiedTake(session,book,event => {
-      postMessage({ type: 'recitation', runId:msg.runId, event });
-    },msg.anchor,msg.free);
+    events = [];
+    take = verifiedTake(session,book,event => events.push(event),msg.anchor,msg.free);
     return;
   }
   if (msg.runId !== runId || !take) return;
   if (msg.type === 'audio') {
     const before = performance.now();
     await take.pushAudio(msg.data);
+    sendEvents();
     const windowSec = msg.data.length / 16000;
     postMessage({ type: 'consumed', runId, windowSec, elapsed: performance.now() - before });
   } else if (msg.type === 'flush') {
     await take.end();
+    sendEvents();
     take.dispose();
     take = null;
     postMessage({ type: 'flushed', runId });

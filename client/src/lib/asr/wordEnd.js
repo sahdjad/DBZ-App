@@ -38,7 +38,7 @@ export class WordEnd {
     // Pause. Eine beim Leeren nachgelieferte Vorhersage reicht dann nicht.
     const minimum = this.pauseMs < 60 ? 320 : 200;
     return tail >= minimum || (tail >= 80 &&
-      evidence.heard(finalPhone.p,finalPhone.ms-40,finalPhone.ms+120));
+      evidence.heard(finalPhone.p,finalPhone.ms-120,Math.min(this.lastVoice,finalPhone.ms+160)));
   }
 }
 
@@ -75,6 +75,15 @@ export class AcousticEvidence {
       if (n===chars.length) return true;
     }
     return false;
+  }
+
+  // Für widersprüchliche Wortgrenzen muss das ganze Zeitfenster passen.
+  isolated(chars,from,to) {
+    let heard='';
+    for (const x of this.peaks) {
+      if (x.ms>=from && x.ms<=to && !heard.endsWith(x.p)) heard+=x.p;
+    }
+    return heard===chars;
   }
 
   heard(p,from,to) {

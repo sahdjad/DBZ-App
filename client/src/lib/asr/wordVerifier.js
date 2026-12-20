@@ -62,23 +62,36 @@ export function createWordBook(reference) {
   }
   // Erst bei stockender Zuordnung aufbauen. Das längste Wort schränkt
   // die Suche ein, anschließend die vollständige Folge prüfen.
+  // Numerischer Suchschlüssel spart temporäre Strings beim ersten Audio.
+  // Treffer immer vollständig nachprüfen, auch bei gleichem Schlüssel.
+  function soundKey(form,offset=0) {
+    let k=0;
+    for (let j=offset;j<form.length;j++) {
+      const c=form[j];
+      if (c!=='a' && c!=='i' && c!=='u') k=(Math.imul(k,31)+form.charCodeAt(j))|0;
+    }
+    return k;
+  }
   let lookup;
   function ensureLookup() {
-    if (!lookup) {
-      lookup = new Map();
-      for (const row of rows) {
-        row.words.forEach((v,n) => {
-          const i = row.base+n;
-          const forms=[v,...row.waqf[n],...row.iso[n]];
-          if (n===0) forms.push(...forms.filter(form=>ARTICLE.test(form)).map(form=>form.slice(2)));
-          for (const form of forms) {
-            if (!form) continue;
-            const k = form.replace(short,'');
-            if (!lookup.has(k)) lookup.set(k,[]);
-            const list = lookup.get(k);
-            if (list.at(-1)!==i) list.push(i);
-          }
-        });
+    if (lookup) return;
+    lookup=new Map();
+    function add(k,i) {
+      const list=lookup.get(k);
+      if (!list) lookup.set(k,[i]);
+      else if (list[list.length-1]!==i) list.push(i);
+    }
+    function addForm(form,n,i) {
+      if (!form) return;
+      add(soundKey(form),i);
+      if (!n && ARTICLE.test(form)) add(soundKey(form,2),i);
+    }
+    for (const row of rows) {
+      for (let n=0;n<row.words.length;n++) {
+        const i=row.base+n;
+        addForm(row.words[n],n,i);
+        for (const v of row.waqf[n]) addForm(v,n,i);
+        for (const v of row.iso[n]) addForm(v,n,i);
       }
     }
   }
@@ -88,7 +101,7 @@ export function createWordBook(reference) {
     if (k.length<3) return;
     ensureLookup();
     let result;
-    for (const i of lookup.get(k) || []) {
+    for (const i of lookup.get(soundKey(k)) || []) {
       const entry=at(i);
       if (!entry.variants.some(v=>v===text || wasl(entry,v)===text)) continue;
       if (!entry.arabic || (result && result!==entry.arabic)) return;
@@ -101,7 +114,7 @@ export function createWordBook(reference) {
     const keys = words.map(w => w.text.replace(short,''));
     const slot = keys.reduce((best,k,j)=>k.length>keys[best].length ? j : best,0);
     let found=null;
-    for (const i of lookup.get(keys[slot]) || []) {
+    for (const i of lookup.get(soundKey(keys[slot])) || []) {
       const start=i-slot;
       if (!words.every((w,j)=>matches(at(start+j),w.text))) continue;
       if (found!=null) return null;
@@ -204,6 +217,7 @@ export class WordVerifier {
       // Den Vorschlag nur mit zwei vollständigen, eindeutigen Wörtern nutzen.
       if (this.free && this.next == null) {
         this.entryPair = null;
+        this.entryStart = null;
         // Auch bei einer vorläufigen Position können die vollständigen Wörter
         // zweier ähnlicher Versanfänge bereits eindeutig unterscheidbar sein.
         this.openings = null;
@@ -220,18 +234,18 @@ export class WordVerifier {
         // Auch bei stockender Suche nur einen von beiden Spuren belegten
         // Versanfang übernehmen. Gleiche Anfänge bleiben mehrdeutig.
         if (!e.hold && !e.spanHold && best?.span?.start?.word === 1 && best.word?.word >= 3 &&
-            this.buffer.length >= 3 && (e.state === 'ambiguous' || e.state === 'acquiring' || (e.state === 'locked' && best.confidence < .6))) {
+            (e.state === 'ambiguous' || e.state === 'acquiring' || (e.state === 'locked' && best.confidence < .6))) {
           const start = this.book.index(best.span.start);
           const end = this.book.index(best.word);
-          if (start != null && end != null && this.book.at(end).base === start && this.uniqueOpening(start)) {
-            this.next = start;
-            this.here = end;
+          if (start != null && end != null && this.book.at(end).base === start) {
+            // Der dritte Wortabschluss kann erst zusammen mit dieser Position eintreffen.
+            this.entryStart = start;
             this.drain();
-            continue;
+            if (this.next!=null) continue;
           }
         }
         if (e.state === 'ambiguous' && !e.hold && !e.spanHold && best?.confidence >= .6 &&
-            best.per === 0 && best.span?.start?.word > 1) {
+            best.per === 0 && best.span?.start?.word >= 1) {
           const start = this.book.index(best.span.start);
           if (start != null && this.book.index(best.word) === start + 1 &&
               this.book.at(start).base === this.book.at(start + 1).base) {
@@ -306,8 +320,9 @@ export class WordVerifier {
   }
 
   phone(p, frameMs) {
+    this.pendingEnd = null;
     this.clock = (p.end+1)*frameMs;
-    if (p.p === '|') this.closeWord();
+    if (p.p === '|') this.closeWord(true);
     else {
       const ms = (p.start ?? p.end)*frameMs;
       this.startMs ??= ms;
@@ -331,7 +346,16 @@ export class WordVerifier {
   // Kontext ergänzen. Auch beim Stoppen oder Wiederanlauf nie nachtragen.
   incomplete() {
     if (!this.signal || !this.part || this.signal.complete(this.finalPhone,this.evidence)) return false;
-    if (this.next != null && this.fits(this.next,this.part)) this.wait('ending');
+    if (this.next != null && this.fits(this.next,this.part)) {
+      // Bei einer Pause kann der frühe Ausgang noch einen Block hinterher sein.
+      // Nur bis zum nächsten Laut und innerhalb der ursprünglichen Sprachzeit prüfen.
+      const last=this.signal.lastVoice;
+      if (this.signal.pauseMs>=320 && this.finalPhone && last-this.finalPhone.ms>=80 &&
+          !this.buffer.length && !this.checks.has(this.next) && this.part.length>=4) {
+        this.pendingEnd={i:this.next,timeMs:this.clock,start:this.startMs,last,text:this.part};
+      }
+      if (!this.pendingEnd || last-this.finalPhone.ms<160) this.wait('ending');
+    }
     this.resetPart();
     return true;
   }
@@ -373,15 +397,23 @@ export class WordVerifier {
     }
   }
 
+  checkEnd() {
+    const end=this.pendingEnd;
+    if (!end || end.i!==this.next || this.checks.has(end.i) ||
+        !this.evidence.sequence(end.text,end.start-80,end.last)) return;
+    this.pendingEnd=null;
+    this.commit(end.i,end.timeMs);
+  }
+
   finish() {
     if (this.part && !this.incomplete()) this.closeWord();
     this.drain(true);
     this.clear();
   }
 
-  closeWord() {
+  closeWord(boundary=false) {
     if (!this.part) return;
-    this.buffer.push({text:this.part,timeMs:this.clock,lowest:this.lowest,clearPhones:this.clearPhones,startMs:this.startMs});
+    this.buffer.push({boundary,text:this.part,timeMs:this.clock,lowest:this.lowest,clearPhones:this.clearPhones,startMs:this.startMs});
     this.resetPart();
     if (this.buffer.length > (this.options?.length>1 ? 64 : MAX_WAITING)) {
       this.buffer.shift();
@@ -412,10 +444,19 @@ export class WordVerifier {
   // Gelegentlich verschmelzen Laute im Decoder. Die zweite Spur muss
   // die fehlenden Laute in richtiger Reihenfolge belegen. Ein abgeschnittenes
   // Wortende wird nie ergänzt. Keine Freigabe auf Grund der Textposition.
-  recovered(i,{text,startMs,timeMs}) {
+  recovered(i,{text,startMs,timeMs,boundary}) {
     if (this.checks.has(i) || text.length<2) return false;
     return this.book.at(i).variants.some(v=>{
       const n=v.length-text.length;
+      // Der Decoder kann vor der Wortgrenze den letzten Laut verlieren.
+      // Nur eine echte Grenze und die ganze Lautfolge auf der frühen Spur zählen.
+      if (boundary && n===1 && text.length>=3 && v.startsWith(text) &&
+          this.support.has(i) && Math.abs(this.support.get(i)-timeMs)<3200 &&
+          this.evidence.sequence(v,startMs-80,timeMs)) return true;
+      // Eine doppelte Anlautsilbe kann im Hauptdecoder zusammenfallen.
+      if (boundary && n===2 && text.length>=5 && v.slice(2)===text &&
+          text.startsWith(v.slice(0,2)) && /[aiu]$/.test(v[1]) && /[aiu]$/.test(v.at(-1)) &&
+          this.evidence.sequence(v.slice(0,-1),startMs-80,timeMs)) return true;
       if ((n!==1 && n!==2) || v.at(-1)!==text.at(-1)) return false;
       if (v.endsWith(text) && /[ء-ي]/.test(v.slice(0,n))) {
         return this.evidence.sequence(v.slice(0,n+1),startMs-480,Math.min(startMs+480,timeMs));
@@ -558,6 +599,12 @@ export class WordVerifier {
 
   drain(final=false) {
     const q=this.buffer;
+    if (this.next==null && this.entryStart!=null && q.length>=3 && q.length<=4 &&
+        this.uniqueOpening(this.entryStart)) {
+      this.next=this.entryStart;
+      this.here=this.next+2;
+      this.entryStart=null;
+    }
     if (this.next==null && this.openings && q.length>=4 && q.length<=MAX_WAITING &&
         q.every(w=>w.lowest>=.7)) {
       const winners=this.openings.filter(start=>q.every((w,j)=>this.book.at(start+j)?.variants.includes(w.text)));
@@ -626,6 +673,17 @@ export class WordVerifier {
         this.commit(i,timeMs); this.issue('omitted_word'); this.commit(i+2,timeMs);
         q.shift(); continue;
       }
+      // Der Decoder kann das erwartete Wort vor ein Stück des nächsten
+      // setzen. Nur bei vollständigem akustischem Beleg des Folgeworts
+      // und zwei bestätigenden Wörtern weitergehen. Das erste bleibt offen.
+      if (prefix && q[0].boundary && text.length-prefix.length>=4 &&
+          this.fits(i+2,after) && this.fits(i+3,q[2]?.text) &&
+          this.book.at(i+1)?.variants.some(v=>v.endsWith(text.slice(prefix.length)) &&
+            this.evidence.isolated(v,q[0].startMs-80,timeMs))) {
+        this.issue('skipped_passage',true);
+        this.commit(i+1,timeMs);
+        q.shift(); continue;
+      }
       if (prefix && final && !after && unfinished(this.book.at(i+1),text.slice(prefix.length))) {
         this.commit(i,timeMs); q.shift(); continue;
       }
@@ -675,9 +733,12 @@ export class WordVerifier {
       }
       // Mehrere wiederholte Wörter nach einem abgebrochenen Versuch.
       if (q.length>=3) {
-        const restart=this.rewind(after,q[2].text);
-        if (restart != null && this.fits(restart+1,q[2].text)) {
-          this.clear(); q.shift(); continue;
+        const offset=q.length-2;
+        const restart=this.rewind(q[offset].text,q[offset+1].text);
+        if (restart != null && this.fits(restart+1,q[offset+1].text) &&
+            (offset===1 || (back==null && restart+1<i && q[offset].lowest>=.6 && q[offset+1].lowest>=.6 &&
+              q[offset].text.length+q[offset+1].text.length>=7))) {
+          this.clear(); q.splice(0,offset); continue;
         }
       }
       const different = back==null && this.different(i,text,q[0].lowest,q[0].clearPhones);
@@ -761,11 +822,15 @@ export function verifiedTake(take, book, emit, anchor, free) {
     verifier.events(events);
     for (const cell of cells) {
       verifier.evidence.add(cell.heads,cell.frameMs);
+      verifier.checkEnd();
       for (const phone of cell.phonemes) verifier.phone(phone,cell.frameMs);
     }
     cells.length = 0;
     if (final) verifier.finish();
-    else if (signal.pauseMs >= 320) verifier.pause();
+    else if (signal.pauseMs >= 320) {
+      verifier.pause();
+      if (verifier.pendingEnd && signal.pauseMs>=640) verifier.wait('ending');
+    }
   }
   return {
     async pushAudio(data) {

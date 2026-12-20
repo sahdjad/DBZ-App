@@ -128,6 +128,7 @@ export default function HifzRecitationMode({ surahs, initialSpeech }) {
     onRecitation: (message) => {
       const tr = trackerRef.current;
       if (!tr || message.session !== metaRef.current?.id) return;
+      if (message.event.type==='signal' && message.runId===tr.take && message.event.state===tr.signal) return;
       tr.accept(message);
       const {event,runId} = message;
       const buffer=speechRef.current?.clipBuffer;
@@ -421,11 +422,12 @@ export default function HifzRecitationMode({ surahs, initialSpeech }) {
       if (tracker.scope.test && hideMode && g>=range[1]) return {className:'mushaf-word-hidden',hidden:true};
       return { className: 'opacity-40' };
     }
-    const known = !!kind || tracker.hints.has(g) || tracker.hints.has(w.gEnd);
+    const passed = tracker.passed.has(g) || tracker.passed.has(w.gEnd);
+    const known = passed || !!kind || tracker.hints.has(g) || tracker.hints.has(w.gEnd);
     const hidden = hideMode && !known && !tracker.showsAyah(g);
     const cls = [hidden ? 'mushaf-word-hidden' : 'tartil-word'];
     if (!hidden && tracker.scope.reviewWords?.some(word => word === index.pos[g] || word === index.pos[w.gEnd])) cls.push('tartil-review-word');
-    if (tracker.approximate.has(g) || tracker.approximate.has(w.gEnd)) cls.push('tartil-uncertain');
+    if (passed || tracker.approximate.has(g) || tracker.approximate.has(w.gEnd)) cls.push('tartil-uncertain');
     if (listening && retryLine && (checking.g === g || checking.g === w.gEnd)) cls.push('tartil-retry');
     else if (kind === KIND.MISSED) cls.push('mushaf-word-missed');
     else if ([g,w.gEnd].some(at => tracker.issues.get(at)?.kind === 'added_word')) cls.push('tartil-extra');
@@ -587,7 +589,7 @@ export default function HifzRecitationMode({ surahs, initialSpeech }) {
             <p>Die Übungsfunktionen orientieren sich an Tarteel. Tartil ist ein unabhängiges DBZ-Projekt und nutzt die lokale Spracherkennung von Tilawa.</p>
             <p>Beide Modelle und die Lautreferenz benötigen einmalig rund 36 MB, dazu kommen etwa 14 MB für die lokale Verarbeitung. Wir empfehlen WLAN. <a className="underline" href="/ort/quellen.txt" target="_blank" rel="noreferrer">Quellen und Lizenzen</a></p>
             <p>Wörter erscheinen nach dem erkannten Wortende. Du kannst innerhalb der Ayah zurückgehen und wiederholen. Bei „Noch einmal“ oder „Wortende wiederholen“ bleibt das Mikrofon an. Eine rote Linie zeigt, wo die App eine Abweichung vermutet. Wiederhole die Stelle, um dich zu korrigieren. Liest du weiter, markiert die App bestätigte Wortfehler rot.</p>
-            <p>„Laut prüfen“ weist auf mögliche Verwechslungen einzelner Konsonanten hin. Gepunktete Stellen sind unsicher. Du kannst sie im Verlauf erneut üben.</p>
+            <p>„Laut prüfen“ weist auf mögliche Verwechslungen einzelner Konsonanten hin. Gepunktete Wörter sind unsicher. Beim Weiterlesen bleibt der Text an solchen Stellen sichtbar. Ein ungeprüftes Wort zählt dabei nicht als richtig.</p>
             <p>Im Selbsttest können nach dem Beenden experimentelle Lauthinweise erscheinen. Sie bleiben auf dem Gerät. Die KI verfolgt die Wortfolge. Sie kann Harakāt, Aussprache und Tadschwīd nicht zuverlässig beurteilen.</p>
             <p>Deine Stimme bleibt auf dem Gerät. Deine Lehrkräfte können die gespeicherten Übungsstatistiken sehen.</p>
           </div>

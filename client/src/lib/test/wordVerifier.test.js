@@ -558,3 +558,88 @@ test('2:102 – kein geratenes Ersatzwort nach Auslassung oder sofortiger Korrek
     }
   }
 });
+
+test('2:120 – eindeutiges Anfangspaar reagiert auf die zweite Grenze im selben Block',()=>{
+  const words=[];
+  const v=new WordVerifier(book,e=>{if(e.type==='word')words.push(e.word.word);});
+  let frame=0;
+  const say=s=>{for(const p of s) v.phone({p,start:frame,end:frame++,conf:.95},40);};
+  say(phones(120,1)+'|');
+  v.events([{type:'position',state:'ambiguous',observed:[{
+    word:id(120,2),span:{start:id(120,1)},confidence:.8,per:0}]}]);
+  say(phones(120,2));
+  assert.deepEqual(words,[]);
+  say('|');
+  assert.deepEqual(words,[1,2]);
+});
+
+test('2:120 – die frühe Spur muss das fehlende Ende vor der Wortgrenze vollständig belegen',()=>{
+  for (const w of [7,9]) for (const mode of ['full','cut','late','open']) {
+    const {v,tr,read,say,lock}=setup(120);
+    read(120,1,w-1);
+    const text=phones(120,w);
+    const base=v.clock;
+    lock(120,w,1);
+    v.evidence.peaks=[...text].map((p,j)=>({p,ms:base+40*j}));
+    if(mode==='cut') v.evidence.peaks.pop();
+    if(mode==='late') v.evidence.peaks.at(-1).ms+=600;
+    say(text.slice(0,-1),mode!=='open');
+    assert.equal(tr.current,at(120,mode==='full'?w:w-1));
+  }
+});
+
+test('2:120 – doppelte Anlautsilbe nur mit Lautbeleg wiederherstellen',()=>{
+  const text=phones(120,8);
+  for(const full of [true,false]){
+    const {v,tr,say}=setup(120,8);
+    const decoded=text.slice(2);
+    v.evidence.peaks=[...(full?text:decoded)].map((p,j)=>({p,ms:j*25}));
+    say(decoded);
+    assert.equal(tr.current,full?at(120,8):null);
+  }
+});
+
+test('2:120 – nach überlagerter Auslassung nur das belegte Folgewort zählen',()=>{
+  const {v,tr,read,say}=setup(120,6);
+  read(120,6,6);
+  const next=phones(120,8);
+  v.evidence.peaks=[...next].map((p,j)=>({p,ms:v.clock+j*40}));
+  say(phones(120,7)+next.slice(-4));
+  read(120,9,10);
+  assert.equal(tr.marks.has(at(120,7)),false);
+  assert.deepEqual(tr.summary().approximateWords,['2:120:7']);
+  assert.equal(tr.counts().memory,4);
+  assert.equal(tr.current,at(120,10));
+});
+
+test('2:120 – verspätetes Wortende nur im ursprünglichen Sprachfenster prüfen',()=>{
+  for (const mode of ['late','outside','retry']) {
+    const start=id(120,31), events=[];
+    const v=new WordVerifier(book,e=>events.push(e),start,{complete:()=>false,lastVoice:340,pauseMs:340});
+    const text=phones(120,31);
+    for(const [j,p] of [...text].entries()) v.phone({p,start:j,end:j,conf:.99},40);
+    v.pause();
+    assert.ok(!events.some(e=>e.type==='word'));
+    if(mode==='retry') v.phone({p:'ن',start:18,end:18,conf:.99},40);
+    v.evidence.peaks=[...text].map((p,j)=>({p,ms:j*40}));
+    v.evidence.peaks.at(-1).ms=mode==='outside'?380:320;
+    v.checkEnd();
+    v.checkEnd();
+    assert.equal(events.filter(e=>e.type==='word').length,mode==='late'?1:0);
+  }
+});
+
+test('2:136 – zwei Fragmente vor dem Wiederholen und eine fehlende Grenze verschlucken Wort 28 nicht',()=>{
+  const {tr,read,say,v}=setup(136,24);
+  read(136,24,27);
+  say(phones(136,28).slice(0,-1));
+  say('ل');
+  read(136,25,26);
+  say(phones(136,27)+phones(136,28));
+  assert.equal(tr.current,at(136,28));
+  read(136,29,31);
+  v.finish();
+  assert.equal(tr.counts().memory,8);
+  assert.deepEqual(tr.summary().approximateWords,[]);
+  assert.deepEqual(tr.summary().wordIssues,[]);
+});

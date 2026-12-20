@@ -42,8 +42,7 @@ test('Verspätete Endergebnisse behalten Sitzung und Sichtbarkeit der Aufnahme',
   assert.equal(n.worker.last.type, 'flush');
   const position = (runId, timeMs) => emit({ type: 'recitation', runId, event: { type:'position', state:'locked', timeMs } });
   position(2, 300);
-  position(3, 100);
-  position(3, 160);
+  emit({type:'recitation',runId:3,events:[{type:'word',timeMs:100},{type:'word',timeMs:160}]});
   emit({type:'flushed',runId:3});
   await end;
   assert.equal(n.session,null);

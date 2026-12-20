@@ -69,13 +69,14 @@ export class LiveSpeech {
           this.ready = true; this.cancelLoad = null; resolve();
         }
         else if (m.type === 'recitation' && this.session != null) {
-          const event = m.event;
-          const until = event.timeMs * 16;
-          // Beim schnellen Aus-/Einblenden das Aufnahmeintervall berücksichtigen.
-          const reading = this.modes.some((mode, i) => mode.reading && mode.at <= until &&
-            (this.modes[i + 1]?.at ?? Infinity) > this.previousPosition);
-          if (event.type === 'word' || (event.type === 'position' && event.state === 'locked')) this.previousPosition = until;
-          this.onRecitation({ event, reading, capturedMs: this.samples / 16, session: this.session, runId: m.runId });
+          for (const event of m.events ?? [m.event]) {
+            const until = event.timeMs * 16;
+            // Beim schnellen Aus-/Einblenden das Aufnahmeintervall berücksichtigen.
+            const reading = this.modes.some((mode, i) => mode.reading && mode.at <= until &&
+              (this.modes[i + 1]?.at ?? Infinity) > this.previousPosition);
+            if (event.type === 'word' || (event.type === 'position' && event.state === 'locked')) this.previousPosition = until;
+            this.onRecitation({ event, reading, capturedMs: this.samples / 16, session: this.session, runId: m.runId });
+          }
         }
         else if (m.type === 'error') {
           if (!this.ready) { this.readyPromise = null; this.worker = null; worker.terminate(); reject(new Error(m.message)); }

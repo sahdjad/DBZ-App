@@ -118,3 +118,17 @@ Der Vergleich verwendet dieselbe Fehlerliste wie die Wiederholung. Eine erfolgre
 - Der Selbsttest zeigt bei einem einzelnen belegten Vokalwechsel die Vokalnummer in der Lautfolge und die beiden Vokale. Eine zugelassene Referenzform unterdrückt den Vokalhinweis. Bei einer Madd-Meldung mit plausibler Dauer und passendem Referenzbereich erscheinen geschätzte Zähleinheiten. Diese Anzeigen bleiben experimentelle Hilfen, ohne Einfluss auf Wortfehler und ohne Speicherung im Verlauf.
 - Das Training schlägt eine gezielte Ayah vor, wenn dasselbe Wort in mindestens zwei Übungen als Abweichung erfasst wurde. Es nutzt die bestehende Wiederholungsliste der letzten maximal 200 Sitzungen. Einwandfreie gezielte Wiederholungen ohne Hilfe erledigen ältere Hinweise. Unsichere Wörter allein lösen keine Empfehlung aus.
 - Der optionale Mikrofonfilter nutzt einen Hochpass bei 75 Hz und bittet das Gerät um Echounterdrückung. Er bleibt standardmäßig aus. Die Auswahl wird lokal je Konto gespeichert. In einem Chromium-Test mit Al-Dschumuʿa 62:2, 50-Hz-Brummen und 115 ms künstlichem Echo wurden mit dem Filter und ohne Filter 21 von 21 Wörtern erkannt. Mit zusätzlicher automatischer Rauschunterdrückung blieb in zwei Durchläufen das letzte Wort unsicher, daher bleibt diese aus. Ein Echofilter für Lautsprecherrückkopplung bietet keine Garantie gegen Raumhall. Der Test ersetzt keine iPhone-Messung.
+
+### Regressionstest zu Al-Baqarah 2:120
+
+Beim freien Einstieg kann das letzte Wort einer vorgeschlagenen Folge im selben Audioblock wie die Positionsmeldung ankommen. Der Prüfer testet den Vorschlag noch einmal an der Wortgrenze. Ein Paar am Versanfang braucht zwei vollständige Referenzformen, eine passende Position und eine eindeutige Stelle in der gesamten Referenz. Der Suchindex nutzt numerische Schlüssel nur zur Vorauswahl. Ein Schlüssel allein darf nie die Position bestimmen.
+
+Bei abgeschnittenem Decodertext muss die frühe Lautspur das fehlende Ende vor der Wortgrenze belegen. Bei einer kurzen Pause darf eine nachgelieferte Bestätigung nur das ursprüngliche Sprachfenster betreffen. Kleine offene Lücken zwischen erkannten Wörtern werden nach dem Weiterlesen gepunktet eingeblendet. Sie geben keine Punkte. Eine spätere Wiederholung bei bereits sichtbarem Wort gilt als mitgelesen. Die UI erhält die Meldungen je Audioblock gesammelt.
+
+Für den lokalen Test die drei öffentlichen Dateien 002120.mp3 von EveryAyah aus den Ordnern Alafasy_128kbps, Husary_128kbps und Minshawy_Murattal_128kbps in dieser Reihenfolge verwenden. Benötigt werden FFmpeg, die beiden lokalen Modelle und die installierten Client-Abhängigkeiten.
+
+```sh
+bash client/scripts/check-tartil-120.sh lite.onnx v5.onnx Alafasy.mp3 Husary.mp3 Minshawy.mp3
+```
+
+Der Test nutzt drei Wiedergabegeschwindigkeiten pro Aufnahme und 300 ms Vorlauf. Die erste Zeit ist die Audioposition bei der ersten Bestätigung in Millisekunden. Ladezeit und Gerätegeschwindigkeit kommen im Betrieb hinzu. Vier weitere Proben prüfen Abbruch und Auslassung an festen Schnittpunkten der Alafasy-Datei. Ein abweichender Audioschnitt kann diese Zeitpunkte verschieben. Die Auslassung von Wort 7 wird bei der Schnittprobe nur als unsicher erkannt.

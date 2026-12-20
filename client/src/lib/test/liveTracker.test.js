@@ -254,3 +254,20 @@ test('Häufigkeit zählt jede Wortstelle je Übung einmal und trennt unsichere H
   assert.deepEqual(row.frequency.get(5),{deviations:2,uncertain:1});
   assert.equal(row.count,3);
 });
+
+test('Kurze Lücken beim Weiterlesen sichtbar halten, ohne sie als rezitiert zu verbuchen',()=>{
+  const tr=new LiveTracker(ix);
+  read(tr,1,6);
+  send(tr,check('uncertain','skipped_passage',7));
+  assert.equal(tr.passed.size,0);
+  read(tr,10,11);
+  assert.deepEqual([...tr.passed],[at(7),at(8),at(9)]);
+  assert.equal(tr.counts().memory,8);
+  assert.equal(tr.gaps.size,0);
+  read(tr,7,9);
+  assert.equal(tr.passed.size,0);
+  assert.equal(tr.counts().memory,8);
+  assert.equal(tr.counts().read,3);
+  send(tr,spoken(21));
+  assert.equal(tr.passed.size,0);
+});
