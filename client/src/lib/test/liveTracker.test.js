@@ -175,7 +175,7 @@ test('2:102 mitten in der Ayah zeigt den ganzen Vers, wertet nur gesprochene Wö
     tr.accept({event:{...spoken(word),timeMs:word*500},capturedMs:3600,runId:1});
   }
   for (let g=from;g<to;g++) assert.equal(tr.showsAyah(g),true);
-  assert.equal(tr.showsAyah(from-1),false);
+  assert.equal(tr.showsAyah(from-1),true);
   assert.equal(tr.showsAyah(to),false);
   assert.equal(tr.cursor,at(8));
   assert.deepEqual(tr.counts(),{memory:3,read:0,assisted:0,missed:0});
@@ -205,4 +205,52 @@ test('Freier Wechsel mitten in eine neue Ayah zeigt nur diese vollständig', () 
   assert.equal(tr.showsAyah(at(1)),true);
   assert.equal(tr.showsAyah(ix.wordOf(11,2,2)),false);
   assert.equal(tr.counts().memory,2);
+});
+
+test('Al-Dschumuʿa ab Ayah 2 oder 5 zeigt nur den vorherigen Kontext derselben Sure', () => {
+  for (const ayah of [2,5]) {
+    const tr = new LiveTracker(ix);
+    const start = ix.wordOf(62,ayah);
+    const first = ix.wordOf(62,1);
+    send(tr,{type:'signal',state:'ambiguous'});
+    assert.equal(tr.showsAyah(first),false);
+    send(tr,{type:'word',word:{surah:62,ayah,word:1}});
+    for (let g=first;g<start;g++) assert.equal(tr.showsAyah(g),true);
+    assert.equal(tr.showsAyah(first-1),false);
+    assert.equal(tr.showsAyah(start+1),false);
+    assert.equal(tr.showsAyah(ix.wordOf(62,ayah+1)),false);
+    assert.deepEqual(tr.counts(),{memory:1,read:0,assisted:0,missed:0});
+    assert.equal(tr.summary().from,'62:'+ayah);
+    assert.equal(tr.hints.size,0);
+    send(tr,{type:'word',word:{surah:62,ayah:1,word:1}});
+    assert.equal(tr.marks.get(first),KIND.READ);
+  }
+});
+
+test('Vorherige Seiten sind sichtbar, Übungsgrenzen und Neustart bleiben erhalten', () => {
+  const tr = new LiveTracker(ix);
+  send(tr,spoken(5));
+  assert.equal(tr.showsAyah(ix.wordOf(2,1)),true);
+  assert.equal(tr.showsAyah(ix.wordOf(2,102)),true);
+  assert.deepEqual(tr.summary().pages,[ix.pageOf(at(5))]);
+  tr.searchAgain();
+  send(tr,{type:'word',word:{surah:62,ayah:5,word:3}},2);
+  assert.equal(tr.showsAyah(ix.wordOf(62,1)),true);
+  assert.equal(tr.showsAyah(ix.wordOf(62,5)),true);
+  assert.equal(tr.showsAyah(ix.wordOf(62,6)),false);
+  const focused = new LiveTracker(ix,{scope:{kind:'focused',from:at(1),to:at(10)}});
+  send(focused,spoken(1));
+  assert.equal(focused.showsAyah(at(1)-1),false);
+  assert.equal(new LiveTracker(ix).showsAyah(ix.wordOf(62,1)),false);
+});
+
+test('Häufigkeit zählt jede Wortstelle je Übung einmal und trennt unsichere Hinweise', () => {
+  const id = '62:2:5';
+  const [row] = reviewAyat([
+    {wordIssues:[{word:id,kind:'wrong_word'}], missedWords:[id], approximateWords:[id]},
+    {approximateWords:[id,id]},
+    {missedWords:[id]},
+  ],ix);
+  assert.deepEqual(row.frequency.get(5),{deviations:2,uncertain:1});
+  assert.equal(row.count,3);
 });

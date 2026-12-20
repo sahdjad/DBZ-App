@@ -26,6 +26,7 @@ export class LiveTracker extends RecitationRecord {
     this.issues = new Map();
     // Anzeige und Bewertung getrennt halten, auch bei Seitenwechseln.
     this.entryAyat = new Map();
+    this.contextBefore = new Map();
     this.soundHints = new Set();
     this.pending = new Map();
     this.searchAgain();
@@ -61,7 +62,11 @@ export class LiveTracker extends RecitationRecord {
   _inside(g) { return g != null && g >= this.range[0] && g < this.range[1]; }
 
   showsAyah(g) {
-    return this._inside(g) && this.entryAyat.has(this.index.verseKey(g));
+    return this._inside(g) && (this.earlierAyah(g) || this.entryAyat.has(this.index.verseKey(g)));
+  }
+
+  earlierAyah(g) {
+    return this.index.ayah[g] < (this.contextBefore.get(this.index.surah[g]) ?? 1);
   }
 
   accept({ event, reading, runId, capturedMs }) {
@@ -111,7 +116,15 @@ export class LiveTracker extends RecitationRecord {
     const verse = this.index.verseKey(g);
     const jump = this.scope.kind === 'free' && this.current != null &&
       this.index.verseKey(this.current) !== verse && Math.abs(g - this.cursor) > 4;
-    if ((this.current == null || jump) && this.index.pos[g] > 1 && !this.entryAyat.has(verse)) {
+    // Nur ein bestätigter Einstieg erweitert den sichtbaren Kontext. Eine
+    // Grenze pro Sure genügt auch für lange Suren über mehrere Seiten.
+    const entry = this.current == null || jump;
+    const surah = this.index.surah[g];
+    if (entry && this.index.ayah[g] > (this.contextBefore.get(surah) ?? 1)) {
+      this.contextBefore.set(surah, this.index.ayah[g]);
+    }
+    if (this.earlierAyah(g)) reading = true;
+    if (entry && this.index.pos[g] > 1 && !this.entryAyat.has(verse)) {
       this.entryAyat.set(verse, { take: this.take, at: capturedMs });
     } else {
       const shown = this.entryAyat.get(verse);

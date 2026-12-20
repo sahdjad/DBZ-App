@@ -1,3 +1,4 @@
+import TajweedPractice from './TajweedPractice.jsx';
 import SimilarAyat from './SimilarAyat.jsx';
 import { isCleanReview, reviewAyat } from '../lib/recitation/review.js';
 import { sendSession } from '../lib/recitation/outbox.js';
@@ -611,6 +612,8 @@ export default function HifzRecitationMode({ surahs, initialSpeech }) {
             {tracker.phase === 'searching' && <p className="text-footnote text-sage">Für die freie Suche waren zu wenige eindeutige Wörter erkennbar. Wähle für kurze Ayat „Gezielt üben“.</p>}
             <SummaryStats counts={tracker.counts()} summary={tracker.summary()} meta={metaRef.current} surahName={surahName} />
             <ReviewActions list={[tracker.summary()]} index={index} surahName={surahName} onReview={begin} summary />
+            {tracker.current != null && <TajweedPractice key={index.verseKey(tracker.current)}
+              index={index} surah={index.surah[tracker.current]} ayah={index.ayah[tracker.current]} />}
             {timing.current.listening != null && <details className="text-footnote text-sage">
               <summary className="cursor-pointer py-2">Geschwindigkeit auf diesem Gerät</summary>
               <p>{speech.hasVerifier ? 'Wortvergleich und zusätzliche Lautprüfung aktiv' : 'Wortvergleich ohne zusätzliche Lautprüfung'}</p>
@@ -771,19 +774,23 @@ function ReviewActions({ list, index, surahName, onReview, summary = false }) {
   const quick = summary && review.length === 1;
   return <section aria-label="Zum Wiederholen" className={summary ? '' : 'mb-5'}>
     {!quick && <h3 className="text-body font-semibold">{summary ? 'Fehler wiederholen' : 'Zum Wiederholen'}</h3>}
+    {!summary && <p className="text-caption text-sage-muted">Je Wort und Übung einmal gezählt. Tippe auf eine Ayah, um sie verdeckt zu wiederholen.</p>}
     <div className="divide-y divide-line">
-      {review.map(({key,surah,ayah,words}) => {
+      {review.map(({key,surah,ayah,words,frequency}) => {
         const label = surahName(surah)+' · Ayah '+ayah;
         const repeat = () => {
           const [from,to] = index.ayahRange(surah,ayah,ayah);
           onReview({kind:'focused',from,to,label,reviewWords:words});
         };
         const hint = words.map(word => {
+          const {deviations,uncertain} = frequency.get(word);
           const id = key+':'+word;
           const kind = list[0].wordIssues?.find(x=>x.word===id)?.kind;
           const known = kind || list[0].missedWords?.includes(id);
           return <span key={word} className={summary ? known ? 'text-status-absent' : 'text-status-late' : 'text-sage'}>
             {summary && (issueLabels[kind] || (known ? 'Wiederholen' : 'Unsicher'))}{summary && ' · '}Wort {word}
+            {!summary && deviations > 0 && <span className="text-status-absent"> · {deviations}× Abweichung</span>}
+            {!summary && uncertain > 0 && <span> · {uncertain}× unsicher</span>}
           </span>;
         });
         if (quick) return <div key={key} className="space-y-3">

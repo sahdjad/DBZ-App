@@ -186,6 +186,19 @@ export class WordVerifier {
       // Den Vorschlag nur mit zwei vollständigen, eindeutigen Wörtern nutzen.
       if (this.free && this.next == null) {
         this.entryPair = null;
+        // Auch bei stockender Suche nur einen von beiden Spuren belegten
+        // Versanfang übernehmen. Gleiche Anfänge bleiben mehrdeutig.
+        if (!e.hold && !e.spanHold && best?.span?.start?.word === 1 && best.word?.word >= 3 &&
+            this.buffer.length >= 3 && (e.state === 'ambiguous' || e.state === 'acquiring' || (e.state === 'locked' && best.confidence < .6))) {
+          const start = this.book.index(best.span.start);
+          const end = this.book.index(best.word);
+          if (start != null && end != null && this.book.at(end).base === start && this.uniqueOpening(start)) {
+            this.next = start;
+            this.here = end;
+            this.drain();
+            continue;
+          }
+        }
         if (e.state === 'ambiguous' && !e.hold && !e.spanHold && best?.confidence >= .6 &&
             best.per === 0 && best.span?.start?.word > 1) {
           const start = this.book.index(best.span.start);
@@ -449,7 +462,13 @@ export class WordVerifier {
     // Bei festem Start einen unklaren Anlaut zur Wiederholung anbieten.
     this.notes.delete(i);
     if (this.started || this.hasAnchor) {
-      if (!this.started && kind === 'wrong_word' && this.checks.get(i)?.state !== 'confirmed') uncertain = true;
+      if (kind === 'wrong_word' && this.checks.get(i)?.state !== 'confirmed') {
+        // Ein fehlender Gleitlaut zwischen gleichartigen Vokalen ist auch
+        // nach erneutem Anschluss kein sicherer Beleg für ein anderes Wort.
+        const heard = this.buffer[0]?.text;
+        if (!this.started || this.book.at(i).variants.some(v => v !== heard &&
+            v.replace(/iيI/g,'iI').replace(/uوU/g,'uU') === heard)) uncertain = true;
+      }
       this.emit({type:'checker',id:'local',state:uncertain?'uncertain':'confirmed',
         location:this.book.at(i).ref,errorClass:kind,timeMs:this.clock});
     }
@@ -477,6 +496,21 @@ export class WordVerifier {
       if (single == null) single=i;
     }
     return single;
+  }
+
+  uniqueOpening(start) {
+    const words = [];
+    for (const w of this.buffer.slice(0,4)) {
+      // Bei Blockübergängen kann ein leises Echo mit einem zusätzlichen
+      // Anlaut erscheinen. Nur für die Suche auslassen, nie im Wortprüfer.
+      const prev = words.at(-1)?.text;
+      if (w.lowest < .5 && prev?.length >= 4 && w.text.length === prev.length+1 && w.text.endsWith(prev)) continue;
+      const ref = this.book.at(start+words.length);
+      if (w.lowest < .55 || ref?.base !== start || !ref.variants.includes(w.text)) return false;
+      words.push(w);
+      if (words.length === 3) break;
+    }
+    return words.length === 3 && this.book.uniqueStart(words) === start;
   }
 
   drain(final=false) {

@@ -487,3 +487,35 @@ test('Freier Einstieg mitten in 2:102 wartet auf zwei eindeutige ganze Wörter',
     assert.deepEqual(out,unique?[first,first+1]:[]);
   }
 });
+
+test('62:2 eindeutiger Beginn bei stockender Suche, 62:1 bleibt bei gemeinsamem Anfang offen',()=>{
+  for (const ayah of [1,2,5]) {
+    const tr=new LiveTracker(ix);
+    const v=new WordVerifier(book,event=>tr.accept({event,runId:1,reading:false}));
+    const start={surah:62,ayah,word:1};
+    const words=ref.ayahs.find(x=>x.s===62 && x.a===ayah).p.split('|');
+    let frame=0;
+    for(const word of words.slice(0,3)) {
+      for(const p of word+'|') v.phone({p,conf:.9,end:frame++},40);
+    }
+    assert.equal(tr.current,null);
+    v.events([{type:'position',state:'ambiguous',observed:[{
+      word:{...start,word:3},span:{start},confidence:.05,per:.28}]}]);
+    assert.equal(tr.current,ayah===1 ? null : ix.wordOf(62,ayah,3));
+    assert.equal(tr.showsAyah(ix.wordOf(62,1)),ayah!==1);
+  }
+});
+
+test('62:2 fehlender Gleitlaut und doppelt erkanntes Folgewort bleiben unsicher',()=>{
+  const tr=new LiveTracker(ix);
+  const start={surah:62,ayah:2,word:1};
+  const v=new WordVerifier(book,event=>tr.accept({event,runId:1,reading:false}),start);
+  const words=ref.ayahs.find(x=>x.s===62 && x.a===2).p.split('|');
+  let frame=0;
+  for(const word of [...words.slice(0,4),words[4].replace('iيI','iI'),words[5],words[5],words[6]]) {
+    for(const p of word+'|') v.phone({p,conf:.9,end:frame++},40);
+  }
+  assert.deepEqual(tr.summary().approximateWords,['62:2:5']);
+  assert.deepEqual(tr.summary().wordIssues,[]);
+  assert.equal(tr.current,ix.wordOf(62,2,7));
+});

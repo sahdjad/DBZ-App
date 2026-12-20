@@ -83,3 +83,13 @@ Bei einem mehrdeutigen Einstieg hält Tartil die Wertung zurück. Der Wortvergle
 Unter **Qur’an → Tartil → Mutaschābihāt** stehen zehn Vergleichspaare aus Juzʾ 30 und vier aus Juzʾ 29. Die markierten Wörter lassen sich verdecken. „Üben“ startet die jeweilige Stelle. Die Paare sind eine redaktionelle Auswahl. Die Erkennung verwendet die Referenz des gesamten Qur’an unabhängig von der Auswahl.
 
 `node --test client/src/lib/test/similarAyat.test.js` prüft unter anderem 282 Verspositionen mit mehrfach identischer Lautreferenz. Dieser Test prüft die Zuordnung mit vorgegebenen Lauten. Für die Erkennung echter Stimmen sind zusätzliche Audioproben erforderlich.
+
+## Kontext beim Einstieg und Wiederholen
+
+Ab dem ersten bestätigten Wort einer freien Rezitation zeigt der Leser alle früheren Ayat derselben Sure an, auch beim Zurückblättern. Bei einem Einstieg mitten in der Ayah wird diese vollständig sichtbar. Ein Einstieg bei Wort 1 lässt die weiteren Wörter verdeckt. Die bloße Positionssuche öffnet keine Stelle. Sichtbarer Kontext erzeugt weder Übungspunkte noch Fehler. Beim Zurücklesen zählt er als mitgelesen. In gezielten Übungen bleibt der gewählte Bereich maßgeblich.
+
+Bei einer stockenden freien Suche können drei vollständig übereinstimmende, eindeutige Anfangswörter den Vorschlag des Suchers bestätigen. Beispiel für die Prüfung ist Al-Dschumuʿa 62:2. Die ersten drei Wörter aus 62:1 reichen nicht aus.
+
+Der Verlauf zählt pro Wort und Übung eine Abweichung oder einen unsicheren Hinweis. Nach einer vollständig auswendig erkannten gezielten Wiederholung entfallen ältere Hinweise aus der Wiederholungsliste. Die einzelnen Sitzungen bleiben erhalten.
+
+Die aufklappbare Tadschwīd-Hilfe nach dem Beenden zeigt Beispiele aus der zuletzt erkannten Ayah für Nūn oder Mīm mit Schadda und für Qalqala-Buchstaben mit geschriebenem Sukūn. Sie wertet nur die Zeichen des Muṣḥaf aus. Für eine akustische Beurteilung braucht es eigene, fachlich geprüfte Vergleichsaufnahmen.

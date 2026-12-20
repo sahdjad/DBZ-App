@@ -17,15 +17,22 @@ export function reviewAyat(sessions, index) {
   const counts = new Map();
   for (const s of sessions) {
     const seen = new Set();
-    for (const id of [...(s.missedWords || []), ...(s.approximateWords || []), ...(s.wordIssues || []).map(x => x.word)]) {
+    const confirmed = new Set([...(s.missedWords || []), ...(s.wordIssues || []).map(x => x.word)]);
+    for (const id of new Set([...confirmed, ...(s.approximateWords || [])])) {
       const [surah, ayah, word] = id.split(':').map(Number);
       const key = surah + ':' + ayah;
       if (!(index.surahAyat[surah - 1] >= ayah && ayah > 0) || resolved.has(key)) continue;
-      const row = counts.get(key) || {key,surah,ayah,count:0,words:new Set()};
+      const row = counts.get(key) || {key,surah,ayah,count:0,words:new Set(),frequency:new Map()};
       if (!seen.has(key)) row.count++;
       seen.add(key);
       const [from,to] = index.ayahRange(surah,ayah,ayah);
-      if (Number.isInteger(word) && word>0 && word<=to-from) row.words.add(word);
+      if (Number.isInteger(word) && word>0 && word<=to-from) {
+        row.words.add(word);
+        const freq = row.frequency.get(word) || {deviations:0, uncertain:0};
+        if (confirmed.has(id)) freq.deviations++;
+        else freq.uncertain++;
+        row.frequency.set(word,freq);
+      }
       counts.set(key,row);
     }
     if (isCleanReview(s,index)) resolved.add(s.from);
