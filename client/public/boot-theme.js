@@ -2,7 +2,14 @@
 // der Start-Bildschirm gleich in der richtigen Farbe erscheint. Externe Datei,
 // weil die Sicherheitsrichtlinie keine eingebetteten Skripte erlaubt.
 // Sitzungsprüfung parallel zum Laden des JS-Bundles beginnen.
-if (window.fetch) window.dbzStartup = fetch('/api/auth/me', { credentials: 'include', cache: 'no-store' }).catch(() => null);
+if (window.fetch && window.AbortController) {
+  window.dbzStartup = (function () {
+    var controller = new AbortController();
+    var timer = setTimeout(function () { controller.abort(); }, 15000);
+    return fetch('/api/auth/me', { credentials: 'include', cache: 'no-store', signal: controller.signal })
+      .catch(function () { return controller.signal.aborted ? { status: 504, timedOut: true } : null; }).finally(function () { clearTimeout(timer); });
+  })();
+}
 (function () {
   try {
     var p = localStorage.getItem('dbz-theme');

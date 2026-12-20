@@ -52,14 +52,8 @@ if (import.meta.env.PROD && 'serviceWorker' in navigator) {
       setInterval(() => reg.update?.(), 60 * 60 * 1000);
     }).catch(() => {});
   });
-  // Sobald ein neuer Service Worker die Kontrolle übernimmt, einmalig neu laden,
-  // damit die Nutzer nie auf einer veralteten (gecachten) Version festhängen.
-  let reloaded = false;
-  navigator.serviceWorker.addEventListener('controllerchange', () => {
-    if (reloaded) return;
-    reloaded = true;
-    window.location.reload();
-  });
+  // Bei der Erstinstallation bleibt das geladene Dokument aktuell. Weitere
+  // Versionen prüft der Update-Watcher, der laufende Aufnahmen schützt.
   // Push-Meldung vom Service Worker -> Zähler/Badges in der App live erneuern.
   navigator.serviceWorker.addEventListener('message', (e) => {
     if (e.data?.type === 'dbz:push') window.dispatchEvent(new Event('dbz:notifications'));

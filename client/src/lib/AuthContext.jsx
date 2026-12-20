@@ -1,5 +1,5 @@
 import { retrySessions } from './recitation/outbox.js';
-import { createContext, useContext, useEffect, useState, useCallback } from 'react';
+import { createContext, useContext, useEffect, useState, useCallback, useRef } from 'react';
 import { api, setCacheOwner } from './api.js';
 
 const AuthContext = createContext(null);
@@ -28,39 +28,46 @@ export function AuthProvider({ children }) {
     }
   }, []);
 
-  // Erst-Start: Marken-Splash nur kurz (gegen Aufblitzen), keine künstliche Wartezeit. Spätere refresh()-Aufrufe
-  // (z. B. Kontowechsel) sind davon nicht betroffen.
-  useEffect(() => {
-
-    (async () => {
-      try {
-        // Server wacht evtl. gerade auf (Kaltstart): bei Verbindungsfehlern
-        // weiter versuchen statt fälschlich zur Anmeldung zu springen.
-        for (let round = 0; ; round++) {
-          try {
-            const { user } = await api.get('/auth/me');
-            setUser(user);
-            break;
-          } catch (err) {
-            if (!err.network || round >= 5) throw err;
-          }
-        }
-      } catch {
-        setUser(null);
-      } finally {
+  const [unreachable,setUnreachable]=useState(false);
+  const startup=useRef(null);
+  const checkSession=useCallback(()=>{
+    if (startup.current) return;
+    setLoading(true);
+    setUnreachable(false);
+    const task=startup.current=api.get('/auth/me');
+    task.then(({user})=>{
+      if (startup.current===task) setUser(user);
+    }).catch(err=>{
+      if (startup.current===task) setUnreachable(Boolean(err.network));
+    }).finally(()=>{
+      if (startup.current===task) {
+        startup.current=null;
         setLoading(false);
       }
-    })();
-  }, []);
+    });
+  },[]);
+  useEffect(()=>{checkSession();},[checkSession]);
+  useEffect(()=>{
+    if (!unreachable || user) return;
+    const timer=setTimeout(checkSession,15000);
+    window.addEventListener('online',checkSession);
+    return ()=>{clearTimeout(timer);window.removeEventListener('online',checkSession);};
+  },[unreachable,user,checkSession]);
 
   const login = async (email, password) => {
     const { user } = await api.post('/auth/login', { email, password });
+    startup.current=null;
+    setLoading(false);
+    setUnreachable(false);
     setUser(user);
     return user;
   };
 
   const register = async (payload) => {
     const { user } = await api.post('/auth/register', payload);
+    startup.current=null;
+    setLoading(false);
+    setUnreachable(false);
     setUser(user);
     return user;
   };
@@ -90,7 +97,7 @@ export function AuthProvider({ children }) {
   };
 
   return (
-    <AuthContext.Provider value={{ user, loading, login, register, registerOpen, logout, updateName, refresh, switchAccount }}>
+    <AuthContext.Provider value={{ user, loading, unreachable, checkSession, login, register, registerOpen, logout, updateName, refresh, switchAccount }}>
       {children}
     </AuthContext.Provider>
   );

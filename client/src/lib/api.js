@@ -91,6 +91,16 @@ async function request(method, path, body, isForm = false) {
   }
 }
 
+// Kurze Aussetzer beim Sitzungscheck schnell überbrücken. Keine zweite
+// verschachtelte Wiederholungsschleife beim App-Start.
+const startupDelays=[500,1500,3000];
+async function readSession(opts) {
+  const controller=new AbortController();
+  const timer=setTimeout(()=>controller.abort(),15000);
+  try { return await fetch('/api/auth/me',{...opts,signal:controller.signal,cache:'no-store'}); }
+  finally {clearTimeout(timer);}
+}
+
 async function doRequest(method, path, body, isForm = false) {
   const owner = cacheOwner;
   const started = epoch;
@@ -109,27 +119,29 @@ async function doRequest(method, path, body, isForm = false) {
   const slowTimer = setTimeout(() => { if (!marked) { marked = true; setSlow(1); } }, 4000);
   let res;
   try {
-    const retries = method === 'GET' ? 3 : 0;
+    const session=method==='GET' && path==='/auth/me';
+    const retries = method === 'GET' ? (session?startupDelays.length:3) : 0;
     for (let attempt = 0; ; attempt++) {
       try {
         const early = method === 'GET' && path === '/auth/me' && globalThis.dbzStartup;
         if (early) delete globalThis.dbzStartup;
-        res = (early && await early) || await fetch(`/api${path}`, opts);
+        res = (early && await early) || await (session ? readSession(opts) : fetch(`/api${path}`, opts));
+        if (session && res?.timedOut) throw new DOMException('Zeitüberschreitung','AbortError');
         // 502/503/504 = Server wird gerade gestartet/neu ausgerollt
         if (method === 'GET' && [502, 503, 504].includes(res.status) && attempt < retries) {
           if (!marked) { marked = true; setSlow(1); }
-          await sleep(2500 * (attempt + 1));
+          await sleep(session?startupDelays[attempt]:2500 * (attempt + 1));
           continue;
         }
         break;
       } catch (err) {
-        if (attempt >= retries || (typeof navigator !== 'undefined' && navigator.onLine === false)) {
-          const e = new Error(navigator.onLine === false ? 'Keine Internetverbindung' : 'Server nicht erreichbar – bitte gleich nochmal versuchen');
+        if ((session && err?.name==='AbortError') || attempt >= retries || (typeof navigator !== 'undefined' && navigator.onLine === false)) {
+          const e = new Error(globalThis.navigator?.onLine === false ? 'Keine Internetverbindung' : 'Server nicht erreichbar – bitte gleich nochmal versuchen');
           e.network = true;
           throw e;
         }
         if (!marked) { marked = true; setSlow(1); }
-        await sleep(2000 * (attempt + 1));
+        await sleep(session?startupDelays[attempt]:2000 * (attempt + 1));
       }
     }
   } finally {

@@ -709,3 +709,55 @@ test('2:102 – ein wiederholtes Wort bleibt trotz Prüfermeldung ohne Zusatzfeh
   assert.equal(tr.current,at(102,9));
   assert.deepEqual(tr.summary().wordIssues,[]);
 });
+
+test('62:2 – ohne Suchposition nur bei drei eindeutigen ganzen Wörtern aus beiden Lautspuren starten',()=>{
+  for (const [ayah,full] of [[1,true],[2,false],[2,true]]) {
+    const out=[];
+    const v=new WordVerifier(book,e=>{if(e.type==='word')out.push(e.word);});
+    const words=ref.ayahs.find(x=>x.s===62 && x.a===ayah).p.split('|').slice(0,3);
+    let frame=0;
+    for(const text of words) {
+      for(const p of text) {
+        if (full || frame>1) v.evidence.peaks.push({p,ms:frame*40});
+        v.phone({p,start:frame,end:frame++,conf:.95},40);
+      }
+      assert.equal(out.length,0);
+      v.phone({p:'|',start:frame,end:frame++,conf:.9},40);
+    }
+    assert.equal(out.length,ayah===2 && full ? 3 : 0);
+  }
+});
+
+test('Surenwechsel nach drei Wörtern nur mit passender Position und zweiter Lautspur im freien Modus',()=>{
+  for(const [free,lock,full] of [[true,true,true],[true,false,true],[true,true,false],[false,true,true]]) {
+    const out=[];
+    const v=new WordVerifier(book,e=>{if(e.type==='word')out.push(e.word);},{surah:11,ayah:6,word:11},null,free);
+    if (lock) v.events([{type:'position',state:'locked',observed:[{
+      word:id(120,3),span:{start:id(120,1)},confidence:.99,per:0}]}]);
+    let frame=0;
+    for(let w=1;w<=3;w++) {
+      for(const p of phones(120,w)+'|'){
+        if (full && p!=='|') v.evidence.peaks.push({p,ms:frame*40});
+        v.phone({p,start:frame,end:frame++,conf:.95},40);
+      }
+    }
+    assert.equal(out.length,free && lock && full ? 3 : 0);
+  }
+});
+
+test('Rücksprung in den gerade gelesenen vorherigen Vers bleibt ohne Fehler und Doppelzählung',()=>{
+  const {tr,read}=setup(136,24);
+  read(136,24,31);
+  read(137,1,3);
+  assert.equal(tr.current,at(137,3));
+  read(136,26,27);
+  // Dasselbe Wortpaar kommt auch in 3:84 vor.
+  assert.equal(tr.current,at(137,3));
+  read(136,28,28);
+  assert.equal(tr.current,at(136,28));
+  read(136,29,31);
+  read(137,1,4);
+  assert.equal(tr.current,at(137,4));
+  assert.equal(tr.counts().memory,12);
+  assert.deepEqual(tr.summary().wordIssues,[]);
+});

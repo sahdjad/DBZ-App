@@ -1,4 +1,20 @@
-# App-Store-Prüfung der DBZ-App (Stand 22.11.2026)
+# App-Store-Vorbereitung
+
+## Technischer Nachtrag zur TestFlight-Version
+
+Die iOS-App in `mobile/ios/App` lädt die Web-Oberfläche über HTTPS. Das Xcode-Projekt nennt iOS 15.0 als Mindestversion. Das ist keine Aussage zur tatsächlichen Leistung auf einzelnen Geräten. Die Mikrofon-, Kamera- und Fotohinweise stehen in `App/Info.plist`. Der Abschnitt vom November ist ein historischer Prüfstand vor der nativen App.
+
+### Vor der Einreichung am signierten Build prüfen
+
+- Auf einem älteren unterstützten iPhone, dem iPhone 11, dem betroffenen neueren iPhone und einem iPad jeweils iOS-Version, Build und Web-Version festhalten. Kaltstart und Wiederöffnung getrennt messen. Anmeldung und mehrmaliger Wechsel Start → Mehr → Qur’an müssen ohne blockierte Tasten funktionieren.
+- Verbindung beim Start unterbrechen und wiederherstellen. Die Sitzungsprüfung muss fortsetzbar sein. Bei Kontowechsel dürfen persönliche Lesezeichen und ungesendete Übungen des vorigen Kontos nicht erscheinen.
+- Mikrofon erlauben, verweigern und nachträglich freigeben. Bei aktiver Übung in den Hintergrund wechseln und zurückkehren. Laufende Übungen dürfen bei einem Web-Update nicht neu laden. Hörvergleich mit und ohne lokale Ausschnitte prüfen. Den Ablauf mit VoiceOver, großer Schrift und Dunkelmodus wiederholen.
+- Im signierten Archiv die zusammengeführten Datenschutzangaben einschließlich der eingebundenen SDKs und den Bericht zu APIs mit Begründungspflicht kontrollieren. Im App-Quellordner liegt kein eigenes `PrivacyInfo.xcprivacy`. Welche Deklarationen benötigt werden, muss am konkreten Archiv geklärt werden. Die App-Store-Angaben mit der tatsächlichen Verarbeitung abgleichen. Zwischen lokalem Tartil-Ton, Übungsstatistik, extern abgerufener Referenz-Ayah und bewusst hochgeladenen Hausaufgaben unterscheiden.
+- Supportadresse, Datenschutz-Link, Angaben zur geschlossenen Schulkommunikation und Zugang für die Prüfung verifizieren. Dieser Nachtrag ersetzt weder die Geräteprüfung noch die Freigabe durch Apple.
+
+---
+
+## Historische Prüfung der Web-App (22.11.2026)
 
 Angewendet wurden die Skills `app-store-review`, `hig` und `ios-accessibility` (`.claude/skills/`, Quellen in
 `.claude/skills/QUELLEN.md`). Grundlage ist die Web-App (PWA) im heutigen Stand. Eine native iOS-Hülle gibt es noch

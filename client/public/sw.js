@@ -1,7 +1,7 @@
 /* Service Worker der DBZ-App – schlanke Offline-Strategie.
  *
  * - Qur'an-Leseinhalte (/api/quran/... GET: Suren, Seiten, Audio-Zeitmarken,
- *   Tadschwid, Tafsir/Übersetzung, Lesezeichen) werden zwischengespeichert:
+ *   Tadschwid, Tafsir/Übersetzung) werden zwischengespeichert:
  *   online immer frisch, offline aus dem letzten Stand – ohne Fehlermeldung.
  *   Beim erneuten Verbinden aktualisiert sich alles automatisch im Hintergrund.
  * - Alle anderen /api/-Aufrufe laufen immer über das Netzwerk (Auth, aktuelle,
@@ -35,14 +35,15 @@ self.addEventListener('message', (event) => {
 
 self.addEventListener('activate', (event) => {
   // Unveränderliches lokales Modell und Lautreferenz über Updates erhalten.
+  // Alte kontounabhängige Lesezeichen aus dem gemeinsamen Speicher entfernen.
+  event.waitUntil(caches.open(DATA).then(c=>c.delete('/api/quran/me',{ignoreSearch:true})).catch(()=>{}));
   const keep = [CACHE, DATA, 'dbz-asr-live-v3'];
   event.waitUntil(
     caches.keys().then((keys) => Promise.all(keys.filter((k) => !keep.includes(k)).map((k) => caches.delete(k)))).then(() => self.clients.claim()),
   );
 });
 
-// Qur'an-Leseinhalte, die offline nützlich sind (unveränderliche Inhalte +
-// persönliche Marken). Mutationen sind POST/DELETE und werden nie gecacht.
+// Qur'an-Leseinhalte, die offline nützlich sind. Persönliche Marken bleiben kontogebunden. Mutationen sind POST/DELETE und werden nie gecacht.
 function isQuranReadPath(pathname) {
   return (
     pathname.startsWith('/api/quran/surahs') ||
@@ -53,8 +54,7 @@ function isQuranReadPath(pathname) {
     pathname.startsWith('/api/quran/tajweed/') ||
     pathname.startsWith('/api/quran/tafsir/') ||
     pathname.startsWith('/api/quran/tafsir-editions') ||
-    pathname.startsWith('/api/quran/reciters') ||
-    pathname.startsWith('/api/quran/me')
+    pathname.startsWith('/api/quran/reciters')
   );
 }
 

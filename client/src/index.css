@@ -410,6 +410,23 @@ html {
     text-decoration-thickness: 1.5px;
   }
   .mushaf-word.tartil-extra { text-decoration-color: rgb(var(--c-absent)); }
+  /* Unterstreichung lässt die Farbe des aktuellen Wortes unverändert. */
+  .tartil-sound-vowel, .tartil-label-vowel { --hint: #7654af; }
+  .dark .tartil-sound-vowel, .dark .tartil-label-vowel { --hint: #c9afff; }
+  .tartil-label-vowel { color: var(--hint); }
+  .mushaf-word.tartil-sound-vowel { text-decoration: underline solid var(--hint) 1.5px; text-underline-offset: .32em; }
+  .tartil-sound-madd, .tartil-label-madd { --hint: #1769ac; }
+  .dark .tartil-sound-madd, .dark .tartil-label-madd { --hint: #86cdff; }
+  .tartil-label-madd { color: var(--hint); }
+  .mushaf-word.tartil-sound-madd { text-decoration: underline double var(--hint) 1.5px; text-underline-offset: .32em; }
+  .tartil-sound-letter, .tartil-label-letter { --hint: #a55a0c; }
+  .dark .tartil-sound-letter, .dark .tartil-label-letter { --hint: #ffc578; }
+  .tartil-label-letter { color: var(--hint); }
+  .mushaf-word.tartil-sound-letter { text-decoration: underline dotted var(--hint) 1.5px; text-underline-offset: .32em; }
+  .tartil-sound-tajweed, .tartil-label-tajweed { --hint: #127269; }
+  .dark .tartil-sound-tajweed, .dark .tartil-label-tajweed { --hint: #7fe3d2; }
+  .tartil-label-tajweed { color: var(--hint); }
+  .mushaf-word.tartil-sound-tajweed { text-decoration: underline dashed var(--hint) 1.5px; text-underline-offset: .32em; }
   .mushaf-word.tartil-verse { opacity: .46; }
   @media (prefers-reduced-motion: reduce) {
     .mushaf-word.tartil-word { transition: none; }

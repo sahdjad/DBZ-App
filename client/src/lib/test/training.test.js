@@ -182,8 +182,53 @@ test('Mehrere lokale Lauthinweise bleiben bis zum Neulesen am selben Wort',()=>{
 test('Konkreter Lautvergleich braucht genau eine belegte Abweichung',()=>{
   const e={errorClass:'consonant_qaf_kaf',expected:'قuل',observed:'كuل'};
   assert.match(practiceDetail(e,[e.expected]),/Erwartet ق.*ك/);
-  assert.doesNotMatch(practiceDetail({...e,observed:'كaل'},[e.expected]),/Erwartet/);
+  assert.equal(practiceDetail({...e,observed:'كaل'},[e.expected]),undefined);
   assert.match(practiceDetail({errorClass:'short_vowel',expected:'بiسمi',observed:'بسمi'},['بiسمi']),/Kasra.*kaum hörbar/);
   assert.match(practiceDetail({errorClass:'madd_natural',madd:{
     held:5,expected:{min:2,max:2},direction:'long',rule:'tabii'}}),/natürlich.*Verkürze/);
+});
+
+test('Keine Hinweise für Grenzwerte, mehrdeutige Lautpaare oder fremde Referenz',()=>{
+  const location={surah:1,ayah:1,word:1};
+  const out=[];
+  const v=new WordVerifier(book,e=>out.push(e),location);
+  v.commit(book.index(location),180);
+  const event={type:'checker',state:'confirmed',location,timeMs:200,confidence:.999};
+  v.events([
+    {...event,errorClass:'madd_natural',madd:{held:3.98,direction:'short',expected:{min:4,max:5}}},
+    {...event,errorClass:'short_vowel',expected:'بiسمi',observed:'بaسمu'},
+    {...event,errorClass:'consonant_qaf_kaf',expected:'قuل',observed:'كuل'},
+    {...event,errorClass:'ghunna',timeMs:NaN}
+  ]);
+  assert.deepEqual(out.map(e=>e.type),['word']);
+});
+
+test('Ringpuffer übernimmt überlange Blöcke und löscht ersetzte sowie korrigierte Ausschnitte',()=>{
+  const b=new ClipBuffer();
+  const data=Float32Array.from({length:16000*18},(_,i)=>i);
+  b.push(data.subarray(0,410),1);
+  b.push(data.subarray(410),1);
+  b.capture(1,14500,1);
+  const old=b.clips.get(1);
+  assert.deepEqual(old,data.slice(9500*16,15500*16));
+  b.capture(1,16000,1);
+  assert.ok(old.every(x=>x===0));
+  const current=b.clips.get(1);
+  b.remove(1);
+  assert.ok(current.every(x=>x===0));
+  assert.equal(b.clips.size,0);
+});
+
+test('Wortfrequenz bleibt nach sauberer Wiederholung erhalten, ohne doppelte oder unsichere Treffer',async()=>{
+  const {frequentWords,referenceUrl}=await import('../recitation/comparison.js');
+  const a={id:'a',missedWords:['62:2:5'],wordIssues:[{word:'62:2:5'}],approximateWords:['62:2:5','62:2:6']};
+  const b={...a,id:'b'};
+  const c={id:'c',approximateWords:['62:2:5'],missedWords:['62:2:99']};
+  const clean={complete:true,from:'62:2',to:'62:2',scope:{kind:'focused'},counts:{memory:21}};
+  assert.deepEqual(frequentWords([clean,c,b,a,a],ix),[{id:'62:2:5',surah:62,ayah:2,word:5,count:2,uncertain:1}]);
+  const ayah=ix.ayahNo[ix.wordOf(2,120)];
+  assert.equal(referenceUrl(ayah,'ajmi'),'https://cdn.islamic.network/quran/audio/128/ar.ahmedajamy/127.mp3');
+  assert.match(referenceUrl(ayah,'hudhaify'),/ar.hudhaify\/127.mp3$/);
+  for(const n of [0,6237,NaN,'2:120']) assert.equal(referenceUrl(n,'ajmi'),null);
+  assert.equal(referenceUrl(127,'toString'),null);
 });

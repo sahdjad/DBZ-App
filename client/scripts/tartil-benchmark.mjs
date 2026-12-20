@@ -7,9 +7,10 @@ import { MODEL_REGISTRY, REFERENCE } from '@tilawa/core';
 import { LiveTracker } from '../src/lib/recitation/liveTracker.js';
 import { buildQuranIndex } from '../src/lib/recitation/quranIndex.js';
 import { createWordBook, verifiedTake } from '../src/lib/asr/wordVerifier.js';
-import { policy } from '../src/lib/asr/liveModel.js';
+import { policy, practicePolicy } from '../src/lib/asr/liveModel.js';
 
 const [path, ...samples] = process.argv.slice(2);
+const practice = process.env.PRACTICE === '1';
 const live = process.env.LIVE === '1';
 const verifier = process.env.VERIFIER ? fs.readFileSync(process.env.VERIFIER) : null;
 if (!path || !samples.length) throw Error('Modellpfad und mindestens eine 16-kHz-Mono-Probe (.f32) angeben.');
@@ -38,7 +39,7 @@ try {
     if (!bytes.length || bytes.length % 4) throw Error('Eingabe muss aus 32-Bit-Samples bestehen.');
     const audio = new Float32Array(bytes.buffer, bytes.byteOffset, bytes.byteLength / 4);
     const tracker = new LiveTracker(index);
-    const session = engine.startFreeRecitation(policy);
+    const session = engine.startFreeRecitation(practice ? practicePolicy : policy);
     let firstMs = null, firstWallMs = null;
     const begin = performance.now();
     const take = verifiedTake(session,book,event => {
@@ -66,7 +67,8 @@ try {
     computeMs = Math.round(computeMs + performance.now() - end);
     const { from, to, counts, suspected, approximateWords, wordIssues } = tracker.summary();
     console.log(JSON.stringify({ probe:i+1, live, verifier:!!engine.model.wordVerifier, audioMs:Math.round(audio.length/16), computeMs, firstMs, firstWallMs,
-      from, to, counts, suspected, approximateWords, wordIssues }));
+      from, to, counts, suspected, approximateWords, wordIssues,
+      ...(practice ? {soundNotes:[...tracker.soundRules].map(([g,rules])=>({word:index.id(g),rules:[...rules]}))} : {}) }));
     take.dispose();
   }
 } finally {

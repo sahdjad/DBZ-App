@@ -31,9 +31,9 @@ import {
 } from 'lucide-react';
 import { Button, Segmented, Spinner } from '../components/ui.jsx';
 import MushafShell, { Sheet } from '../components/mushaf/MushafShell.jsx';
-import { api } from '../lib/api.js';
+import { useSessions } from '../lib/recitation/useSessions.js';
 import { LiveSpeech } from '../lib/asr/liveSpeech.js';
-import { modelCached as hasCachedModel } from '../lib/asr/liveModel.js';
+import { modelCached as hasCachedModel, soundCategory } from '../lib/asr/liveModel.js';
 import { useAuth } from '../lib/AuthContext.jsx';
 import { clampPage, lastPage, rememberPage, prefetchPage } from '../lib/mushafPages.js';
 import { loadQuranIndex } from '../lib/recitation/quranIndex.js';
@@ -139,10 +139,10 @@ export default function HifzRecitationMode({ surahs, initialSpeech }) {
       if (buffer && event.location) {
         const g=wordIndex(tr.index,event.location);
         if (tr.pronunciation.has(g) || tr.issues.has(g) || tr.approximate.has(g)) {
-          buffer.capture(g,event.timeMs,runId);
+          buffer.capture(g,event.clipMs ?? event.timeMs,runId);
         }
       } else if (buffer && event.type==='word' && !tr.issues.has(tr.current)) {
-        buffer.clips.delete(tr.current);
+        buffer.remove(tr.current);
       }
       if (tr.current != null) noteFirstText();
       rerender();
@@ -431,7 +431,9 @@ export default function HifzRecitationMode({ surahs, initialSpeech }) {
     const hidden = hideMode && !known && !tracker.showsAyah(g);
     const cls = [hidden ? 'mushaf-word-hidden' : 'tartil-word'];
     if (!hidden && tracker.scope.reviewWords?.some(word => word === index.pos[g] || word === index.pos[w.gEnd])) cls.push('tartil-review-word');
-    if (passed || tracker.approximate.has(g) || tracker.approximate.has(w.gEnd)) cls.push('tartil-uncertain');
+    const rule=tracker.soundRules.get(g) || tracker.soundRules.get(w.gEnd);
+    if (!hidden && rule && !tracker.issues.has(g)) cls.push('tartil-sound-'+soundCategory(rule.values().next().value));
+    else if (passed || tracker.approximate.has(g) || tracker.approximate.has(w.gEnd)) cls.push('tartil-uncertain');
     if (listening && retryLine && (checking.g === g || checking.g === w.gEnd)) cls.push('tartil-retry');
     else if (kind === KIND.MISSED) cls.push('mushaf-word-missed');
     else if ([g,w.gEnd].some(at => tracker.issues.get(at)?.kind === 'added_word')) cls.push('tartil-extra');
@@ -549,7 +551,7 @@ export default function HifzRecitationMode({ surahs, initialSpeech }) {
             <button className="inline-flex items-center gap-2 min-h-11 font-medium" onClick={prepare}><Download size={16} />{prepFailed ? 'Laden fehlgeschlagen · Erneut versuchen' : 'Sprachmodell vorladen · ca. 50 MB'}</button>}
         </div>
         <details className="mb-3 text-subhead text-sage">
-          <summary className="cursor-pointer min-h-11 py-3 text-center">Mikrofon und Aussprache{filtered || coach?' · angepasst':''}</summary>
+          <summary className="cursor-pointer min-h-11 py-3 text-center">Mikrofon und Aussprache{filtered || coach || clips?' · angepasst':''}</summary>
           <label className="flex items-center gap-3 min-h-11">
             <input type="checkbox" className="h-5 w-5" checked={coach} onChange={e=>{
               const on=e.target.checked;
@@ -559,6 +561,11 @@ export default function HifzRecitationMode({ surahs, initialSpeech }) {
             Aussprachehinweise beim freien und gezielten Üben
           </label>
           <p className="text-caption ml-8 mb-2">Experimentelle Hinweise zu Vokalen und Tadschwīd nach der Übung. Im Selbsttest automatisch aktiv, wenn das Lautmodell verfügbar ist.</p>
+          <label className="flex items-center gap-3 min-h-11">
+            <input type="checkbox" className="h-5 w-5 shrink-0" checked={clips} onChange={e=>setClips(e.target.checked)}/>
+            Eigene Stellen nachhören
+          </label>
+          <p className="text-caption ml-8 mb-2">Nur für die nächste Übung. Bis zu acht kurze Ausschnitte bleiben bis zum Schließen der Auswertung im Arbeitsspeicher.</p>
         <label className="flex items-center gap-3 min-h-11 mb-2 text-subhead text-sage">
           <input type="checkbox" className="h-5 w-5" checked={filtered} onChange={e=>{
             const on=e.target.checked;
@@ -679,7 +686,6 @@ export default function HifzRecitationMode({ surahs, initialSpeech }) {
             {timing.current.timeout && <p role="alert" className="text-status-late">{ERROR_TEXT.timeout}</p>}
             {tracker.phase === 'searching' && <p className="text-footnote text-sage">Für die freie Suche waren zu wenige eindeutige Wörter erkennbar. Wähle für kurze Ayat „Gezielt üben“.</p>}
             <SummaryStats counts={tracker.counts()} summary={tracker.summary()} meta={metaRef.current} surahName={surahName} />
-            <WordComparison tracker={tracker} />
             <SoundReview tracker={tracker} clips={speech.clipBuffer} />
             {speech.practice && speech.hasVerifier === false && <p className="text-footnote text-sage">Zusätzliche Lautprüfung war nicht verfügbar.</p>}
             {tracker.scope.test && <NextPractice tracker={tracker} saving={saveState==='saving'} begin={begin} onTraining={()=>{closeSession(); setOpen(false); setSheet('training');}}/>}
@@ -736,38 +742,6 @@ function BarButton({ onClick, label, caption, icon: Icon, pressed, disabled, tit
       <Icon size={21} strokeWidth={1.8} aria-hidden="true" />
       <span>{caption || label}</span>
     </button>
-  );
-}
-
-function WordComparison({ tracker }) {
-  const words = [...tracker.issues.values()].filter(x => x.expected).sort((a,b) => a.g-b.g);
-  if (!words.length) return null;
-  const row = ({g, expected, candidate, kind}) => (
-    <div key={g} className="py-2">
-      <p className="text-footnote font-semibold">{tracker.index.surah[g]}:{tracker.index.ayah[g]} · Wort {tracker.index.id(g).split(':')[2]}</p>
-      <dl className="grid grid-cols-2 gap-3 mt-2 text-center">
-        <div>
-          <dt className="text-caption text-sage">Erwartet</dt>
-          <dd className="text-2xl leading-loose text-brand"><bdi lang="ar" dir="rtl">{expected}</bdi></dd>
-        </div>
-        <div className="border-l border-line">
-          <dt className="text-caption text-sage">Mögliche Lesung</dt>
-          {candidate ? <dd className="text-2xl leading-loose text-status-late"><bdi lang="ar" dir="rtl">{candidate}</bdi></dd>
-            : <dd className="text-subhead text-sage py-3">{kind === 'omitted_word' ? 'Ausgelassen' : 'Nicht eindeutig'}</dd>}
-        </div>
-      </dl>
-    </div>
-  );
-  return (
-    <section className="border-y border-line py-3">
-      <h3 className="font-semibold">Wortvergleich</h3>
-      {row(words[0])}
-      {words.length > 1 && <details>
-        <summary className="py-3 text-subhead font-medium cursor-pointer">Weitere Stellen ({words.length-1})</summary>
-        {words.slice(1).map(row)}
-      </details>}
-      <p className="text-caption text-sage">Die Erkennung kann sich irren. Der Vergleich bleibt nur für diese Übung sichtbar.</p>
-    </section>
   );
 }
 
@@ -916,13 +890,13 @@ function ReviewActions({ list, index, surahName, onReview, summary = false }) {
 }
 
 function HistoryList({ surahName, index, onReview }) {
-  const [list, setList] = useState(null);
-  const [error, setError] = useState(null);
-  useEffect(() => { api.get('/recitation-sessions?limit=200').then((d) => setList(d.sessions)).catch((e) => setError(e.message)); }, []);
-  if (error) return <p className="text-footnote text-status-absent">{error}</p>;
+  const {user}=useAuth();
+  const {list,error}=useSessions(user.id);
+  if (error && !list) return <p className="text-footnote text-status-absent">{error}</p>;
   if (!list) return <Spinner label="" />;
   if (!list.length) return <p className="text-footnote text-sage-muted">Noch keine Übungen gespeichert.</p>;
   return <>
+    {error && <p className="text-footnote text-sage">Letzter verfügbarer Stand. Der Verlauf ist möglicherweise unvollständig.</p>}
     <ReviewActions list={list} surahName={surahName} index={index} onReview={onReview} />
     <RecitationSessionList sessions={list.slice(0,30)} surahName={surahName} />
   </>;

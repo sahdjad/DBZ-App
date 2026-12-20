@@ -126,7 +126,7 @@ export default function QuranReader() {
   const [selected, setSelected] = useState(null); // { n, ayah }
   const [pageView, setPageView] = useState(null); // { page } | { surah } -> Mushaf-Seitenansicht
 
-  const loadMarks = () => api.get('/quran/me').then(setMarks).catch(() => setMarks({ lastRead: null, bookmarks: [] }));
+  const loadMarks = () => api.get('/quran/me').then(setMarks).catch(() => setMarks(peek('/quran/me') || { lastRead: null, bookmarks: [] }));
   useEffect(() => { api.get('/quran/surahs').then((d) => setSurahs(d.surahs)); loadMarks(); }, []);
 
   const openPages = (opts) => setPageView(opts || { page: null });

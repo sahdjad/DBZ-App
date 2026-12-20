@@ -231,3 +231,22 @@ test('Mikrofonfilter ist optional und lässt die automatische Rauschunterdrücku
     assert.equal(settings.autoGainControl,false);
   }
 });
+
+test('Lokale Übungen gehören zum aktiven Konto und überschreiben nur ältere Zwischenstände',async()=>{
+  const {pendingSessions,mergeSessions}=await import('../recitation/outbox.js');
+  const storage=globalThis.localStorage=Object.create({
+    getItem(k){return this[k];},setItem(k,v){this[k]=v;},removeItem(k){delete this[k];},
+  });
+  const a={owner:'a',id:'rs_abcdefgh',counts:{memory:5},startedAt:'2026-03-10T10:00:00Z',endedAt:'2026-03-10T10:05:00Z'};
+  const b={...a,owner:'b',id:'rs_ijklmnop'};
+  globalThis.fetch=async()=>{throw Error('offline');};
+  storage.setItem('dbz:recitation:a:bad','invalid');
+  await sendSession(a);
+  await sendSession(b);
+  assert.deepEqual(pendingSessions('a'),[a]);
+  assert.deepEqual(pendingSessions('b'),[b]);
+  assert.deepEqual(pendingSessions(null),[]);
+  assert.deepEqual(mergeSessions([{...a,endedAt:'2026-03-10T10:01:00Z',counts:{memory:2}}],[a]),[a]);
+  const final={...a,endedAt:'2026-03-10T10:10:00Z',counts:{memory:10}};
+  assert.deepEqual(mergeSessions([final],[a]),[final]);
+});

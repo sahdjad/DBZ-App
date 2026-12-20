@@ -8,7 +8,8 @@ const path = key => prefix + key;
 export async function modelCached() {
   try {
     const cache = await caches.open(CACHE);
-    return (await Promise.all(keys.map(key => cache.match(path(key))))).every(Boolean);
+    const stored=new Set((await cache.keys()).map(request=>new URL(request.url).pathname));
+    return keys.every(key=>stored.has(path(key)));
   } catch { return false; }
 }
 
@@ -50,11 +51,20 @@ export const soundLabels = {
   short_vowel: 'Kurzen Vokal prüfen · Fatḥa, Kasra oder Ḍamma',
   long_vowel: 'Langen Vokal prüfen',
   vowel_length: 'Kurzen und langen Vokal vergleichen',
+  tafkheem: 'Tafkhīm · Vergleiche die Klangfülle des Konsonanten mit der Referenz.',
   missing_shadda: 'Schadda · Halte den Konsonanten und löse ihn erst mit dem nächsten Vokal.',
   madd_natural: 'Madd prüfen · Länge der Dehnung vergleichen',
   ghunna: 'Ghunna · Lass den Nasalklang bei نّ oder مّ zwei Zählzeiten klingen.',
   qalqalah: 'Qalqala · Löse den Verschluss kurz und ohne zusätzlichen Vokal.',
 };
+export function soundCategory(rule) {
+  if (['short_vowel','long_vowel','vowel_length'].includes(rule)) return 'vowel';
+  if (rule==='madd_natural') return 'madd';
+  if (consonantClasses.includes(rule)) return 'letter';
+  return 'tajweed';
+}
+export const soundCategoryLabels={vowel:'Vokal',madd:'Dehnung',letter:'Buchstabe',tajweed:'Tadschwīd'};
+
 export const practicePolicy = {
   ...policy, pronunciation: {...policy.pronunciation, classes:[...consonantClasses,...Object.keys(soundLabels)]},
 };
@@ -85,6 +95,8 @@ export function practiceDetail({errorClass,expected,observed,madd},variants) {
     const held=madd.held;
     if (![min,max,held].every(Number.isFinite) || min<1 || max<min || max>6 || held<0) return;
     if (!(madd.direction==='short' && held<min || madd.direction==='long' && held>max)) return;
+    // Kleine Abweichungen liegen innerhalb der Mess- und Rundungsunschärfe.
+    if (held===0 || Math.max(min-held,held-max)<.25) return;
     const rule=Object.hasOwn(maddRules,madd.rule)?' '+maddRules[madd.rule]:'';
     const action=madd.direction==='short'?'Dehne den Vokal etwas länger.':'Verkürze die Dehnung etwas.';
     return 'Madd'+rule+' · etwa '+held.toLocaleString('de-DE',{maximumFractionDigits:1})+' Zähleinheiten, Richtwert '+min+(min===max?'':'–'+max)+'. '+action;
@@ -97,6 +109,7 @@ export function practiceDetail({errorClass,expected,observed,madd},variants) {
       if (diff.length===1 && letters.includes(expected[j]) && letters.includes(observed[j]))
         return 'Erwartet '+expected[j]+', möglicherweise '+observed[j]+'. '+tip;
     }
+    if (expected && observed) return;
     return [...letters].join(' / ')+' · '+tip;
   }
   if (errorClass==='short_vowel' && expected && observed && variants.includes(expected) && !variants.includes(observed) &&

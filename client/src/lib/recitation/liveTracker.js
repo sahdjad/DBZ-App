@@ -32,6 +32,7 @@ export class LiveTracker extends RecitationRecord {
     this.pronunciation = new Map();
     this.soundDetails = new Map();
     this.soundWords = new Map();
+    this.soundRules = new Map();
     this.pending = new Map();
     this.searchAgain();
   }
@@ -89,6 +90,11 @@ export class LiveTracker extends RecitationRecord {
           this.approximate.add(g);
           this.soundHints.add(g);
         } else this.pronunciation.set(g,event.rule);
+        if (event.rule) {
+          const rules=this.soundRules.get(g) || new Set();
+          rules.add(event.rule);
+          this.soundRules.set(g,rules);
+        }
         if (event.arabic) this.soundWords.set(g,event.arabic);
         if (event.detail) {
           const notes=this.soundDetails.get(g)?.split('\n') || [];
@@ -156,6 +162,7 @@ export class LiveTracker extends RecitationRecord {
     this.pronunciation.delete(g);
     this.soundDetails.delete(g);
     this.soundWords.delete(g);
+    this.soundRules.delete(g);
     const previous = this.issues.get(g);
     if (previous && (previous.kind !== 'added_word' || previous.take !== this.take || previous.position >= g)) {
       this.issues.delete(g);
@@ -191,6 +198,7 @@ export class LiveTracker extends RecitationRecord {
     this.pronunciation.delete(g);
     this.soundDetails.delete(g);
     this.soundWords.delete(g);
+    this.soundRules.delete(g);
     if (issue.kind === 'added_word' && this.gaps.has(g)) return;
     // Nur für die Auswertung dieser Sitzung. summary() speichert Position und Art.
     if (e.expected) issue.expected = e.expected;

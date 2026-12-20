@@ -81,6 +81,13 @@ export function startUpdateWatcher(onAvailable) {
   const onVis = () => { if (document.visibilityState === 'visible') check('resume'); };
   document.addEventListener('visibilitychange', onVis);
   window.addEventListener('pageshow', onVis);
+  const updated=()=>check('tick');
+  navigator.serviceWorker?.addEventListener('controllerchange',updated);
   const t = setInterval(() => { if (document.visibilityState === 'visible') check('tick'); }, 10 * 60 * 1000);
-  return () => { document.removeEventListener('visibilitychange', onVis); window.removeEventListener('pageshow', onVis); clearInterval(t); };
+  return () => {
+    document.removeEventListener('visibilitychange', onVis);
+    window.removeEventListener('pageshow', onVis);
+    navigator.serviceWorker?.removeEventListener('controllerchange',updated);
+    clearInterval(t);
+  };
 }

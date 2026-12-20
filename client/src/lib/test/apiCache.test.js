@@ -96,3 +96,14 @@ test('Eine verspätete Antwort nach einer Änderung füllt den Cache nicht erneu
   await stale;
   assert.equal(peek('/dashboard'), null);
 });
+
+test('Sitzungsprüfung nutzt den parallelen Start und bricht bei Zeitüberschreitung ohne weitere Schleife ab',async()=>{
+  globalThis.dbzStartup=Promise.resolve({ok:true,status:200,headers:{get:()=>'application/json'},json:async()=>({user:{id:'a'}})});
+  assert.equal((await api.get('/auth/me')).user.id,'a');
+  assert.equal(calls.length,0);
+  globalThis.dbzStartup=Promise.resolve({status:504,timedOut:true});
+  await assert.rejects(api.get('/auth/me'),err=>err.network===true);
+  assert.equal(calls.length,0);
+  await api.get('/auth/me');
+  assert.equal(calls.length,1);
+});

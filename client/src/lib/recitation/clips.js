@@ -9,7 +9,13 @@ export class ClipBuffer {
   }
   push(chunk,run) {
     if (run!==this.run) { this.run=run; this.end=0; this.samples.fill(0); }
-    for (const x of chunk) this.samples[this.end++ % this.samples.length] = x;
+    // Höchstens zwei Kopien beim Umlauf des Ringpuffers.
+    const data=chunk.subarray(Math.max(0,chunk.length-this.samples.length));
+    const offset=(this.end+chunk.length-data.length)%this.samples.length;
+    const first=Math.min(data.length,this.samples.length-offset);
+    this.samples.set(data.subarray(0,first),offset);
+    if (first<data.length) this.samples.set(data.subarray(first),0);
+    this.end+=chunk.length;
   }
   capture(g,ms,run) {
     if (run!==this.run || !Number.isFinite(ms) || g==null) return;
@@ -19,9 +25,13 @@ export class ClipBuffer {
     if (at>this.end || start < this.end-this.samples.length || end<=start) return;
     const clip = new Float32Array(end-start);
     for(let i=0;i<clip.length;i++) clip[i]=this.samples[(start+i)%this.samples.length];
-    this.clips.delete(g);
+    this.remove(g);
     this.clips.set(g,clip);
-    if (this.clips.size>8) this.clips.delete(this.clips.keys().next().value);
+    if (this.clips.size>8) this.remove(this.clips.keys().next().value);
+  }
+  remove(g) {
+    this.clips.get(g)?.fill(0);
+    this.clips.delete(g);
   }
   clear() {
     this.samples.fill(0);

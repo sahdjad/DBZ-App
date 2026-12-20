@@ -1,10 +1,12 @@
 import { useState, useEffect, useRef, useMemo } from 'react';
 import { Mic, Award, Play, Square } from 'lucide-react';
 import { Button } from '../components/ui.jsx';
-import { api } from '../lib/api.js';
+import { useSessions } from '../lib/recitation/useSessions.js';
 import { progress, trainingRound, practicePlan, intervals } from '../lib/recitation/training.js';
 import { reviewAyat, isCleanReview } from '../lib/recitation/review.js';
-import { soundLabels } from '../lib/asr/liveModel.js';
+import { referenceUrl, references, frequentWords } from '../lib/recitation/comparison.js';
+import { issueLabels } from '../lib/recitation/liveTracker.js';
+import { soundLabels, soundCategory, soundCategoryLabels } from '../lib/asr/liveModel.js';
 
 export default function TartilTraining({index,owner,surahName,begin,clips,setClips,previous}) {
   const key='tartil-goal-'+owner;
@@ -12,23 +14,17 @@ export default function TartilTraining({index,owner,surahName,begin,clips,setCli
     try {return Number(localStorage.getItem(key)) || 5;} catch {return 5;}
   });
   const chosen=useRef(false);
-  const [list,setList]=useState(null);
-  const [error,setError]=useState(false);
+  const {list,error}=useSessions(owner);
   const [weak,setWeak]=useState(!!previous?.weak);
   const [surah,setSurah]=useState(previous?.surah || 1);
   const [length,setLength]=useState(previous?.length || 1);
   useEffect(()=>{
-    let active=true;
-    api.get('/recitation-sessions?limit=200').then(d=>{
-      if(!active) return;
-      setList(d.sessions);
-      if(!previous && !chosen.current) setSurah(Number(d.sessions[0]?.from?.split(':')[0]) || 1);
-    }).catch(()=>{if(active)setError(true);});
-    return ()=>{active=false;};
-  },[]);
-  const stats=progress(list || []);
-  const rows=reviewAyat(list || [],index);
+    if (list && !previous && !chosen.current) setSurah(Number(list[0]?.from?.split(':')[0]) || 1);
+  },[list,previous]);
+  const stats=useMemo(()=>progress(list || []),[list]);
+  const rows=useMemo(()=>reviewAyat(list || [],index),[list,index]);
   const plan=useMemo(()=>practicePlan(list || [],index),[list,index]);
+  const frequent=useMemo(()=>frequentWords(list || [],index),[list,index]);
   const available=[...new Set(rows.map(r=>r.surah))];
   const options=weak ? available : Array.from({length:114},(_,i)=>i+1);
   const selected=options.includes(surah)?surah:options[0];
@@ -59,7 +55,21 @@ export default function TartilTraining({index,owner,surahName,begin,clips,setCli
         <p className="text-caption text-sage-muted">Aus bis zu 200 gespeicherten Übungen mit erkannten Wörtern. Das Ziel gilt auf diesem Gerät.</p>
       </> : <p role="status">{error?'Verlauf nicht erreichbar. Zufallsübungen bleiben verfügbar.':'Verlauf wird geladen …'}</p>}
     </section>
+    {list && error && <p className="text-footnote text-sage">Letzter verfügbarer Stand. Der Verlauf ist möglicherweise unvollständig.</p>}
     {list && <PracticePlan plan={plan} begin={begin} surahName={surahName}/>}
+    {!!frequent.length && <details className="border-b border-line pb-2">
+      <summary className="cursor-pointer min-h-11 py-3 font-semibold">Häufige Wortabweichungen · {frequent.length}</summary>
+      <p className="text-caption text-sage">Auch nach erfolgreicher Wiederholung. Pro Wort und Übung einmal gezählt.</p>
+      {frequent.slice(0,10).map(({id,surah,ayah,word,count,uncertain})=>{
+        const [from,to]=index.ayahRange(surah,ayah,ayah);
+        const label=surahName(surah)+' · Ayah '+ayah;
+        return <button key={id} type="button" disabled={!begin} className="block text-left py-3 w-full min-h-11"
+          onClick={()=>begin({kind:'focused',from,to,surah,ayah,label,reviewWords:[word],test:true,length:1})}>
+          <span className="block text-subhead font-medium">{label} · Wort {word}</span>
+          <span className="text-footnote text-sage">{count}× Abweichung{uncertain?' · '+uncertain+'× unsicher':''} · Ayah üben ›</span>
+        </button>;
+      })}
+    </details>}
     <h3 className="text-body font-semibold">Selbsttest</h3>
     <div className="flex gap-2 rounded-xl bg-elevated p-1">
       {['Zufall','Wiederholen'].map((name,i)=><button type="button" className={'flex-1 rounded-lg min-h-11 text-subhead '+(weak===!!i?'bg-mint text-onaccent font-semibold':'text-sage')} aria-pressed={weak===!!i} key={name} onClick={()=>setWeak(!!i)}>{name}</button>)}
@@ -141,63 +151,118 @@ export function NextPractice({tracker,begin,onTraining,saving}) {
 }
 
 export function SoundReview({tracker,clips}) {
-  const audio=useRef(null);
+  const active=useRef(null);
+  const [reciter,setReciter]=useState('ajmi');
   const [playing,setPlaying]=useState(null);
-  const [error,setError]=useState(false);
-  useEffect(()=>()=>{
-    const ctx=audio.current;
-    audio.current=null;
-    ctx?.close().catch(()=>{});
-  },[]);
-  const play=async g=>{
-    const old=audio.current;
-    audio.current=null;
-    old?.close().catch(()=>{});
-    setError(false);
+  const [error,setError]=useState(null);
+  const stop=()=>{
+    active.current?.();
+    active.current=null;
     setPlaying(null);
-    if(playing===g) return;
-    let ctx;
+  };
+  useEffect(()=>{
+    const hide=()=>{if(document.hidden) stop();};
+    document.addEventListener('visibilitychange',hide);
+    return ()=>{
+      document.removeEventListener('visibilitychange',hide);
+      active.current?.();
+      active.current=null;
+    };
+  },[]);
+  const play=async (g,own)=>{
+    const key=(own?'own':'ref')+g;
+    stop();
+    setError(null);
+    if(playing===key) return;
+    let dispose;
+    const finish=failed=>{
+      if (active.current!==dispose) return;
+      stop();
+      if(failed) setError(g);
+    };
+    setPlaying(key);
     try {
-      const samples=clips.clips.get(g);
-      ctx=new (window.AudioContext || window.webkitAudioContext)();
-      audio.current=ctx;
-      const buffer=ctx.createBuffer(1,samples.length,16000);
-      buffer.copyToChannel(samples,0);
-      const source=ctx.createBufferSource();
-      source.buffer=buffer;
-      source.connect(ctx.destination);
-      source.onended=()=>{
-        if(audio.current!==ctx) return;
-        audio.current=null;
-        setPlaying(null);
-        ctx.close().catch(()=>{});
-      };
-      setPlaying(g);
-      await ctx.resume();
-      if(audio.current===ctx) source.start();
+      if (!own) {
+        const player=new Audio();
+        dispose=active.current=()=>{
+          player.onended=player.onerror=null;
+          player.pause();
+          player.removeAttribute('src');
+          player.load();
+        };
+        player.onended=()=>finish(false);
+        player.onerror=()=>finish(true);
+        player.src=referenceUrl(tracker.index.ayahNo[g],reciter);
+        await player.play();
+      } else {
+        const samples=clips.clips.get(g);
+        const ctx=new (window.AudioContext || window.webkitAudioContext)();
+        dispose=active.current=()=>ctx.close().catch(()=>{});
+        const buffer=ctx.createBuffer(1,samples.length,16000);
+        buffer.copyToChannel(samples,0);
+        const source=ctx.createBufferSource();
+        source.buffer=buffer;
+        source.connect(ctx.destination);
+        source.onended=()=>finish(false);
+        await ctx.resume();
+        if(active.current===dispose) source.start();
+      }
     } catch {
-      if(ctx && audio.current!==ctx) return;
-      audio.current=null;
-      ctx?.close().catch(()=>{});
-      setError(true);
-      setPlaying(null);
+      if(dispose) finish(true);
+      else {setPlaying(null);setError(g);}
     }
   };
-  const entries = [...new Set([...tracker.soundDetails.keys(),...tracker.pronunciation.keys(),...(clips?.clips.keys() || [])])].sort((a,b)=>a-b);
+  const entries=[...new Set([...tracker.issues.keys(),...tracker.soundRules.keys(),
+    ...tracker.approximate,...(clips?.clips.keys() || [])])].sort((a,b)=>a-b);
   if (!entries.length) return null;
-  return <section className="space-y-2 text-subhead">
-    <h3 className="font-semibold">Stellen prüfen</h3>
-    {tracker.soundDetails.size>0 && <p className="text-footnote text-sage">Experimentelle Lauthinweise zum Nachprüfen. Sie zählen nicht als Wortfehler.</p>}
-    {error && <p role="alert">Wiedergabe fehlgeschlagen. Bitte erneut versuchen.</p>}
-    {entries.map(g=><div key={g} className="flex items-center justify-between gap-2">
-      <div>
-      <span className="font-medium">{tracker.index.verseKey(g)} · Wort {tracker.index.pos[g]}</span>
-      {tracker.soundWords.has(g) && <bdi lang="ar" dir="rtl" className="block text-2xl leading-loose">{tracker.soundWords.get(g)}</bdi>}
-      {(tracker.soundDetails.has(g) || tracker.pronunciation.has(g)) && <p className="text-footnote text-sage whitespace-pre-line">{tracker.soundDetails.get(g) || soundLabels[tracker.pronunciation.get(g)]}</p>}
+  const control=(g,own,label)=>{
+    const current=playing===(own?'own':'ref')+g;
+    return <button type="button" className="inline-flex items-center gap-1 min-h-11 font-medium text-mint-light"
+      aria-pressed={current} onClick={()=>play(g,own)}>
+      {current?<Square size={15}/>:<Play size={15}/>}{current?'Stopp · '+(own?'Ich':'Referenz'):label}
+    </button>;
+  };
+  const row=g=>{
+    const issue=tracker.issues.get(g);
+    const categories=new Set([...(tracker.soundRules.get(g) || [])].map(soundCategory));
+    const samples=clips?.clips.get(g);
+    return <div key={g} className="pt-3">
+      <div className="flex flex-wrap gap-2 font-semibold items-center">
+        <span>{tracker.index.verseKey(g)} · Wort {tracker.index.pos[g]}</span>
+        {issue && <span className="text-status-absent">{issueLabels[issue.kind]}</span>}
+        {!issue && !categories.size && <span className="text-sage">Unsicher</span>}
+        {[...categories].map(c=><span key={c} className={'text-footnote tartil-label-'+c}>{soundCategoryLabels[c]}</span>)}
       </div>
-      {clips?.clips.has(g) && <button className="inline-flex items-center gap-2 min-h-11 text-mint-light font-medium shrink-0" onClick={()=>play(g)}>
-        {playing===g ? <><Square size={16}/>Stopp</> : <><Play size={16}/>Nachhören · {Math.ceil(clips.clips.get(g).length/16000)} s</>}
-      </button>}
-    </div>)}
+      {issue?.expected && <dl className="grid grid-cols-2 mt-3 text-center">
+        <div><dt className="text-caption text-sage">Erwartet</dt>
+          <dd className="text-2xl leading-loose text-brand"><bdi lang="ar" dir="rtl">{issue.expected}</bdi></dd></div>
+        <div className="border-l border-line"><dt className="text-caption text-sage">Mögliche Lesung</dt>
+          {issue.candidate?<dd className="text-2xl leading-loose text-status-late"><bdi lang="ar" dir="rtl">{issue.candidate}</bdi></dd>
+            :<dd className="text-sage py-3">{issue.kind==='omitted_word'?'Ausgelassen':'Nicht eindeutig'}</dd>}</div>
+      </dl>}
+      {tracker.soundWords.has(g) && <bdi lang="ar" dir="rtl" className="block text-2xl leading-loose">{tracker.soundWords.get(g)}</bdi>}
+      <p className="text-footnote text-sage whitespace-pre-line">{tracker.soundDetails.get(g) || soundLabels[tracker.pronunciation.get(g)]}</p>
+      <div className="flex gap-x-6 flex-wrap">
+        {samples && control(g,true,'Ich · '+Math.ceil(samples.length/16000)+' s')}
+        {control(g,false,'Ayah anhören')}
+      </div>
+      {error===g && <p role="alert" className="text-footnote">Wiedergabe fehlgeschlagen. Für die Referenz ist Internet nötig.</p>}
+    </div>;
+  };
+  return <section className="border-y border-line py-3 space-y-2 text-subhead">
+    <h3 className="font-semibold">Wortvergleich</h3>
+    <label className="flex items-center justify-between gap-2 text-footnote text-sage">Referenz
+      <select className="bg-transparent min-h-11 text-mint-light" value={reciter}
+        onChange={e=>{stop();setError(null);setReciter(e.target.value);}}>
+        {Object.entries(references).map(([id,r])=><option key={id} value={id}>{r.name}</option>)}
+      </select>
+    </label>
+    {tracker.soundRules.size>0 && <p className="text-footnote text-sage">Die farbigen Lauthinweise sind experimentell und zählen nicht als Wortfehler.</p>}
+    {row(entries[0])}
+    {entries.length>1 && <details onToggle={e=>{if(!e.currentTarget.open) stop();}}>
+      <summary className="py-3 cursor-pointer min-h-11 font-medium">Weitere Stellen ({entries.length-1})</summary>
+      <div className="divide-y divide-line">{entries.slice(1).map(row)}</div>
+    </details>}
+    <p className="text-caption text-sage">Die Erkennung kann sich irren. Der Vergleich bleibt nur für diese Übung sichtbar.</p>
   </section>;
 }

@@ -77,9 +77,15 @@ function Splash() {
 }
 
 function Protected({ children, roles }) {
-  const { user, loading } = useAuth();
+  const { user, loading, unreachable, checkSession } = useAuth();
   const location = useLocation();
   if (loading) return <Splash />;
+  if (!user && unreachable) return <main className="min-h-svh grid place-content-center px-6 text-center bg-bg">
+    <img alt="" src="/logo.png" className="mx-auto w-16 mb-5"/>
+    <h1 className="text-title2 font-semibold">Verbindung unterbrochen</h1>
+    <p className="text-sage text-subhead mt-2">Wir versuchen es gleich noch einmal.</p>
+    <button type="button" className="mt-4 min-h-12 text-mint-light font-semibold" onClick={checkSession}>Jetzt erneut verbinden</button>
+  </main>;
   if (!user) return <Navigate to="/login" state={{ from: location }} replace />;
   if (roles && !roles.includes(user.role)) return <KeinZugriff />;
   return children;
@@ -98,6 +104,8 @@ function PageFallback() {
 
 // Häufig genutzte Seiten nach dem Start im Leerlauf vorladen: der erste
 // Wechsel dorthin braucht dann auf dem Handy keinen Ladebildschirm mehr.
+const skipWarmup=()=>document.hidden || navigator.connection?.saveData ||
+  ['slow-2g','2g'].includes(navigator.connection?.effectiveType);
 if (typeof window !== 'undefined') {
   const preload = () => [
     // Startseite zuerst: wird direkt nach dem Anmelden gebraucht (lädt, während man das Passwort tippt).
@@ -106,7 +114,7 @@ if (typeof window !== 'undefined') {
     () => import('./pages/Benachrichtigungen.jsx'), () => import('./pages/Ankuendigungen.jsx'), () => import('./pages/Materialien.jsx'),
     () => import('./pages/Unterricht.jsx'), () => import('./pages/Klassenliste.jsx'), () => import('./pages/AufgabeDetail.jsx'),
     () => import('./pages/QuranReader.jsx'),
-  ].forEach((load, i) => setTimeout(() => load().catch(() => {}), 200 * i));
+  ].forEach((load, i) => setTimeout(() => { if (!skipWarmup()) load().catch(() => {}); }, 350 * i));
   const idle = window.requestIdleCallback || ((fn) => setTimeout(fn, 2500));
   window.addEventListener('load', () => idle(preload), { once: true });
 }
@@ -131,15 +139,18 @@ function useWarmTabs(user) {
     const idle = window.requestIdleCallback || ((fn) => setTimeout(fn, 1500));
     const cancel = window.cancelIdleCallback || clearTimeout;
     let n = 0;
+    const timers=[];
+    let cancelled=false;
     const id = idle(() => {
-      (WARM[user.role] || []).map((p) => (p === CAL ? calendarUrl(monthGrid(new Date())) : p)).forEach((p) => setTimeout(() => {
+      (WARM[user.role] || []).map((p) => (p === CAL ? calendarUrl(monthGrid(new Date())) : p)).forEach((p) => timers.push(setTimeout(() => {
+        if (cancelled || skipWarmup()) return;
         api.get(p).then((d) => {
           // Unterricht: auch die Anwesenheit der ersten Sitzung, damit die Seite komplett sofort steht.
-          if (p === '/sessions/today' && d?.sessions?.[0]) api.get(`/sessions/${d.sessions[0].id}/attendance`).catch(() => {});
+          if (!cancelled && p === '/sessions/today' && d?.sessions?.[0]) api.get(`/sessions/${d.sessions[0].id}/attendance`).catch(() => {});
         }).catch(() => {});
-      }, 250 * n++));
+      }, 350 * n++)));
     }, { timeout: 1500 });
-    return () => cancel(id);
+    return () => { cancelled=true; cancel(id); timers.forEach(clearTimeout); };
   }, [user?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 }
 

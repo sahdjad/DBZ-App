@@ -303,13 +303,20 @@ export class WordVerifier {
 
   note(i,e) {
     const read = this.recent.get(i);
-    if (!read || (e.occurrence && e.occurrence !== read.occurrence) ||
+    if (!read || !Number.isFinite(e.timeMs) || (e.occurrence && e.occurrence !== read.occurrence) ||
         Math.abs(e.timeMs-read.timeMs)>4200) return;
     const {variants,ref,arabic}=this.book.at(i);
     const practice=Object.hasOwn(soundLabels,e.errorClass);
     if ((!practice || ['short_vowel','long_vowel','vowel_length'].includes(e.errorClass)) &&
         e.observed && variants.includes(e.observed)) return;
-    const detail=practiceDetail(e,variants) || soundLabels[e.errorClass];
+    const comparison=practiceDetail(e,variants);
+    // Keine Wertung bei widersprüchlicher Referenz, unklarem Vokal oder
+    // Rundungsgrenze. Eine allgemeine Hilfe ist nur ohne Messdaten sinnvoll.
+    if (e.expected && !variants.includes(e.expected)) return;
+    if (e.errorClass==='madd_natural' && e.madd && !comparison) return;
+    if (e.expected && e.observed && !comparison &&
+        (!practice || ['short_vowel','long_vowel','vowel_length'].includes(e.errorClass))) return;
+    const detail=comparison || soundLabels[e.errorClass];
     this.emit({type:practice?'pronunciation':'sound',rule:e.errorClass,detail,arabic,
       location:ref,timeMs:read.timeMs});
   }
@@ -557,7 +564,7 @@ export class WordVerifier {
         ? this.book.exactReading(item.text) : undefined;
       this.emit({type:'checker',id:'local',...(expected ? {expected} : {}),
         ...(candidate && candidate!==expected ? {candidate} : {}),state:uncertain?'uncertain':'confirmed',
-        location:this.book.at(i).ref,errorClass:kind,timeMs:this.clock});
+        location:this.book.at(i).ref,errorClass:kind,timeMs:this.clock,clipMs:item?.timeMs});
     }
     this.checks.delete(i);
     if (kind!=='added_word') this.next++;
@@ -600,8 +607,29 @@ export class WordVerifier {
     return words.length === 3 && this.book.uniqueStart(words) === start;
   }
 
+  // Drei eindeutige ganze Wörter. Beide Lautspuren müssen für jedes Wort
+  // übereinstimmen, auch wenn die Positionssuche noch zurückliegt.
+  acousticStart(words) {
+    if (words.length!==3 || words.some(w=>!w.boundary || w.lowest<.7 ||
+        !this.evidence.sequence(w.text,w.startMs-240,w.timeMs+40))) return null;
+    const start=this.book.uniqueStart(words);
+    if (start==null) return null;
+    const base=this.book.at(start).base;
+    return words.every((w,j)=>{
+      const word=this.book.at(start+j);
+      return word.base===base && word.variants.includes(w.text);
+    }) ? start : null;
+  }
+
   drain(final=false) {
     const q=this.buffer;
+    if (this.free && !this.started && this.next==null && q.length===3) {
+      const start=this.acousticStart(q);
+      if (start!=null) {
+        this.next=start;
+        this.here=start+2;
+      }
+    }
     // Die Positionsspur kann noch auf ein häufiges Einzelwort zeigen.
     // Nur ein eindeutiges Anfangspaar mit vollständigem zweitem Lautbeleg.
     if (this.free && !this.started && this.next==null && this.tryOpening && q.length===2 &&
@@ -719,6 +747,26 @@ export class WordVerifier {
       if (after && this.fits(i,text+after)) {
         this.commit(i,q[1].timeMs); q.splice(0,2); continue;
       }
+      // Eindeutiges Paar oder drei vollständig gelesene Wörter im unmittelbar
+      // vorigen Vers. Eine ähnliche Stelle anderswo erlaubt keinen Sprung.
+      if (after && this.started && q[0].lowest>=.7 && q[1].lowest>=.7 &&
+          !this.fits(i+1,text) && !this.fits(i,after)) {
+        const base=this.book.at(i).base;
+        const previous=this.book.at(base-1);
+        if (previous?.ref.surah===this.book.at(i).ref.surah && this.recent.has(base-1)) {
+          const candidates=[...this.recent.keys()].filter(at=>
+            at>=previous.base && at<base && this.recent.has(at+1) &&
+            this.fits(at,text) && this.fits(at+1,after));
+          if (candidates.length===1) {
+            const at=candidates[0];
+            const triple=q.length>=3 && q.slice(0,3).every((w,j)=>this.recent.has(at+j) &&
+              w.boundary && w.lowest>=.7 && this.book.at(at+j).variants.includes(w.text));
+            if (triple || this.book.uniqueStart(q.slice(0,2))===at) {
+              this.commit(at,timeMs); q.shift(); continue;
+            }
+          }
+        }
+      }
       const back=this.rewind(text,after);
       if (back!=null && (this.fits(back+1,after) || (!this.fits(i+1,text) && back===i-1))) {
         this.commit(back,timeMs); q.shift(); continue;
@@ -816,6 +864,14 @@ export class WordVerifier {
 
   findSequence() {
     const q=this.buffer;
+    if (this.free && (this.started || this.hasAnchor) && q.length===3 && this.here!=null &&
+        this.book.at(this.here)?.ref.surah!==this.book.at(this.next).ref.surah) {
+      const start=this.acousticStart(q);
+      if (start!=null && this.here>=start && this.here<start+3 &&
+          this.book.at(start).ref.surah!==this.book.at(this.next).ref.surah) {
+        return {start,offset:0};
+      }
+    }
     for(let offset=0;offset<=q.length-2;offset++) {
       const pair=i=>this.fits(i,q[offset].text) && this.fits(i+1,q[offset+1].text);
       // Kurze Verschluckungen, Störlaute und erneutes Ansetzen.
