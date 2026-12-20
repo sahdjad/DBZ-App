@@ -1,5 +1,5 @@
 import { AcousticEvidence, WordEnd } from './wordEnd.js';
-import { consonantClasses } from './liveModel.js';
+import { consonantClasses, soundLabels } from './liveModel.js';
 
 // Zweite Prüfung im lokalen Worker. Eine Positionsmeldung kann bereits mitten
 // in einer Silbe eintreffen. Erst die Lautfolge eines ganzen Worts darf die
@@ -157,10 +157,11 @@ export class WordVerifier {
         // Prüfer kann eine alternative Fundstelle beschreiben. Er liefert
         // Zusatzinformation, nie die Erlaubnis zum Verswechsel.
         if (i == null) continue;
-        if (consonantClasses.includes(e.errorClass)) {
+        const practice = Object.hasOwn(soundLabels,e.errorClass);
+        if (practice || consonantClasses.includes(e.errorClass)) {
           // Ein verzögertes v5-Ergebnis darf nur die passende, tatsächlich
           // gelesene Stelle annotieren. Keine Sprünge oder roten Wortfehler.
-          if (e.state === 'confirmed' && e.confidence >= .85) {
+          if (e.state === 'confirmed' && e.confidence >= (practice ? .98 : .85)) {
             if (this.recent.has(i)) this.note(i,e);
             else if (this.next!=null && i>=this.next && i<=this.next+2) {
               this.notes.set(i,e);
@@ -257,7 +258,9 @@ export class WordVerifier {
     const read = this.recent.get(i);
     if (!read || (e.occurrence && e.occurrence !== read.occurrence) ||
         Math.abs(e.timeMs-read.timeMs)>4200) return;
-    this.emit({type:'sound',location:this.book.at(i).ref,timeMs:e.timeMs});
+    if (Object.hasOwn(soundLabels,e.errorClass)) {
+      this.emit({type:'pronunciation',rule:e.errorClass,location:this.book.at(i).ref,timeMs:read.timeMs});
+    } else this.emit({type:'sound',location:this.book.at(i).ref,timeMs:e.timeMs});
   }
 
   resetPart() {

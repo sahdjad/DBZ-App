@@ -1,3 +1,5 @@
+import TartilTraining, { SoundReview } from './TartilTraining.jsx';
+import { ClipBuffer } from '../lib/recitation/clips.js';
 import TajweedPractice from './TajweedPractice.jsx';
 import SimilarAyat from './SimilarAyat.jsx';
 import { isCleanReview, reviewAyat } from '../lib/recitation/review.js';
@@ -25,7 +27,7 @@ import { sendSession } from '../lib/recitation/outbox.js';
 // die Person und die Lehrkräfte ihrer Klasse) -- keine Bewertung.
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
-  Mic, Pause, Play, BookOpenText, Eye, EyeOff, Lightbulb, Target, History, Square, AlertTriangle, Undo2, Search, Loader2, BookOpen, ChevronRight, Info, Download,
+  Mic, Pause, Play, Award, BookOpenText, Eye, EyeOff, Lightbulb, Target, History, Square, AlertTriangle, Undo2, Search, Loader2, BookOpen, ChevronRight, Info, Download,
 } from 'lucide-react';
 import { Button, Segmented, Spinner } from '../components/ui.jsx';
 import MushafShell, { Sheet } from '../components/mushaf/MushafShell.jsx';
@@ -35,7 +37,7 @@ import { modelCached as hasCachedModel } from '../lib/asr/liveModel.js';
 import { useAuth } from '../lib/AuthContext.jsx';
 import { clampPage, lastPage, rememberPage, prefetchPage } from '../lib/mushafPages.js';
 import { loadQuranIndex } from '../lib/recitation/quranIndex.js';
-import { LiveTracker, issueLabels } from '../lib/recitation/liveTracker.js';
+import { LiveTracker, wordIndex, issueLabels } from '../lib/recitation/liveTracker.js';
 import { KIND } from '../lib/recitation/record.js';
 import { RecitationSessionList, fmtDuration, fmtRange } from '../components/RecitationSessions.jsx';
 
@@ -83,6 +85,8 @@ export default function HifzRecitationMode({ surahs, initialSpeech }) {
 
   // ---- Sitzung --------------------------------------------------------------
   const trackerRef = useRef(null);
+  const [clips,setClips] = useState(false);
+  const [previous,setPrevious] = useState(null);
   const [, setTick] = useState(0);
   const rerender = useCallback(() => setTick((t) => t + 1), []);
   const tracker = trackerRef.current;
@@ -121,6 +125,16 @@ export default function HifzRecitationMode({ surahs, initialSpeech }) {
       const tr = trackerRef.current;
       if (!tr || message.session !== metaRef.current?.id) return;
       tr.accept(message);
+      const {event,runId} = message;
+      const buffer=speechRef.current?.clipBuffer;
+      if (buffer && event.location) {
+        const g=wordIndex(tr.index,event.location);
+        if (tr.pronunciation.has(g) || tr.issues.has(g) || tr.approximate.has(g)) {
+          buffer.capture(g,event.timeMs,runId);
+        }
+      } else if (buffer && event.type==='word' && !tr.issues.has(tr.current)) {
+        buffer.clips.delete(tr.current);
+      }
       if (tr.current != null) noteFirstText();
       rerender();
     },
@@ -163,6 +177,10 @@ export default function HifzRecitationMode({ surahs, initialSpeech }) {
   }
   const speech = speechRef.current;
   speech.reading = readingNow;
+  const clearClips = () => {
+    speech.clipBuffer?.clear();
+    speech.clipBuffer=null;
+  };
   const supported = speech.supported;
   const [prepFailed, setPrepFailed] = useState(false);
   const [preparing, setPreparing] = useState(false);
@@ -224,6 +242,7 @@ export default function HifzRecitationMode({ surahs, initialSpeech }) {
     document.addEventListener('visibilitychange', onHide);
     return () => {
       document.removeEventListener('visibilitychange', onHide);
+      clearClips();
       save(true);
       speech.stop().then(() => { save(true); speech.dispose(); });
     };
@@ -238,8 +257,13 @@ export default function HifzRecitationMode({ surahs, initialSpeech }) {
     if (trackerRef.current && metaRef.current && !ended) save();
     timing.current = { start: performance.now() };
     setSlowDevice(false);
-    if (scope.reviewWords) setDisplay('hidden');
-    const tr = new LiveTracker(index, { scope, reading: !scope.reviewWords && readingNow });
+    clearClips();
+    if (clips) speech.clipBuffer=new ClipBuffer();
+    setClips(false);
+    speech.practice = !!scope.test;
+    if (scope.test) setPrevious(scope);
+    if (scope.test || scope.reviewWords) setDisplay('hidden');
+    const tr = new LiveTracker(index, { scope, reading: !scope.test && !scope.reviewWords && readingNow });
     trackerRef.current = tr;
     metaRef.current = { id: newSessionId(), startedAt: new Date().toISOString(), activeSec: 0, hiddenSec: 0, visibleSec: 0 };
     setEnded(false); setSaveState('idle'); setFollowing(true); setPeek(false); setSheet(null);
@@ -286,8 +310,9 @@ export default function HifzRecitationMode({ surahs, initialSpeech }) {
     return () => clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [complete, listening, tracker]);
-  const closeSession = () => { speech.stop(); trackerRef.current = null; metaRef.current = null; setEnded(false); setCapture('idle'); setPeek(false); setSheet(null); rerender(); };
+  const closeSession = () => { clearClips(); speech.stop(); trackerRef.current = null; metaRef.current = null; setEnded(false); setCapture('idle'); setPeek(false); setSheet(null); rerender(); };
   const closeReader = async () => {
+    clearClips();
     if (trackerRef.current && !ended) { setCapture('finishing'); await speech.stop(); save(); }
     trackerRef.current = null; metaRef.current = null;
     setEnded(false); setCapture('idle'); setPeek(false); setSheet(null); setOpen(false);
@@ -387,7 +412,10 @@ export default function HifzRecitationMode({ surahs, initialSpeech }) {
     const firstKind = tracker.marks.get(g);
     const kind = firstKind === KIND.MISSED || tailKind === KIND.MISSED ? KIND.MISSED
       : w.gEnd == null || tailKind ? firstKind : undefined;
-    if (g < range[0] || g >= range[1]) return { className: 'opacity-40' };
+    if (g < range[0] || g >= range[1]) {
+      if (tracker.scope.test && hideMode && g>=range[1]) return {className:'mushaf-word-hidden',hidden:true};
+      return { className: 'opacity-40' };
+    }
     const known = !!kind || tracker.hints.has(g) || tracker.hints.has(w.gEnd);
     const hidden = hideMode && !known && !tracker.showsAyah(g);
     const cls = [hidden ? 'mushaf-word-hidden' : 'tartil-word'];
@@ -426,6 +454,7 @@ export default function HifzRecitationMode({ surahs, initialSpeech }) {
   else if (tracker.signal === 'outside') status = 'Außerhalb der Übung · bitte im gewählten Bereich lesen.';
   else if (tracker.signal === 'lost') status = 'Anschluss wird gesucht · lies weiter.';
   else if (tracker.signal === 'ambiguous') status = 'Mehrere Stellen passen · lies weiter.';
+  else if (tracker.scope.test && current == null) status = 'Selbsttest · ' + tracker.scope.label + ' · ab Wort 1';
   else if (tracker.scope.reviewWords && current == null) status = 'Wiederholung · ' + where + ' · ab Wort 1';
   else if (tracker.phase === 'searching') status = 'Hört zu · sucht die Stelle …';
   else status = `Hört zu · ${where}`;
@@ -511,6 +540,7 @@ export default function HifzRecitationMode({ surahs, initialSpeech }) {
         {ready && speech.hasVerifier === false && <p className="text-center text-caption text-sage-muted mb-3">Wortvergleich aktiv · Zusätzliche Lautprüfung derzeit nicht verfügbar</p>}
         <div className="rounded-3xl border border-line/70 bg-card px-4 divide-y divide-line/70">
           {[
+            [Award, 'Training', 'Tagesziel, Selbsttest und Lauthinweise', () => setSheet('training')],
             [Target, 'Gezielt üben', 'Sure, Ayat, Seiten oder Juzʾ wählen', () => setRangeSheet(true)],
             [BookOpenText, 'Mutaschābihāt', 'Ähnliche Ayat · Juzʾ 29 und 30', () => setSheet('similar')],
             [Mic, 'Seite ' + page + ' üben', 'Direkt ab dem ersten Wort', startPage],
@@ -525,6 +555,12 @@ export default function HifzRecitationMode({ surahs, initialSpeech }) {
         </div>
         <p className="mt-4 text-center text-caption text-sage-muted">KI-Übungshilfe von DBZ · Keine Tadschwīd-Bewertung</p>
       </section>
+      {sheet === 'training' && index && (
+        <Sheet title="Training" onClose={()=>{setClips(false); setSheet(null);}}>
+          <TartilTraining index={index} owner={user.id} surahName={surahName} begin={consent && supported ? begin : null}
+            clips={clips} setClips={setClips} previous={previous} />
+        </Sheet>
+      )}
       {sheet === 'similar' && index && (
         <Sheet title="Mutaschābihāt" onClose={() => setSheet(null)}>
           <SimilarAyat index={index} surahName={surahName} begin={consent && supported ? begin : null} />
@@ -538,7 +574,7 @@ export default function HifzRecitationMode({ surahs, initialSpeech }) {
             <p>Beide Modelle und die Lautreferenz benötigen einmalig rund 36 MB, dazu kommen etwa 14 MB für die lokale Verarbeitung. Wir empfehlen WLAN. <a className="underline" href="/ort/quellen.txt" target="_blank" rel="noreferrer">Quellen und Lizenzen</a></p>
             <p>Wörter erscheinen nach dem erkannten Wortende. Du kannst innerhalb der Ayah zurückgehen und wiederholen. Bei „Noch einmal“ oder „Wortende wiederholen“ bleibt das Mikrofon an. Eine rote Linie zeigt, wo die App eine Abweichung vermutet. Wiederhole die Stelle, um dich zu korrigieren. Liest du weiter, markiert die App bestätigte Wortfehler rot.</p>
             <p>„Laut prüfen“ weist auf mögliche Verwechslungen einzelner Konsonanten hin. Gepunktete Stellen sind unsicher. Du kannst sie im Verlauf erneut üben.</p>
-            <p>Die KI verfolgt die Wortfolge. Sie kann Harakāt, Aussprache und Tadschwīd nicht zuverlässig beurteilen.</p>
+            <p>Im Selbsttest können nach dem Beenden experimentelle Lauthinweise erscheinen. Sie bleiben auf dem Gerät. Die KI verfolgt die Wortfolge. Sie kann Harakāt, Aussprache und Tadschwīd nicht zuverlässig beurteilen.</p>
             <p>Deine Stimme bleibt auf dem Gerät. Deine Lehrkräfte können die gespeicherten Übungsstatistiken sehen.</p>
           </div>
         </Sheet>
@@ -603,7 +639,7 @@ export default function HifzRecitationMode({ surahs, initialSpeech }) {
         </Sheet>
       )}
       {sheet === 'summary' && tracker && (
-        <Sheet title="Übung beendet" onClose={() => setSheet(null)}>
+        <Sheet title="Übung beendet" onClose={() => {clearClips(); setSheet(null);}}>
           <div className="space-y-3">
             <div className="text-caption text-sage-muted text-right pt-1">
               {saveState === 'saving' ? 'Wird gespeichert …' : saveState === 'saved' ? 'Gespeichert' : saveState === 'queued' ? 'Auf diesem Gerät gesichert · Synchronisierung ausstehend' : saveState === 'error' ? 'Nicht gespeichert (offline?)' : ''}
@@ -611,6 +647,9 @@ export default function HifzRecitationMode({ surahs, initialSpeech }) {
             {timing.current.timeout && <p role="alert" className="text-status-late">{ERROR_TEXT.timeout}</p>}
             {tracker.phase === 'searching' && <p className="text-footnote text-sage">Für die freie Suche waren zu wenige eindeutige Wörter erkennbar. Wähle für kurze Ayat „Gezielt üben“.</p>}
             <SummaryStats counts={tracker.counts()} summary={tracker.summary()} meta={metaRef.current} surahName={surahName} />
+            <SoundReview tracker={tracker} clips={speech.clipBuffer} />
+            {tracker.scope.test && speech.hasVerifier === false && <p className="text-footnote text-sage">Zusätzliche Lautprüfung war nicht verfügbar.</p>}
+            {tracker.scope.test && <Button className="w-full" onClick={()=>{closeSession(); setOpen(false); setSheet('training');}}>Nächste Runde</Button>}
             <ReviewActions list={[tracker.summary()]} index={index} surahName={surahName} onReview={begin} summary />
             {tracker.current != null && <TajweedPractice key={index.verseKey(tracker.current)}
               index={index} surah={index.surah[tracker.current]} ayah={index.ayah[tracker.current]} />}

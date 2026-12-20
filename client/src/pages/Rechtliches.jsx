@@ -203,7 +203,8 @@ export function Datenschutz() {
       <H2>7. Spracherkennung</H2>
       <P>
         Die Übungsfunktion mit Spracherkennung (Auswendiglernen) läuft vollständig auf Ihrem Gerät. Die
-        Mikrofon-Aufnahme wird dabei weder gespeichert noch versendet; gespeichert wird nur das Ergebnis der Übung
+        Mikrofon-Aufnahme wird nicht versendet. Wenn Sie „Stellen nachhören“ aktivieren, bleiben bis zu acht kurze
+        Ausschnitte vorübergehend im Arbeitsspeicher, bis Sie die Auswertung oder Übung schließen. Dauerhaft gespeichert wird nur das Ergebnis der Übung
         (z. B. welche Stellen geübt wurden). Audioaufnahmen für Hausaufgaben werden nur hochgeladen, wenn Sie sie
         selbst abgeben.
       </P>

@@ -2,7 +2,7 @@
 // Die laufende Lauterkennung verarbeitet jedes Sample genau einmal.
 import { fetchWordVerifier, MODEL_REGISTRY, verifierKey } from '@tilawa/core';
 import { createTilawa } from '@tilawa/core/web';
-import { storage, policy } from './liveModel.js';
+import { storage, policy, practicePolicy } from './liveModel.js';
 
 import { createWordBook, verifiedTake } from './wordVerifier.js';
 
@@ -58,7 +58,8 @@ async function handle(msg) {
   if (msg.type === 'reset') {
     take?.dispose();
     runId = msg.runId;
-    const session = msg.passage ? engine.startMemorization(msg.passage, policy) : engine.startFreeRecitation(policy);
+    const config = msg.practice && engine.model.wordVerifier ? practicePolicy : policy;
+    const session = msg.passage ? engine.startMemorization(msg.passage, config) : engine.startFreeRecitation(config);
     take = verifiedTake(session,book,event => {
       postMessage({ type: 'recitation', runId:msg.runId, event });
     },msg.anchor,msg.free);

@@ -93,3 +93,11 @@ Bei einer stockenden freien Suche können drei vollständig übereinstimmende, e
 Der Verlauf zählt pro Wort und Übung eine Abweichung oder einen unsicheren Hinweis. Nach einer vollständig auswendig erkannten gezielten Wiederholung entfallen ältere Hinweise aus der Wiederholungsliste. Die einzelnen Sitzungen bleiben erhalten.
 
 Die aufklappbare Tadschwīd-Hilfe nach dem Beenden zeigt Beispiele aus der zuletzt erkannten Ayah für Nūn oder Mīm mit Schadda und für Qalqala-Buchstaben mit geschriebenem Sukūn. Sie wertet nur die Zeichen des Muṣḥaf aus. Für eine akustische Beurteilung braucht es eigene, fachlich geprüfte Vergleichsaufnahmen.
+
+## Training und freiwilliges Nachhören
+
+Der Selbsttest bietet Zufall oder Wiederholung innerhalb einer Sure. Eine Runde umfasst maximal 1 bis 15 Ayat. Die Wiederholung sortiert die offenen Ayat nach Zahl der erkannten Wortabweichungen. Der nächste Start wechselt nach Möglichkeit zur nächsten Stelle. Die Auswertung nutzt bis zu 200 gespeicherte Übungen mit erkannten Wörtern, den lokalen Kalendertag des Starts und die aktive Mikrofonzeit. Abzeichen werden aus dem sichtbaren Zeitraum berechnet. Das Tagesziel ist pro Konto im lokalen Speicher hinterlegt.
+
+Nur im Selbsttest mit verfügbarem Zusatzmodell werden weitere Klassen für kurze und lange Vokale, Vokallänge, Schadda, Madd, Ghunna und Qalqala angefordert. Lokale Hinweise erfordern ein passendes bestätigtes Wort und ein bestätigtes Prüferereignis mit einem Modellwert ab 0,98 im Zeitfenster des Wortes. Der Wert ist keine gemessene Trefferquote. Die Hinweise gehen weder in die Wortwertung noch in die gespeicherte Statistik ein. Bei der erneuten Wortbestätigung entfällt der alte Hinweis. Für die fachliche Prüfung fehlen noch annotierte Aufnahmen von verschiedenen Sprechern.
+
+Das optionale Nachhören gilt für eine Runde. Ein 15-sekündiger Ringpuffer im Arbeitsspeicher liefert maximal acht Ausschnitte von je bis zu sechs Sekunden rund um eine Meldung. Die Wiedergabe verwendet Web Audio. Bei zu großem zeitlichem Rückstand kann ein Ausschnitt fehlen. Die Audiofunktion benötigt keine Änderung der Content Security Policy. Beim Verlassen der Übung oder Schließen der Auswertung wird der Puffer verworfen. Lokale Tests stehen in client/src/lib/test/training.test.js.

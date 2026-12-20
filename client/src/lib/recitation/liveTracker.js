@@ -28,6 +28,7 @@ export class LiveTracker extends RecitationRecord {
     this.entryAyat = new Map();
     this.contextBefore = new Map();
     this.soundHints = new Set();
+    this.pronunciation = new Map();
     this.pending = new Map();
     this.searchAgain();
   }
@@ -78,7 +79,10 @@ export class LiveTracker extends RecitationRecord {
     }
     if (event.type === 'checker') this._check(event);
     else if (event.type === 'word') this._word(event, reading, capturedMs);
-    else if (event.type === 'sound') {
+    else if (event.type === 'pronunciation') {
+      const g = wordIndex(this.index,event.location);
+      if (this._inside(g) && this.marks.has(g) && !this.issues.has(g)) this.pronunciation.set(g,event.rule);
+    } else if (event.type === 'sound') {
       const g = wordIndex(this.index,event.location);
       if (this._inside(g) && this.marks.has(g) && !this.issues.has(g)) {
         this.approximate.add(g);
@@ -135,6 +139,7 @@ export class LiveTracker extends RecitationRecord {
     if (this.last != null && g > this.last+4) this.stats.relocations++;
     this.approximate.delete(g);
     this.soundHints.delete(g);
+    this.pronunciation.delete(g);
     const previous = this.issues.get(g);
     if (previous && (previous.kind !== 'added_word' || previous.take !== this.take || previous.position >= g)) {
       this.issues.delete(g);
@@ -167,6 +172,7 @@ export class LiveTracker extends RecitationRecord {
     if (e.state !== 'confirmed') return;
     this.approximate.delete(g);
     this.soundHints.delete(g);
+    this.pronunciation.delete(g);
     if (issue.kind === 'added_word' && this.gaps.has(g)) return;
     this.issues.set(g, issue);
     // Ein Einschub ersetzt kein Wort. Bei einer ausgelassenen Passage

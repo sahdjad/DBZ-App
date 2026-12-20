@@ -44,3 +44,17 @@ export const policy = {
   confirm: { after: 'delay', ms: 1100 }, countSelfCorrections: false,
   pronunciation: { classes: consonantClasses, minConf: .85 },
 };
+
+// Persönliche, flüchtige Lernhinweise. Keine Noten oder Serverdaten.
+export const soundLabels = {
+  short_vowel: 'Kurzen Vokal prüfen · Fatḥa, Kasra oder Ḍamma',
+  long_vowel: 'Langen Vokal prüfen',
+  vowel_length: 'Kurzen und langen Vokal vergleichen',
+  missing_shadda: 'Schadda prüfen · Doppelkonsonant deutlich halten',
+  madd_natural: 'Madd prüfen · Länge der Dehnung vergleichen',
+  ghunna: 'Ghunna prüfen · Nasalklang beachten',
+  qalqalah: 'Qalqala prüfen · kurzen Nachklang beachten',
+};
+export const practicePolicy = {
+  ...policy, pronunciation: {...policy.pronunciation, classes:[...consonantClasses,...Object.keys(soundLabels)]},
+};
