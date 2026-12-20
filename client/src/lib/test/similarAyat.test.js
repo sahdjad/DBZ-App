@@ -112,3 +112,36 @@ test('Gehaltene Positionsmeldung alleine bestätigt kein Wort, die vollständige
   }
   assert.deepEqual(events.at(-1).word,id(114,1,4));
 });
+
+test('Vorläufiger Treffer für Al-Falaq lässt erst das vierte vollständige Wort von An-Nās entscheiden',()=>{
+  for (const confidence of [.98,.4]) {
+    const events=[];
+    const v=new WordVerifier(book,e=>events.push(e));
+    v.events([{type:'position',state:'ambiguous',observed:[{
+      word:id(113,1,3),span:{start:id(113,1)},confidence:.9,per:0}]}]);
+    let frame=0;
+    for(const word of phones(114,1)){
+      assert.equal(events.some(e=>e.type==='word'),false);
+      for(const p of word+'|') v.phone({p,conf:confidence,end:frame++},40);
+    }
+    const words=events.filter(e=>e.type==='word').map(e=>e.word);
+    assert.deepEqual(words,confidence>.7 ? [1,2,3,4].map(n=>id(114,1,n)) : []);
+  }
+});
+
+test('Al-Dschumuʿa und At-Taghābun bleiben bei vorläufiger Suche bis zum neunten Wort offen',()=>{
+  for (const surah of [62,64]) {
+    const events=[];
+    const v=new WordVerifier(book,e=>events.push(e));
+    v.events([{type:'position',state:'acquiring',observed:[{
+      word:id(64,1,5),span:{start:id(64,1)},confidence:.9,per:0}]}]);
+    let frame=0;
+    for(const word of phones(surah,1).slice(0,9)){
+      assert.equal(events.some(e=>e.type==='word'),false);
+      for(const p of word+'|') v.phone({p,conf:.98,end:frame++},40);
+    }
+    const words=events.filter(e=>e.type==='word').map(e=>e.word);
+    assert.deepEqual(words,Array.from({length:9},(_,j)=>id(surah,1,j+1)));
+    assert.equal(events.some(e=>e.type==='checker'),false);
+  }
+});

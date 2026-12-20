@@ -49,3 +49,17 @@ export function trainingRound(list,index,surah,length,previous,random=Math.rando
   const [from,to] = index.ayahRange(surah,ayah,last);
   return {kind:'focused',from,to,test:true,ayah,last,surah,length,weak:!!list};
 }
+
+// Nur dieselbe bestätigte Stelle in mindestens zwei getrennten Übungen.
+export function nextPractice(rows,index) {
+  let best;
+  for (const {surah,ayah,frequency} of rows) {
+    for (const [word,{deviations}] of frequency) {
+      if (deviations<2 || deviations<=(best?.count || 0)) continue;
+      const [from,to]=index.ayahRange(surah,ayah,ayah);
+      best={count:deviations,word,round:{kind:'focused',from,to,surah,ayah,last:ayah,
+        weak:true,length:1,test:true,reviewWords:[word]}};
+    }
+  }
+  return best;
+}

@@ -1,12 +1,13 @@
+import { reviewAyat } from '../recitation/review.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { buildQuranIndex } from '../recitation/quranIndex.js';
-import { progress, trainingRound } from '../recitation/training.js';
+import { progress, trainingRound, nextPractice } from '../recitation/training.js';
 import { ClipBuffer } from '../recitation/clips.js';
 import { LiveTracker } from '../recitation/liveTracker.js';
 import { createWordBook, WordVerifier } from '../asr/wordVerifier.js';
-import { soundLabels } from '../asr/liveModel.js';
+import { soundLabels, practiceDetail } from '../asr/liveModel.js';
 
 const ix=buildQuranIndex(JSON.parse(fs.readFileSync(new URL('../../../public/quran/index-v2.json',import.meta.url))));
 const ref=JSON.parse(fs.readFileSync(new URL('../../../node_modules/@tilawa/core/assets/ref-v3.json',import.meta.url)));
@@ -67,4 +68,54 @@ test('Lauthinweise erst bei bestätigtem passendem Wort, nur lokal und ohne Fehl
     tr.accept({event:{type:'word',word:location},runId:1});
     assert.equal(tr.pronunciation.size,0);
   }
+});
+
+test('Konkrete Vokale nur bei einer eindeutigen Abweichung und passender Referenz',()=>{
+  const e={errorClass:'short_vowel',expected:'بiسمi',observed:'بaسمi'};
+  assert.match(practiceDetail(e,[e.expected]),/Vokal 1 .*Kasra.*Fatḥa/);
+  assert.equal(practiceDetail(e,[e.expected,e.observed]),undefined);
+  assert.equal(practiceDetail({...e,observed:'بaسمu'},[e.expected]),undefined);
+  assert.equal(practiceDetail(e,['ءa']),undefined);
+});
+
+test('Madd-Messwert nur außerhalb des gültigen Bereichs und bei passender Richtung',()=>{
+  const detail=held=>practiceDetail({errorClass:'madd_natural',madd:{held,expected:{min:4,max:5},direction:'short'}});
+  assert.match(detail(2.5),/2,5 .*4–5/);
+  for(const n of [4,6,-1,NaN]) assert.equal(detail(n),undefined);
+});
+
+test('Persönliche Empfehlung erst ab zwei Übungen mit demselben Wort und bis zur sauberen Wiederholung',()=>{
+  const s={wordIssues:[{word:'62:2:5',kind:'wrong_word'}],missedWords:['62:2:5']};
+  const get=list=>nextPractice(reviewAyat(list,ix),ix);
+  assert.equal(get([s,{approximateWords:['62:2:5']},{missedWords:['62:2:6']}]),undefined);
+  const rec=get([s,s]);
+  assert.equal(rec.count,2);
+  assert.equal(rec.word,5);
+  const {from,to}=rec.round;
+  assert.deepEqual([from,to],ix.ayahRange(62,2,2));
+  assert.equal(get([{complete:true,from:'62:2',to:'62:2',scope:{kind:'focused'},counts:{memory:to-from}},s,s]),undefined);
+});
+
+test('Vokalvergleich in der Auswertung verschwindet beim Neulesen und bleibt aus dem Verlauf',()=>{
+  const location={surah:1,ayah:1,word:1};
+  const tr=new LiveTracker(ix);
+  const v=new WordVerifier(book,event=>tr.accept({runId:1,event}),location);
+  v.commit(book.index(location),180);
+  const saved=tr.summary();
+  v.events([{type:'checker',state:'confirmed',errorClass:'short_vowel',location,timeMs:200,
+    confidence:.99,expected:'بiسمi',observed:'بaسمi'}]);
+  assert.match(tr.soundDetails.get(0),/Kasra.*Fatḥa/);
+  assert.deepEqual(tr.summary(),saved);
+  tr.accept({event:{type:'word',word:location},runId:1});
+  assert.equal(tr.soundDetails.size,0);
+});
+
+test('Zulässige Pausenform löst auch bei hoher Modellkonfidenz keinen Vokalhinweis aus',()=>{
+  const location={surah:1,ayah:1,word:1};
+  const events=[];
+  const v=new WordVerifier(book,event=>events.push(event),location);
+  v.commit(book.index(location),180);
+  v.events([{type:'checker',state:'confirmed',errorClass:'short_vowel',location,timeMs:200,
+    confidence:.99,expected:'بiسمi',observed:'بiسم'}]);
+  assert.equal(events.some(e=>e.type==='pronunciation'),false);
 });

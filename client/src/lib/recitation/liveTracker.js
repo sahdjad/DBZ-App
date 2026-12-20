@@ -29,6 +29,7 @@ export class LiveTracker extends RecitationRecord {
     this.contextBefore = new Map();
     this.soundHints = new Set();
     this.pronunciation = new Map();
+    this.soundDetails = new Map();
     this.pending = new Map();
     this.searchAgain();
   }
@@ -81,7 +82,11 @@ export class LiveTracker extends RecitationRecord {
     else if (event.type === 'word') this._word(event, reading, capturedMs);
     else if (event.type === 'pronunciation') {
       const g = wordIndex(this.index,event.location);
-      if (this._inside(g) && this.marks.has(g) && !this.issues.has(g)) this.pronunciation.set(g,event.rule);
+      if (this._inside(g) && this.marks.has(g) && !this.issues.has(g)) {
+        this.pronunciation.set(g,event.rule);
+        if (event.detail) this.soundDetails.set(g,event.detail);
+        else this.soundDetails.delete(g);
+      }
     } else if (event.type === 'sound') {
       const g = wordIndex(this.index,event.location);
       if (this._inside(g) && this.marks.has(g) && !this.issues.has(g)) {
@@ -140,6 +145,7 @@ export class LiveTracker extends RecitationRecord {
     this.approximate.delete(g);
     this.soundHints.delete(g);
     this.pronunciation.delete(g);
+    this.soundDetails.delete(g);
     const previous = this.issues.get(g);
     if (previous && (previous.kind !== 'added_word' || previous.take !== this.take || previous.position >= g)) {
       this.issues.delete(g);
@@ -173,6 +179,7 @@ export class LiveTracker extends RecitationRecord {
     this.approximate.delete(g);
     this.soundHints.delete(g);
     this.pronunciation.delete(g);
+    this.soundDetails.delete(g);
     if (issue.kind === 'added_word' && this.gaps.has(g)) return;
     // Nur für die Auswertung dieser Sitzung. summary() speichert Position und Art.
     if (e.expected) issue.expected = e.expected;

@@ -85,6 +85,10 @@ export default function HifzRecitationMode({ surahs, initialSpeech }) {
 
   // ---- Sitzung --------------------------------------------------------------
   const trackerRef = useRef(null);
+  const filterKey='tartil-filter-'+user.id;
+  const [filtered,setFiltered]=useState(()=>{
+    try { return localStorage.getItem(filterKey)==='1'; } catch { return false; }
+  });
   const [clips,setClips] = useState(false);
   const [previous,setPrevious] = useState(null);
   const [, setTick] = useState(0);
@@ -260,6 +264,7 @@ export default function HifzRecitationMode({ surahs, initialSpeech }) {
     clearClips();
     if (clips) speech.clipBuffer=new ClipBuffer();
     setClips(false);
+    speech.filtered = filtered;
     speech.practice = !!scope.test;
     if (scope.test) setPrevious(scope);
     if (scope.test || scope.reviewWords) setDisplay('hidden');
@@ -537,6 +542,15 @@ export default function HifzRecitationMode({ surahs, initialSpeech }) {
           {ready ? 'Bereit · Deine Stimme bleibt auf dem Gerät' : preparing ? (progress?.total && !progress.phase ? 'Modell laden · ' + Math.round(100 * progress.loaded / progress.total) + ' %' : 'Tippen und loslesen') : consent && supported &&
             <button className="inline-flex items-center gap-2 min-h-11 font-medium" onClick={prepare}><Download size={16} />{prepFailed ? 'Laden fehlgeschlagen · Erneut versuchen' : 'Sprachmodell vorladen · ca. 50 MB'}</button>}
         </div>
+        <label className="flex items-center justify-center gap-2 min-h-11 mb-2 text-subhead text-sage">
+          <input type="checkbox" className="h-5 w-5" checked={filtered} onChange={e=>{
+            const on=e.target.checked;
+            setFiltered(on);
+            try {localStorage.setItem(filterKey,on?'1':'0');} catch { /* nur bis zum Schließen */ }
+          }}/>
+          Mikrofonfilter für laute Räume
+        </label>
+        {filtered && <p className="text-center text-caption mb-3 text-sage">Dämpft tiefes Rumpeln. Der Echofilter hängt vom Gerät ab. Bei fehlenden Lauten ausschalten.</p>}
         {ready && speech.hasVerifier === false && <p className="text-center text-caption text-sage-muted mb-3">Wortvergleich aktiv · Zusätzliche Lautprüfung derzeit nicht verfügbar</p>}
         <div className="rounded-3xl border border-line/70 bg-card px-4 divide-y divide-line/70">
           {[

@@ -1,5 +1,5 @@
 import { AcousticEvidence, WordEnd } from './wordEnd.js';
-import { consonantClasses, soundLabels } from './liveModel.js';
+import { consonantClasses, soundLabels, practiceDetail } from './liveModel.js';
 
 // Zweite Prüfung im lokalen Worker. Eine Positionsmeldung kann bereits mitten
 // in einer Silbe eintreffen. Erst die Lautfolge eines ganzen Worts darf die
@@ -204,6 +204,19 @@ export class WordVerifier {
       // Den Vorschlag nur mit zwei vollständigen, eindeutigen Wörtern nutzen.
       if (this.free && this.next == null) {
         this.entryPair = null;
+        // Auch bei einer vorläufigen Position können die vollständigen Wörter
+        // zweier ähnlicher Versanfänge bereits eindeutig unterscheidbar sein.
+        this.openings = null;
+        if (!e.hold && best?.span?.start?.word===1 && best.word?.word>=3 &&
+            best.confidence>=.7 && best.per===0 && ['ambiguous','acquiring','locked'].includes(e.state)) {
+          const start=this.book.index(best.span.start);
+          const group=this.book.candidates(start);
+          if (group.length>1 && this.book.at(this.book.index(best.word))?.base===start) {
+            this.openings=group;
+            this.drain();
+            if (this.next!=null) continue;
+          }
+        }
         // Auch bei stockender Suche nur einen von beiden Spuren belegten
         // Versanfang übernehmen. Gleiche Anfänge bleiben mehrdeutig.
         if (!e.hold && !e.spanHold && best?.span?.start?.word === 1 && best.word?.word >= 3 &&
@@ -276,7 +289,11 @@ export class WordVerifier {
     if (!read || (e.occurrence && e.occurrence !== read.occurrence) ||
         Math.abs(e.timeMs-read.timeMs)>4200) return;
     if (Object.hasOwn(soundLabels,e.errorClass)) {
-      this.emit({type:'pronunciation',rule:e.errorClass,location:this.book.at(i).ref,timeMs:read.timeMs});
+      const {variants}=this.book.at(i);
+      if (['short_vowel','long_vowel','vowel_length'].includes(e.errorClass) &&
+          e.observed && variants.includes(e.observed)) return;
+      const detail=practiceDetail(e,variants);
+      this.emit({type:'pronunciation',rule:e.errorClass,detail,location:this.book.at(i).ref,timeMs:read.timeMs});
     } else this.emit({type:'sound',location:this.book.at(i).ref,timeMs:e.timeMs});
   }
 
@@ -541,6 +558,15 @@ export class WordVerifier {
 
   drain(final=false) {
     const q=this.buffer;
+    if (this.next==null && this.openings && q.length>=4 && q.length<=MAX_WAITING &&
+        q.every(w=>w.lowest>=.7)) {
+      const winners=this.openings.filter(start=>q.every((w,j)=>this.book.at(start+j)?.variants.includes(w.text)));
+      if (winners.length===1 && this.book.uniqueStart(q)===winners[0]) {
+        this.next=winners[0];
+        this.here=this.next+q.length-1;
+        this.openings=null;
+      }
+    }
     if (this.next == null && this.entryPair != null && q.length === 2) {
       const start = this.entryPair;
       this.entryPair = null;

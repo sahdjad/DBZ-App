@@ -58,3 +58,25 @@ export const soundLabels = {
 export const practicePolicy = {
   ...policy, pronunciation: {...policy.pronunciation, classes:[...consonantClasses,...Object.keys(soundLabels)]},
 };
+
+const vowels = {a:'Fatḥa (a)',i:'Kasra (i)',u:'Ḍamma (u)',A:'langes ā',I:'langes ī',U:'langes ū'};
+
+// Nur die konkrete Abweichung weitergeben, keine Lautfolgen speichern.
+export function practiceDetail({errorClass,expected,observed,madd},variants) {
+  if (errorClass==='madd_natural' && madd) {
+    const {min,max}=madd.expected || {};
+    const held=madd.held;
+    if (![min,max,held].every(Number.isFinite) || min<1 || max<min || max>6 || held<0) return;
+    if (!(madd.direction==='short' && held<min || madd.direction==='long' && held>max)) return;
+    return 'Madd · etwa '+held.toLocaleString('de-DE',{maximumFractionDigits:1})+' Zähleinheiten, Richtwert '+min+(min===max?'':'–'+max)+'.';
+  }
+  if (!['short_vowel','long_vowel','vowel_length'].includes(errorClass) ||
+      !expected || !observed || expected.length!==observed.length ||
+      !variants.includes(expected) || variants.includes(observed)) return;
+  const changes=[...expected].flatMap((p,i)=>p===observed[i]?[]:[i]);
+  if (changes.length!==1) return;
+  const i=changes[0], a=expected[i], b=observed[i];
+  if (!vowels[a] || !vowels[b]) return;
+  const position=[...expected.slice(0,i+1)].filter(p=>vowels[p]).length;
+  return 'Vokal '+position+' · Erwartet '+vowels[a]+', möglicherweise '+vowels[b]+'.';
+}

@@ -211,3 +211,24 @@ test('Worklet sendet den unvollständigen Block exakt einmal ohne aufgefüllte S
   assert.equal(messages[1][127],.5);
   assert.equal(messages[2],'finished');
 });
+
+test('Mikrofonfilter ist optional und lässt die automatische Rauschunterdrückung aus',async()=>{
+  for (const filtered of [false,true]) {
+    let settings;
+    Object.defineProperty(globalThis,'navigator',{configurable:true,value:{mediaDevices:{
+      async getUserMedia({audio}) { settings=audio; throw Object.assign(new Error(),{name:'NotAllowedError'}); }
+    }}});
+    globalThis.AudioContext=class {
+      audioWorklet={addModule:async()=>{}};
+      async close() {}
+    };
+    const n=new LiveSpeech();
+    Object.defineProperty(n,'supported',{value:true});
+    n.ready=true;
+    if(filtered) n.filtered=true;
+    await n.start('mic');
+    assert.equal(settings.noiseSuppression,false);
+    assert.equal(settings.echoCancellation,filtered);
+    assert.equal(settings.autoGainControl,false);
+  }
+});

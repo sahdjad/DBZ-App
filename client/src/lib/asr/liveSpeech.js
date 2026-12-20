@@ -142,7 +142,7 @@ export class LiveSpeech {
       });
       this.onState('requesting');
       const permission = navigator.mediaDevices.getUserMedia({
-        audio: { channelCount: 1, echoCancellation: false, noiseSuppression: false, autoGainControl: false },
+        audio: { channelCount: 1, echoCancellation: !!this.filtered, noiseSuppression: false, autoGainControl: false },
       });
       // Ein Fehler im Worklet darf keine verspätete Tonspur offen lassen.
       const originalContext = ctx;
@@ -187,7 +187,13 @@ export class LiveSpeech {
           this.onState('error', 'timeout');
         }
       };
-      source.connect(node);
+      if (this.filtered && ctx.createBiquadFilter) {
+        const lowCut = ctx.createBiquadFilter();
+        lowCut.type = 'highpass';
+        lowCut.frequency.value = 75;
+        lowCut.Q.value = 0;
+        source.connect(lowCut).connect(node);
+      } else source.connect(node);
       // Nicht hörbar ausgeben, aber den Graphen "ziehen" (manche Browser verlangen ein Ziel).
       const mute = ctx.createGain();
       mute.gain.value = 0;
