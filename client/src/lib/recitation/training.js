@@ -1,4 +1,4 @@
-import { reviewAyat } from './review.js';
+import { isCleanReview, reviewAyat } from './review.js';
 
 // Lokale Kalendertage ohne Sommerzeit-Sprünge.
 function day(date) {
@@ -62,4 +62,64 @@ export function nextPractice(rows,index) {
     }
   }
   return best;
+}
+
+// Aus der vorhandenen Historie ableiten. Kein separates Profil, keine Audiodaten.
+// Nach der ersten sauberen Wiederholung folgen drei zeitversetzte Kontrollen.
+export const intervals=[1,3,7];
+export function practicePlan(list,index,now=new Date()) {
+  const today=day(now), records=new Map(), seen=new Set();
+  const recent=[...list].sort((a,b)=>Date.parse(a.startedAt)-Date.parse(b.startedAt));
+  let clean=0, previous=0;
+  for (const s of recent) {
+    const d=day(new Date(s.startedAt));
+    if (!Number.isFinite(d) || d>today || (s.id && seen.has(s.id))) continue;
+    if (s.id) seen.add(s.id);
+    if (isCleanReview(s,index)) {
+      if (d>=today-6) clean++;
+      else if (d>=today-13) previous++;
+      const item=records.get(s.from);
+      if (!item) continue;
+      if (!item.active) { records.delete(s.from); continue; }
+      if (d<item.due || item.done) continue;
+      const interval=intervals[item.stage++];
+      if (interval) item.due=d+interval;
+      else item.done=true;
+      continue;
+    }
+    const issues=new Map((s.wordIssues || []).map(x=>[x.word,x.kind]));
+    for (const id of s.missedWords || []) if (!issues.has(id)) issues.set(id,'missed');
+    for (const [id,kind] of issues) {
+      const [surah,ayah,word]=id.split(':').map(Number);
+      if (!(index.surahAyat[surah-1]>=ayah && ayah>0 && Number.isInteger(word) && word>0)) continue;
+      const [from,to]=index.ayahRange(surah,ayah,ayah);
+      if (word>to-from) continue;
+      const key=surah+':'+ayah;
+      let item=records.get(key);
+      if (!item || item.done) item={key,surah,ayah,from,to,words:new Map()};
+      const count=(item.words.get(word)?.count || 0)+1;
+      item.words.set(word,{count,kind});
+      if (count>=2) item.active=true;
+      item.stage=0;
+      item.done=false;
+      item.due=d;
+      records.set(key,item);
+    }
+  }
+  const due=[],later=[];
+  let done=0;
+  for (const item of records.values()) {
+    if (!item.active) continue;
+    if (item.done) {done++;continue;}
+    const words=[...item.words].sort((a,b)=>b[1].count-a[1].count);
+    const [word,{count,kind}]=words[0];
+    const {surah,ayah,from,to,stage,key}=item;
+    const round={kind:'focused',from,to,surah,ayah,last:ayah,weak:true,length:1,test:true,
+      reviewWords:words.map(([n])=>n),stage};
+    const days=item.due-today;
+    (days<=0?due:later).push({key,word,count,kind,round,days});
+  }
+  due.sort((a,b)=>b.count-a.count || a.days-b.days);
+  later.sort((a,b)=>a.days-b.days);
+  return {due,later,done,clean,previous};
 }

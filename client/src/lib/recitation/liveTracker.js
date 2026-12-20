@@ -31,6 +31,7 @@ export class LiveTracker extends RecitationRecord {
     this.soundHints = new Set();
     this.pronunciation = new Map();
     this.soundDetails = new Map();
+    this.soundWords = new Map();
     this.pending = new Map();
     this.searchAgain();
   }
@@ -81,18 +82,18 @@ export class LiveTracker extends RecitationRecord {
     }
     if (event.type === 'checker') this._check(event);
     else if (event.type === 'word') this._word(event, reading, capturedMs);
-    else if (event.type === 'pronunciation') {
+    else if (event.type === 'pronunciation' || event.type === 'sound') {
       const g = wordIndex(this.index,event.location);
       if (this._inside(g) && this.marks.has(g) && !this.issues.has(g)) {
-        this.pronunciation.set(g,event.rule);
-        if (event.detail) this.soundDetails.set(g,event.detail);
-        else this.soundDetails.delete(g);
-      }
-    } else if (event.type === 'sound') {
-      const g = wordIndex(this.index,event.location);
-      if (this._inside(g) && this.marks.has(g) && !this.issues.has(g)) {
-        this.approximate.add(g);
-        this.soundHints.add(g);
+        if (event.type==='sound') {
+          this.approximate.add(g);
+          this.soundHints.add(g);
+        } else this.pronunciation.set(g,event.rule);
+        if (event.arabic) this.soundWords.set(g,event.arabic);
+        if (event.detail) {
+          const notes=this.soundDetails.get(g)?.split('\n') || [];
+          if (!notes.includes(event.detail)) this.soundDetails.set(g,[...notes,event.detail].join('\n'));
+        }
       }
     } else if (event.type === 'signal') this.signal = event.state;
     this._bump();
@@ -154,6 +155,7 @@ export class LiveTracker extends RecitationRecord {
     this.soundHints.delete(g);
     this.pronunciation.delete(g);
     this.soundDetails.delete(g);
+    this.soundWords.delete(g);
     const previous = this.issues.get(g);
     if (previous && (previous.kind !== 'added_word' || previous.take !== this.take || previous.position >= g)) {
       this.issues.delete(g);
@@ -188,6 +190,7 @@ export class LiveTracker extends RecitationRecord {
     this.soundHints.delete(g);
     this.pronunciation.delete(g);
     this.soundDetails.delete(g);
+    this.soundWords.delete(g);
     if (issue.kind === 'added_word' && this.gaps.has(g)) return;
     // Nur für die Auswertung dieser Sitzung. summary() speichert Position und Art.
     if (e.expected) issue.expected = e.expected;

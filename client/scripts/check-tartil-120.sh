@@ -45,6 +45,7 @@ assert.equal(rows[10].counts.memory,8);
 for (const [i,word] of [[11,'2:120:7'],[12,'2:120:9']]) {
   const r=rows[i];
   assert.equal(r.counts.memory,30);
-  assert.deepEqual([...r.approximateWords,...r.wordIssues.map(x=>x.word)],[word]);
+  assert.deepEqual(r.approximateWords,[]);
+  assert.deepEqual(r.wordIssues,[{word,kind:'omitted_word'}]);
 }
 JS

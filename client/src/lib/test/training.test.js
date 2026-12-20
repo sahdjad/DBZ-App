@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { buildQuranIndex } from '../recitation/quranIndex.js';
-import { progress, trainingRound, nextPractice } from '../recitation/training.js';
+import { progress, trainingRound, nextPractice, practicePlan } from '../recitation/training.js';
 import { ClipBuffer } from '../recitation/clips.js';
 import { LiveTracker } from '../recitation/liveTracker.js';
 import { createWordBook, WordVerifier } from '../asr/wordVerifier.js';
@@ -118,4 +118,72 @@ test('Zulässige Pausenform löst auch bei hoher Modellkonfidenz keinen Vokalhin
   v.events([{type:'checker',state:'confirmed',errorClass:'short_vowel',location,timeMs:200,
     confidence:.99,expected:'بiسمi',observed:'بiسم'}]);
   assert.equal(events.some(e=>e.type==='pronunciation'),false);
+});
+
+test('Lernplan zählt getrennte Übungen und nur vollständige Wiederholungen zum fälligen Termin',()=>{
+  const date=d=>new Date(2026,3,d,12);
+  const mistake=(d,word=5)=>({id:'m'+d,startedAt:date(d),missedWords:['62:2:'+word],
+    wordIssues:[{word:'62:2:'+word,kind:'wrong_word'}]});
+  const clean=d=>({id:'c'+d,startedAt:date(d),from:'62:2',to:'62:2',complete:true,
+    scope:{kind:'focused'},counts:{memory:21}});
+  const sessions=[mistake(1),mistake(1),{startedAt:date(2),approximateWords:['62:2:5']},mistake(2,6)];
+  const plan=d=>practicePlan([...sessions].reverse(),ix,date(d));
+  assert.equal(plan(2).due.length,0);
+  sessions.push(mistake(3));
+  assert.equal(plan(3).due[0].count,2);
+  assert.equal(plan(3).due[0].word,5);
+  assert.equal(plan(3).due[0].kind,'wrong_word');
+  sessions.push({...clean(4),peeks:1},{...clean(5),counts:{memory:20,read:1}});
+  assert.equal(plan(5).due[0].round.stage,0);
+  sessions.push(clean(6));
+  assert.equal(plan(6).later[0].days,1);
+  assert.equal(plan(7).due[0].round.stage,1);
+  sessions.push(clean(7),clean(8));
+  assert.equal(plan(8).later[0].days,2);
+  assert.equal(plan(10).due[0].round.stage,2);
+  sessions.push(clean(10));
+  assert.equal(plan(10).later[0].days,7);
+  assert.equal(plan(17).due[0].round.stage,3);
+  assert.equal(plan(17).previous,4);
+  sessions.push(clean(17));
+  assert.deepEqual(plan(17),{due:[],later:[],clean:1,previous:4,done:1});
+  sessions.push(mistake(18,6));
+  assert.equal(plan(18).due.length,0);
+  sessions.push(mistake(19,6));
+  assert.equal(plan(19).due[0].word,6);
+  sessions.push(clean(20),clean(21),mistake(22,6));
+  assert.equal(plan(22).due[0].round.stage,0);
+});
+
+test('Eine einzelne Abweichung vor einer sauberen Wiederholung bleibt erledigt',()=>{
+  const mistake=d=>({startedAt:new Date(2026,2,d),missedWords:['62:2:5']});
+  const review={startedAt:new Date(2026,2,2),from:'62:2',to:'62:2',complete:true,
+    scope:{kind:'focused'},counts:{memory:21}};
+  assert.equal(practicePlan([mistake(1),review,mistake(3)],ix,new Date(2026,2,3)).due.length,0);
+});
+
+test('Mehrere lokale Lauthinweise bleiben bis zum Neulesen am selben Wort',()=>{
+  const location={surah:1,ayah:1,word:1};
+  const tr=new LiveTracker(ix);
+  const v=new WordVerifier(book,event=>tr.accept({runId:1,event}),location);
+  const e={type:'checker',state:'confirmed',location,timeMs:200,confidence:.995};
+  v.events([{...e,errorClass:'short_vowel',expected:'بiسمi',observed:'بaسمi'},
+    {...e,errorClass:'missing_shadda'}]);
+  assert.equal(tr.soundDetails.size,0);
+  v.commit(book.index(location),180);
+  assert.match(tr.soundDetails.get(0),/Kasra.*Fatḥa.*\nSchadda/);
+  assert.ok(tr.soundWords.get(0));
+  assert.doesNotMatch(JSON.stringify(tr.summary()),/Kasra|Schadda|[بسم]/);
+  tr.accept({event:{type:'word',word:location},runId:1});
+  assert.equal(tr.soundWords.size,0);
+  assert.equal(tr.soundDetails.size,0);
+});
+
+test('Konkreter Lautvergleich braucht genau eine belegte Abweichung',()=>{
+  const e={errorClass:'consonant_qaf_kaf',expected:'قuل',observed:'كuل'};
+  assert.match(practiceDetail(e,[e.expected]),/Erwartet ق.*ك/);
+  assert.doesNotMatch(practiceDetail({...e,observed:'كaل'},[e.expected]),/Erwartet/);
+  assert.match(practiceDetail({errorClass:'short_vowel',expected:'بiسمi',observed:'بسمi'},['بiسمi']),/Kasra.*kaum hörbar/);
+  assert.match(practiceDetail({errorClass:'madd_natural',madd:{
+    held:5,expected:{min:2,max:2},direction:'long',rule:'tabii'}}),/natürlich.*Verkürze/);
 });

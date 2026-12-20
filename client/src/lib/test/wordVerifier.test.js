@@ -643,3 +643,69 @@ test('2:136 – zwei Fragmente vor dem Wiederholen und eine fehlende Grenze vers
   assert.deepEqual(tr.summary().approximateWords,[]);
   assert.deepEqual(tr.summary().wordIssues,[]);
 });
+
+test('2:120 – frühes Auffinden trotz unklarer Position braucht zwei vollständige akustische Belege',()=>{
+  for (const full of [true,false]) {
+    const words=[];
+    const v=new WordVerifier(book,e=>{if(e.type==='word')words.push(e.word);});
+    let frame=0;
+    const say=s=>{for(const p of s) v.phone({p,start:frame,end:frame++,conf:.95},40);};
+    const pair=phones(120,1)+phones(120,2);
+    v.evidence.peaks=[...pair].map((p,j)=>({p,ms:j*40}));
+    if (!full) v.evidence.peaks.pop();
+    say(phones(120,1)+'|');
+    v.events([{type:'position',state:'ambiguous',observed:[{
+      word:id(120,8),span:{start:id(120,8)},confidence:.5,per:0}]}]);
+    say(phones(120,2));
+    assert.deepEqual(words,[]);
+    say('|');
+    assert.deepEqual(words,full?[id(120,1),id(120,2)]:[]);
+  }
+});
+
+test('2:120 – überlagerte Lücke erst bei passendem Prüfbefund und zwei Folgewörtern bestätigen',()=>{
+  for (const confidence of [.95,.75]) {
+    const {v,tr,read,say}=setup(120,6);
+    read(120,6,6);
+    const next=phones(120,8);
+    v.evidence.peaks=[...next].map((p,j)=>({p,ms:v.clock+j*40}));
+    say(phones(120,7)+next.slice(-4));
+    assert.equal(tr.checking.reason,'omitted');
+    v.events([{type:'checker',location:id(120,8),errorClass:'wrong_word',state:'confirmed',
+      expected:next,observed:next.slice(-4),timeMs:v.clock,confidence}]);
+    read(120,9,9);
+    assert.deepEqual(tr.summary().wordIssues,[]);
+    read(120,10,10);
+    assert.equal(tr.counts().memory,4);
+    assert.deepEqual(tr.summary().wordIssues,confidence>.9?[{word:'2:120:7',kind:'omitted_word'}]:[]);
+    assert.deepEqual(tr.summary().approximateWords,confidence>.9?[]:['2:120:7']);
+  }
+});
+
+test('2:102 – nur bei passender Bestätigung reicht ein Folgewort für den Wortfehler',()=>{
+  for(const confidence of [.98,.7]){
+    const {v,tr,say,read}=setup(102);
+    read(102,1,11);
+    const observed='ظAلiمIن';
+    say(observed);
+    v.events([{type:'checker',location:id(102,12),errorClass:'wrong_word',state:'confirmed',
+      observed,timeMs:v.clock,confidence}]);
+    read(102,13,13);
+    const issue=[{word:'2:102:12',kind:'wrong_word'}];
+    assert.deepEqual(tr.summary().wordIssues,confidence>.9?issue:[]);
+    read(102,14,14);
+    assert.deepEqual(tr.summary().wordIssues,issue);
+  }
+});
+
+test('2:102 – ein wiederholtes Wort bleibt trotz Prüfermeldung ohne Zusatzfehler',()=>{
+  const {v,tr,say,read}=setup(102);
+  read(102,1,7);
+  const observed=phones(102,5);
+  say(observed);
+  v.events([{type:'checker',location:id(102,8),errorClass:'added_word',state:'confirmed',
+    observed,timeMs:v.clock,confidence:.99}]);
+  read(102,8,9);
+  assert.equal(tr.current,at(102,9));
+  assert.deepEqual(tr.summary().wordIssues,[]);
+});

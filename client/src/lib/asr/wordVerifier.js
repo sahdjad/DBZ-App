@@ -194,7 +194,9 @@ export class WordVerifier {
           if (e.state === 'confirmed' && e.confidence >= (practice ? .98 : .85)) {
             if (this.recent.has(i)) this.note(i,e);
             else if (this.next!=null && i>=this.next && i<=this.next+2) {
-              this.notes.set(i,e);
+              const notes=this.notes.get(i) || new Map();
+              notes.set(e.errorClass,e);
+              this.notes.set(i,notes);
               if(this.notes.size>6) this.notes.delete(this.notes.keys().next().value);
             }
           }
@@ -216,13 +218,14 @@ export class WordVerifier {
       // Ein langer Folgeton kann die nächste Positionsmeldung verzögern.
       // Den Vorschlag nur mit zwei vollständigen, eindeutigen Wörtern nutzen.
       if (this.free && this.next == null) {
+        this.tryOpening = e.state==='ambiguous' && !e.hold && !e.spanHold && best?.per===0;
         this.entryPair = null;
         this.entryStart = null;
         // Auch bei einer vorläufigen Position können die vollständigen Wörter
         // zweier ähnlicher Versanfänge bereits eindeutig unterscheidbar sein.
         this.openings = null;
         if (!e.hold && best?.span?.start?.word===1 && best.word?.word>=3 &&
-            best.confidence>=.7 && best.per===0 && ['ambiguous','acquiring','locked'].includes(e.state)) {
+            best.confidence>=.5 && best.per===0 && ['ambiguous','acquiring','locked'].includes(e.state)) {
           const start=this.book.index(best.span.start);
           const group=this.book.candidates(start);
           if (group.length>1 && this.book.at(this.book.index(best.word))?.base===start) {
@@ -302,13 +305,13 @@ export class WordVerifier {
     const read = this.recent.get(i);
     if (!read || (e.occurrence && e.occurrence !== read.occurrence) ||
         Math.abs(e.timeMs-read.timeMs)>4200) return;
-    if (Object.hasOwn(soundLabels,e.errorClass)) {
-      const {variants}=this.book.at(i);
-      if (['short_vowel','long_vowel','vowel_length'].includes(e.errorClass) &&
-          e.observed && variants.includes(e.observed)) return;
-      const detail=practiceDetail(e,variants);
-      this.emit({type:'pronunciation',rule:e.errorClass,detail,location:this.book.at(i).ref,timeMs:read.timeMs});
-    } else this.emit({type:'sound',location:this.book.at(i).ref,timeMs:e.timeMs});
+    const {variants,ref,arabic}=this.book.at(i);
+    const practice=Object.hasOwn(soundLabels,e.errorClass);
+    if ((!practice || ['short_vowel','long_vowel','vowel_length'].includes(e.errorClass)) &&
+        e.observed && variants.includes(e.observed)) return;
+    const detail=practiceDetail(e,variants) || soundLabels[e.errorClass];
+    this.emit({type:practice?'pronunciation':'sound',rule:e.errorClass,detail,arabic,
+      location:ref,timeMs:read.timeMs});
   }
 
   resetPart() {
@@ -499,7 +502,7 @@ export class WordVerifier {
         }
       }
     }
-    if (word.variants.some(v=>text.length>v.length && text.startsWith(v))) return;
+    if (reason!=='omitted' && word.variants.some(v=>text.length>v.length && text.startsWith(v))) return;
     this.notice = this.next;
     this.emit({type:'checker',state:'suspected',id:'local',due:true,reason:alternative?'similar':reason,alternative,errorClass:'wrong_word',
       location:word.ref,timeMs:this.clock});
@@ -528,7 +531,7 @@ export class WordVerifier {
     const occurrence = (this.recent.get(i)?.occurrence || 0)+1;
     this.recent.set(i,{occurrence,timeMs});
     if (this.recent.size>16) this.recent.delete(this.recent.keys().next().value);
-    if (this.notes.has(i)) this.note(i,this.notes.get(i));
+    if (this.notes.has(i)) for (const note of this.notes.get(i).values()) this.note(i,note);
     this.notes.delete(i);
     this.next = i+1;
   }
@@ -599,6 +602,19 @@ export class WordVerifier {
 
   drain(final=false) {
     const q=this.buffer;
+    // Die Positionsspur kann noch auf ein häufiges Einzelwort zeigen.
+    // Nur ein eindeutiges Anfangspaar mit vollständigem zweitem Lautbeleg.
+    if (this.free && !this.started && this.next==null && this.tryOpening && q.length===2 &&
+        q.every(w=>w.boundary && w.lowest>=.7 && w.text.length>=4) &&
+        (q[0].text+q[1].text).replace(/[aiuAIU]/g,'').length>=5 &&
+        this.evidence.sequence(q[0].text+q[1].text,q[0].startMs-320,q[1].timeMs+80)) {
+      const start=this.book.uniqueStart(q);
+      if (start!=null && this.book.at(start).base===start && this.book.at(start+1)?.base===start &&
+          q.every((w,j)=>this.book.at(start+j).variants.includes(w.text))) {
+        this.next=start;
+        this.here=start+1;
+      }
+    }
     if (this.next==null && this.entryStart!=null && q.length>=3 && q.length<=4 &&
         this.uniqueOpening(this.entryStart)) {
       this.next=this.entryStart;
@@ -675,14 +691,26 @@ export class WordVerifier {
       }
       // Der Decoder kann das erwartete Wort vor ein Stück des nächsten
       // setzen. Nur bei vollständigem akustischem Beleg des Folgeworts
-      // und zwei bestätigenden Wörtern weitergehen. Das erste bleibt offen.
+      // und zwei bestätigenden Wörtern weitergehen. Eine Auslassung setzt
+      // zusätzlich eine lückenlose Zeitfolge und einen passenden Prüfbefund voraus.
       if (prefix && q[0].boundary && text.length-prefix.length>=4 &&
-          this.fits(i+2,after) && this.fits(i+3,q[2]?.text) &&
           this.book.at(i+1)?.variants.some(v=>v.endsWith(text.slice(prefix.length)) &&
             this.evidence.isolated(v,q[0].startMs-80,timeMs))) {
-        this.issue('skipped_passage',true);
-        this.commit(i+1,timeMs);
-        q.shift(); continue;
+        const check=this.checks.get(i+1);
+        const gap=q[0].startMs-this.recent.get(i-1)?.timeMs;
+        const supported=gap>=0 && gap<=80 && !this.checks.has(i) &&
+          check?.state==='confirmed' && check.errorClass==='wrong_word' && check.confidence>=.9 &&
+          check.observed===text.slice(prefix.length) && Math.abs(check.timeMs-timeMs)<3000 &&
+          this.book.at(i+1).variants.includes(check.expected) && !check.expected.includes(prefix);
+        if (this.fits(i+2,after) && this.fits(i+3,q[2]?.text)) {
+          this.issue(supported?'omitted_word':'skipped_passage',!supported);
+          this.commit(i+1,timeMs);
+          q.shift(); continue;
+        }
+        if (!final && !this.fits(i,after) && (!after || this.fits(i+2,after))) {
+          this.wait('omitted');
+          break;
+        }
       }
       if (prefix && final && !after && unfinished(this.book.at(i+1),text.slice(prefix.length))) {
         this.commit(i,timeMs); q.shift(); continue;
@@ -709,7 +737,10 @@ export class WordVerifier {
       }
       // Das erwartete Wort im zweiten Anlauf, ohne Fehlerwertung.
       if (after && this.fits(i,after)) {
-        if (this.checks.get(i)?.errorClass==='added_word' && this.checks.get(i).state==='confirmed') this.issue('added_word');
+        const check=this.checks.get(i);
+        if (back==null && !unfinished(this.book.at(i),text) && check?.errorClass==='added_word' &&
+            check.state==='confirmed' && (!check.observed || check.observed===text) &&
+            (check.timeMs==null || Math.abs(check.timeMs-timeMs)<=4000)) this.issue('added_word');
         else {
           this.clear();
           if (back==null && !unfinished(this.book.at(i),text)) this.insertion={index:i,text,timeMs};
@@ -721,14 +752,20 @@ export class WordVerifier {
       if (this.fits(i+1,text) && (this.fits(i+2,after) || (final && back==null))) {
         this.issue('omitted_word'); continue;
       }
-      if (after && this.fits(i+1,after) && (this.fits(i+2,q[2]?.text) || final)) {
+      const check=this.checks.get(i);
+      const matchingCheck=check?.state==='confirmed' && check.errorClass==='wrong_word' &&
+        check.observed===text && (check.timeMs==null || Math.abs(check.timeMs-timeMs)<=4000);
+      const twoFollowing=this.fits(i+2,q[2]?.text);
+      if (after && this.fits(i+1,after) && (twoFollowing || final ||
+          (back==null && matchingCheck && check.confidence>=.9 &&
+            q[1].lowest>=.7 && !this.alternative(i,q[0])))) {
         // Eine einzige schwach erkannte Konsonantenverwechslung
         // ohne zweite Bestätigung ist kein gesicherter Wortfehler.
-        const unconfirmed = this.checks.get(i)?.state !== 'confirmed';
+        const unconfirmed = check?.state !== 'confirmed';
         const weak = unconfirmed && ((q[0].lowest < .5 &&
           this.book.at(i).variants.some(v=>v.length===text.length && [...v].filter((p,j)=>p!==text[j]).length===1)) ||
           doubledOnly(this.book.at(i),text));
-        this.issue('wrong_word',weak || unfinished(this.book.at(i),text),this.fits(i+2,q[2]?.text));
+        this.issue('wrong_word',weak || unfinished(this.book.at(i),text),twoFollowing || matchingCheck);
         q.shift(); continue;
       }
       // Mehrere wiederholte Wörter nach einem abgebrochenen Versuch.

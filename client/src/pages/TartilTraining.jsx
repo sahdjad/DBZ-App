@@ -1,9 +1,9 @@
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useRef, useMemo } from 'react';
 import { Mic, Award, Play, Square } from 'lucide-react';
 import { Button } from '../components/ui.jsx';
 import { api } from '../lib/api.js';
-import { progress, trainingRound, nextPractice } from '../lib/recitation/training.js';
-import { reviewAyat } from '../lib/recitation/review.js';
+import { progress, trainingRound, practicePlan, intervals } from '../lib/recitation/training.js';
+import { reviewAyat, isCleanReview } from '../lib/recitation/review.js';
 import { soundLabels } from '../lib/asr/liveModel.js';
 
 export default function TartilTraining({index,owner,surahName,begin,clips,setClips,previous}) {
@@ -28,7 +28,7 @@ export default function TartilTraining({index,owner,surahName,begin,clips,setCli
   },[]);
   const stats=progress(list || []);
   const rows=reviewAyat(list || [],index);
-  const suggestion=nextPractice(rows,index);
+  const plan=useMemo(()=>practicePlan(list || [],index),[list,index]);
   const available=[...new Set(rows.map(r=>r.surah))];
   const options=weak ? available : Array.from({length:114},(_,i)=>i+1);
   const selected=options.includes(surah)?surah:options[0];
@@ -59,13 +59,7 @@ export default function TartilTraining({index,owner,surahName,begin,clips,setCli
         <p className="text-caption text-sage-muted">Aus bis zu 200 gespeicherten Übungen mit erkannten Wörtern. Das Ziel gilt auf diesem Gerät.</p>
       </> : <p role="status">{error?'Verlauf nicht erreichbar. Zufallsübungen bleiben verfügbar.':'Verlauf wird geladen …'}</p>}
     </section>
-    {suggestion && <section className="pb-4 border-b border-line">
-      <h3 className="font-semibold">Heute wiederholen</h3>
-      <p className="mt-1 mb-3 text-subhead text-sage">{surahName(suggestion.round.surah)} · Ayah {suggestion.round.ayah} · Wort {suggestion.word}<br/>
-        Abweichung in {suggestion.count} Übungen. Lies die Ayah einmal auswendig und ohne Hilfe.</p>
-      <Button variant="outline" className="w-full" disabled={!begin} onClick={()=>begin({...suggestion.round,
-        label:surahName(suggestion.round.surah)+' · '+suggestion.round.ayah})}>Ayah üben</Button>
-    </section>}
+    {list && <PracticePlan plan={plan} begin={begin} surahName={surahName}/>}
     <h3 className="text-body font-semibold">Selbsttest</h3>
     <div className="flex gap-2 rounded-xl bg-elevated p-1">
       {['Zufall','Wiederholen'].map((name,i)=><button type="button" className={'flex-1 rounded-lg min-h-11 text-subhead '+(weak===!!i?'bg-mint text-onaccent font-semibold':'text-sage')} aria-pressed={weak===!!i} key={name} onClick={()=>setWeak(!!i)}>{name}</button>)}
@@ -88,6 +82,61 @@ export default function TartilTraining({index,owner,surahName,begin,clips,setCli
       <span>Stellen nachhören<span className="block text-caption text-sage-muted">Nur für diese Runde. Bis zu acht kurze Ausschnitte bleiben bis zum Schließen der Auswertung im Arbeitsspeicher.</span></span>
     </label>
     <Button className="w-full" disabled={!selected || !begin} onClick={start}><Mic size={17}/>Runde starten</Button>
+  </div>;
+}
+
+const prompts={
+  wrong_word:'Achte besonders auf die Wortwahl.',
+  omitted_word:'Verbinde die Wörter vor und nach der Lücke langsam.',
+  added_word:'Übe den Übergang ohne zusätzliches Wort.',
+  skipped_passage:'Lies den Abschnitt einmal langsam, dann auswendig.',
+  missed:'Wiederhole den Vers ohne Hilfe.',
+};
+function PracticePlan({plan,begin,surahName}) {
+  const {due,later,clean,previous,done}=plan;
+  const tasks=due.slice(0,3);
+  const title=r=>surahName(r.surah)+' · Ayah '+r.ayah;
+  const rounds=tasks.map(({round})=>({...round,label:title(round)}));
+  const next=later[0];
+  return <section className="pb-4 border-b border-line space-y-3">
+    <h3 className="font-semibold text-body">Dein Lernplan</h3>
+    {tasks.length>0 && <>
+      <div className="divide-y divide-line">
+        {tasks.map(({key,word,count,kind,round},i)=><button type="button" className="block text-left w-full py-3 first:pt-0" key={key}
+          disabled={!begin} onClick={()=>begin(rounds[i])}>
+          <span className="flex items-center justify-between gap-2 font-semibold text-subhead">
+            {title(round)}<span className="font-medium text-mint-light">Üben ›</span>
+          </span>
+          <span className="block text-footnote text-sage mt-1">{round.stage
+            ? 'Wiederholung '+round.stage+' von '+intervals.length+' · Auswendig ohne Hilfe'
+            : 'Wort '+word+' · Abweichung in '+count+' Übungen. '+prompts[kind]}</span>
+        </button>)}
+      </div>
+      <Button className="w-full" disabled={!begin} onClick={()=>begin({...rounds[0],queue:rounds.slice(1)})}>
+        <Mic size={17}/>{tasks.length===1?'Ayah üben':'Selbsttest starten · '+tasks.length+' Ayat'}
+      </Button>
+      {due.length>tasks.length && <p className="text-caption text-sage">Weitere fällige Ayat nach dieser Runde · {due.length-tasks.length}</p>}
+    </>}
+    {next && <p className="text-footnote text-sage">Als Nächstes {next.days===1?'morgen':'in '+next.days+' Tagen'} · {title(next.round)}</p>}
+    {!tasks.length && !next && <p className="text-footnote text-sage">{done?'Deine geplanten Wiederholungen sind abgeschlossen.':'Sobald dasselbe Wort in zwei Übungen auffällt, bekommst du hier eine passende Übung.'}</p>}
+    <details className="text-footnote text-sage">
+      <summary className="cursor-pointer min-h-11 py-3">{clean} {clean===1?'Versübung':'Versübungen'} ohne Hilfe · letzte 7 Tage</summary>
+      <p>Vorwoche · {previous} erfolgreiche Versübungen. Abgeschlossene Lernfolgen · {done}.</p>
+      <p className="mt-2">Es zählen vollständige Einzelversübungen aus dem Gedächtnis ohne Hinweise oder offene Stellen. Nach einer erfolgreichen Übung folgen Kontrollen nach 1, 3 und 7 Tagen. Bei einer erneuten Abweichung beginnt die Folge von vorn.</p>
+    </details>
+  </section>;
+}
+
+export function NextPractice({tracker,begin,onTraining,saving}) {
+  const {queue,stage}=tracker.scope;
+  const [next,...rest]=queue || [];
+  const summary=tracker.summary();
+  const clean=isCleanReview(summary,tracker.index);
+  return <div className="space-y-2">
+    {stage!=null && <p className="text-footnote text-sage">{!clean?'Für den nächsten Schritt übe die Ayah noch einmal auswendig ohne Hilfe.':
+      stage===intervals.length?'Lernfolge abgeschlossen.':stage===0?'Nächste Wiederholung morgen.':'Nächste Wiederholung in '+intervals[stage]+' Tagen.'}</p>}
+    {next && <Button className="w-full" onClick={()=>begin({...next,queue:rest})}>Weiter · {next.label}</Button>}
+    <Button variant={next?'ghost':undefined} className="w-full" disabled={saving} onClick={onTraining}>{stage!=null?'Zum Lernplan':'Nächste Runde'}</Button>
   </div>;
 }
 
@@ -134,16 +183,17 @@ export function SoundReview({tracker,clips}) {
       setPlaying(null);
     }
   };
-  const entries = [...new Set([...tracker.pronunciation.keys(),...(clips?.clips.keys() || [])])];
+  const entries = [...new Set([...tracker.soundDetails.keys(),...tracker.pronunciation.keys(),...(clips?.clips.keys() || [])])].sort((a,b)=>a-b);
   if (!entries.length) return null;
   return <section className="space-y-2 text-subhead">
     <h3 className="font-semibold">Stellen prüfen</h3>
-    {tracker.pronunciation.size>0 && <p className="text-footnote text-sage">Experimentelle Lauthinweise zum Nachprüfen. Sie zählen nicht als Wortfehler.</p>}
+    {tracker.soundDetails.size>0 && <p className="text-footnote text-sage">Experimentelle Lauthinweise zum Nachprüfen. Sie zählen nicht als Wortfehler.</p>}
     {error && <p role="alert">Wiedergabe fehlgeschlagen. Bitte erneut versuchen.</p>}
     {entries.map(g=><div key={g} className="flex items-center justify-between gap-2">
       <div>
       <span className="font-medium">{tracker.index.verseKey(g)} · Wort {tracker.index.pos[g]}</span>
-      {tracker.pronunciation.has(g) && <p className="text-footnote text-sage">{tracker.soundDetails.get(g) || soundLabels[tracker.pronunciation.get(g)]}</p>}
+      {tracker.soundWords.has(g) && <bdi lang="ar" dir="rtl" className="block text-2xl leading-loose">{tracker.soundWords.get(g)}</bdi>}
+      {(tracker.soundDetails.has(g) || tracker.pronunciation.has(g)) && <p className="text-footnote text-sage whitespace-pre-line">{tracker.soundDetails.get(g) || soundLabels[tracker.pronunciation.get(g)]}</p>}
       </div>
       {clips?.clips.has(g) && <button className="inline-flex items-center gap-2 min-h-11 text-mint-light font-medium shrink-0" onClick={()=>play(g)}>
         {playing===g ? <><Square size={16}/>Stopp</> : <><Play size={16}/>Nachhören · {Math.ceil(clips.clips.get(g).length/16000)} s</>}

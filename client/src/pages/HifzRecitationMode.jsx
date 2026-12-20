@@ -1,4 +1,4 @@
-import TartilTraining, { SoundReview } from './TartilTraining.jsx';
+import TartilTraining, { SoundReview, NextPractice } from './TartilTraining.jsx';
 import { ClipBuffer } from '../lib/recitation/clips.js';
 import TajweedPractice from './TajweedPractice.jsx';
 import SimilarAyat from './SimilarAyat.jsx';
@@ -88,6 +88,10 @@ export default function HifzRecitationMode({ surahs, initialSpeech }) {
   const filterKey='tartil-filter-'+user.id;
   const [filtered,setFiltered]=useState(()=>{
     try { return localStorage.getItem(filterKey)==='1'; } catch { return false; }
+  });
+  const coachKey='tartil-sound-'+user.id;
+  const [coach,setCoach]=useState(()=>{
+    try { return localStorage.getItem(coachKey)==='1'; } catch { return false; }
   });
   const [clips,setClips] = useState(false);
   const [previous,setPrevious] = useState(null);
@@ -266,7 +270,7 @@ export default function HifzRecitationMode({ surahs, initialSpeech }) {
     if (clips) speech.clipBuffer=new ClipBuffer();
     setClips(false);
     speech.filtered = filtered;
-    speech.practice = !!scope.test;
+    speech.practice = !!scope.test || coach;
     if (scope.test) setPrevious(scope);
     if (scope.test || scope.reviewWords) setDisplay('hidden');
     const tr = new LiveTracker(index, { scope, reading: !scope.test && !scope.reviewWords && readingNow });
@@ -442,10 +446,10 @@ export default function HifzRecitationMode({ surahs, initialSpeech }) {
   const issue = active ? [...tracker.issues.values()].reverse().find(x => nearby(x.g)) : null;
   const checking = active && tracker.checking;
   const different = checking?.reason === 'different';
-  const retryLine = different || checking?.reason === 'mismatch';
+  const retryLine = different || checking?.reason === 'mismatch' || checking?.reason === 'omitted';
   const review = checking?.g ?? issue?.g ?? (active ? [...tracker.approximate].reverse().find(nearby) : null);
-  const retry = different ? 'Anderes Wort · wiederholen' : retryLine ? 'Wort prüfen · noch einmal' : checking?.reason === 'ending' ? 'Wortende wiederholen'
-    : checking?.reason === 'omitted' ? 'Wort fehlt?' : 'Noch einmal';
+  const retry = checking?.reason === 'omitted' ? 'Wort fehlt?' : different ? 'Anderes Wort · wiederholen' : retryLine ? 'Wort prüfen · noch einmal' : checking?.reason === 'ending' ? 'Wortende wiederholen'
+    : 'Noch einmal';
   const reviewLabel = checking ? retry : issue ? issueLabels[issue.kind]
     : tracker?.soundHints.has(review) ? 'Laut prüfen' : 'Unsicher';
   let status;
@@ -544,7 +548,18 @@ export default function HifzRecitationMode({ surahs, initialSpeech }) {
           {ready ? 'Bereit · Deine Stimme bleibt auf dem Gerät' : preparing ? (progress?.total && !progress.phase ? 'Modell laden · ' + Math.round(100 * progress.loaded / progress.total) + ' %' : 'Tippen und loslesen') : consent && supported &&
             <button className="inline-flex items-center gap-2 min-h-11 font-medium" onClick={prepare}><Download size={16} />{prepFailed ? 'Laden fehlgeschlagen · Erneut versuchen' : 'Sprachmodell vorladen · ca. 50 MB'}</button>}
         </div>
-        <label className="flex items-center justify-center gap-2 min-h-11 mb-2 text-subhead text-sage">
+        <details className="mb-3 text-subhead text-sage">
+          <summary className="cursor-pointer min-h-11 py-3 text-center">Mikrofon und Aussprache{filtered || coach?' · angepasst':''}</summary>
+          <label className="flex items-center gap-3 min-h-11">
+            <input type="checkbox" className="h-5 w-5" checked={coach} onChange={e=>{
+              const on=e.target.checked;
+              setCoach(on);
+              try {localStorage.setItem(coachKey,on?'1':'0');} catch { /* nur bis zum Schließen */ }
+            }}/>
+            Aussprachehinweise beim freien und gezielten Üben
+          </label>
+          <p className="text-caption ml-8 mb-2">Experimentelle Hinweise zu Vokalen und Tadschwīd nach der Übung. Im Selbsttest automatisch aktiv, wenn das Lautmodell verfügbar ist.</p>
+        <label className="flex items-center gap-3 min-h-11 mb-2 text-subhead text-sage">
           <input type="checkbox" className="h-5 w-5" checked={filtered} onChange={e=>{
             const on=e.target.checked;
             setFiltered(on);
@@ -553,10 +568,11 @@ export default function HifzRecitationMode({ surahs, initialSpeech }) {
           Mikrofonfilter für laute Räume
         </label>
         {filtered && <p className="text-center text-caption mb-3 text-sage">Dämpft tiefes Rumpeln. Der Echofilter hängt vom Gerät ab. Bei fehlenden Lauten ausschalten.</p>}
+        </details>
         {ready && speech.hasVerifier === false && <p className="text-center text-caption text-sage-muted mb-3">Wortvergleich aktiv · Zusätzliche Lautprüfung derzeit nicht verfügbar</p>}
         <div className="rounded-3xl border border-line/70 bg-card px-4 divide-y divide-line/70">
           {[
-            [Award, 'Training', 'Tagesziel, Selbsttest und Lauthinweise', () => setSheet('training')],
+            [Award, 'Training', 'Lernplan, Selbsttest und Fortschritt', () => setSheet('training')],
             [Target, 'Gezielt üben', 'Sure, Ayat, Seiten oder Juzʾ wählen', () => setRangeSheet(true)],
             [BookOpenText, 'Mutaschābihāt', 'Ähnliche Ayat · Juzʾ 29 und 30', () => setSheet('similar')],
             [Mic, 'Seite ' + page + ' üben', 'Direkt ab dem ersten Wort', startPage],
@@ -665,8 +681,8 @@ export default function HifzRecitationMode({ surahs, initialSpeech }) {
             <SummaryStats counts={tracker.counts()} summary={tracker.summary()} meta={metaRef.current} surahName={surahName} />
             <WordComparison tracker={tracker} />
             <SoundReview tracker={tracker} clips={speech.clipBuffer} />
-            {tracker.scope.test && speech.hasVerifier === false && <p className="text-footnote text-sage">Zusätzliche Lautprüfung war nicht verfügbar.</p>}
-            {tracker.scope.test && <Button className="w-full" onClick={()=>{closeSession(); setOpen(false); setSheet('training');}}>Nächste Runde</Button>}
+            {speech.practice && speech.hasVerifier === false && <p className="text-footnote text-sage">Zusätzliche Lautprüfung war nicht verfügbar.</p>}
+            {tracker.scope.test && <NextPractice tracker={tracker} saving={saveState==='saving'} begin={begin} onTraining={()=>{closeSession(); setOpen(false); setSheet('training');}}/>}
             <ReviewActions list={[tracker.summary()]} index={index} surahName={surahName} onReview={begin} summary />
             {tracker.current != null && <TajweedPractice key={index.verseKey(tracker.current)}
               index={index} surah={index.surah[tracker.current]} ayah={index.ayah[tracker.current]} />}
@@ -682,7 +698,7 @@ export default function HifzRecitationMode({ surahs, initialSpeech }) {
               </>}
               <p className="mt-1 text-sage-muted">Diese Messwerte bleiben auf deinem Gerät.</p>
             </details>}
-            <p className="text-caption text-sage-muted">Übungshilfe der Spracherkennung – keine Bewertung von Aussprache oder Tadschwid. Deine Lehrkraft sieht diese Übersicht.</p>
+            <p className="text-caption text-sage-muted">Deine Lehrkraft sieht die Übungsstatistik. Aussprachehinweise und Wortvergleich bleiben auf deinem Gerät.</p>
             <div className="flex flex-wrap gap-2">
               <Button variant={tracker.issues.size || tracker.approximate.size ? 'outline' : undefined} onClick={() => begin(tracker.scope)}><Mic size={16} /> Neue Übung</Button>
               <Button variant="outline" onClick={closeSession}>Schließen</Button>
