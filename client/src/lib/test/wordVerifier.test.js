@@ -761,3 +761,114 @@ test('Rücksprung in den gerade gelesenen vorherigen Vers bleibt ohne Fehler und
   assert.equal(tr.counts().memory,12);
   assert.deepEqual(tr.summary().wordIssues,[]);
 });
+
+test('2:136 – identisches Wortpaar erst durch die Fortsetzung als Auslassung oder Wiederholung werten',()=>{
+  for (const [missing,earlier] of [[6,4],[18,15]]) {
+    for (const repeat of [true,false]) {
+      const {tr,read,v}=setup(136);
+      read(136,1,missing-1);
+      const start=repeat?earlier:missing+1;
+      read(136,start,start+1);
+      assert.equal(tr.current,at(136,missing-1));
+      assert.equal(tr.issues.size,0);
+      read(136,start+2,missing+4);
+      v.finish();
+      assert.equal(tr.current,at(136,missing+4));
+      assert.deepEqual(tr.summary().wordIssues,repeat?[]:[{word:'2:136:'+missing,kind:'omitted_word'}]);
+      assert.equal(tr.counts().memory,missing+4-Number(!repeat));
+    }
+  }
+});
+
+test('2:102 und 2:120 – wiederkehrende Wörter nach zwei oder drei Auslassungen behalten ihre Position',()=>{
+  for(const [a,i] of [[102,8],[102,15],[120,24]]) {
+    for (const count of [2,3]) {
+      const {tr,read,v}=setup(a);
+      read(a,1,i-1);
+      read(a,i+count,i+count+3);
+      v.finish();
+      assert.deepEqual(tr.summary().wordIssues,Array.from({length:count},(_,j)=>({
+        word:'2:'+a+':'+(i+j),kind:'omitted_word',
+      })));
+      assert.equal(tr.current,at(a,i+count+3));
+    }
+  }
+});
+
+function prove(v,text,start=v.clock) {
+  for (const [n,p] of [...text].entries()) v.evidence.peaks.push({p,ms:start+n*40});
+}
+
+test('2:120 – zusammenhängende Wörter trennen, ohne das richtige Wort davor rot zu markieren',()=>{
+  for (const i of [9,11]) {
+    const {v,tr,read,say}=setup(120);
+    const first=phones(120,i);
+    const wrong=phones(102,10);
+    read(120,1,i-1);
+    prove(v,first+wrong);
+    say((i===9?first.slice(0,-1):first)+wrong);
+    assert.equal(tr.current,at(120,i));
+    assert.equal(tr.checking?.g,at(120,i+1));
+    read(120,i+2,i+3);
+    v.finish();
+    assert.deepEqual(tr.summary().wordIssues,[{word:'2:120:'+(i+1),kind:'wrong_word'}]);
+  }
+});
+
+test('Verschmolzene kurze Wörter brauchen beide Lautbelege in der richtigen Reihenfolge',()=>{
+  const first=phones(120,11);
+  const wrong=phones(102,10);
+  for (const evidence of [first,wrong,wrong+first]) {
+    const {v,tr,read,say}=setup(120);
+    read(120,1,10);
+    prove(v,evidence);
+    say(first+wrong);
+    assert.equal(tr.current,at(120,10));
+  }
+});
+
+test('Nach einer Atempause und Selbstkorrektur bleibt kein später Zusatzwortfehler',()=>{
+  const {v,tr,read,say}=setup(102);
+  read(102,1,11);
+  const observed='ظAلiمIن';
+  say(observed,false);
+  const timeMs=v.clock;
+  v.signal={pauseMs:400,complete:()=>true};
+  v.pause();
+  read(102,12,12);
+  v.events([{type:'checker',state:'confirmed',location:id(102,12),timeMs,observed,errorClass:'added_word'}]);
+  read(102,13,14);
+  assert.equal(tr.issues.size,0);
+  assert.equal(tr.counts().memory,14);
+});
+
+test('2:102 – Korrektur mit verdoppeltem Laut braucht unabhängigen Beleg und den nächsten Treffer',()=>{
+  const {v,tr,read,say}=setup(102);
+  read(102,1,11);
+  say('ظAلiمIن');
+  const actual=phones(102,12);
+  prove(v,actual);
+  say(actual.replace('ي','يي'));
+  assert.equal(tr.current,at(102,11));
+  read(102,13,13);
+  assert.equal(tr.issues.size,0);
+  assert.equal(tr.counts().memory,13);
+  assert.equal(tr.checking,undefined);
+});
+
+test('2:102 – ein Lautrest neben Sulaymān darf nur belegte Auslassungen markieren',()=>{
+  for(const both of [true,false]){
+    const {v,tr,read,say}=setup(102);
+    read(102,1,7);
+    const expected=(both?phones(102,8):'')+phones(102,9);
+    const spoken='وa'+phones(102,10);
+    prove(v,spoken);
+    say(spoken);
+    v.events([{type:'checker',state:'suspected',location:id(102,both?8:9),timeMs:v.clock,
+      confidence:.86,errorClass:'omitted_word',expected}]);
+    read(102,11,12);
+    assert.deepEqual(tr.summary().wordIssues,(both?[8,9]:[9]).map(n=>({word:'2:102:'+n,kind:'omitted_word'})));
+    assert.deepEqual(tr.summary().approximateWords,both?[]:['2:102:8']);
+    assert.equal(tr.current,at(102,12));
+  }
+});

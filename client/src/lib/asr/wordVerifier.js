@@ -387,6 +387,15 @@ export class WordVerifier {
   // Kontext ergänzen. Auch beim Stoppen oder Wiederanlauf nie nachtragen.
   incomplete() {
     if (!this.signal || !this.part || this.signal.complete(this.finalPhone,this.evidence)) return false;
+    // Ein abgebrochener zweiter Versuch darf das vollständig belegte
+    // Wort davor nicht mit löschen. Keinen Teil des Rests mitzählen.
+    if (this.next!=null && !this.buffer.length && this.signal.pauseMs>=320 &&
+        this.verifiedPrefix(this.next,{text:this.part,startMs:this.startMs,timeMs:Math.min(this.clock,this.signal.lastVoice),
+          lowest:this.lowest,clearPhones:this.clearPhones})) {
+      this.commit(this.next,this.clock);
+      this.resetPart();
+      return true;
+    }
     if (this.next != null && this.fits(this.next,this.part)) {
       // Bei einer Pause kann der frühe Ausgang noch einen Block hinterher sein.
       // Nur bis zum nächsten Laut und innerhalb der ursprünglichen Sprachzeit prüfen.
@@ -421,6 +430,45 @@ export class WordVerifier {
     return this.book.at(i)?.variants.flatMap(v => [v,v.replace(/[aiu]$/,'')])
         .find(v => v.length >= 6 && text.startsWith(v) && this.fits(i,v) &&
           this.different(i+1,text.slice(v.length),lowest,clearPhones.slice(v.length)));
+  }
+
+  // Bei verschmolzenen Wörtern kann der erste Teil kurz sein oder dem
+  // Hauptdecoder genau der Schlusskonsonant fehlen. Die zweite Spur muss
+  // das ganze Sollwort und den Beginn des fremden Worts getrennt belegen.
+  verifiedPrefix(i,{text,startMs,timeMs,lowest,clearPhones}) {
+    if (!this.started || text.length<9 || !this.book.at(i)) return null;
+    for (const v of this.book.at(i).variants) {
+      if (v.length<4) continue;
+      const n=text.startsWith(v) ? v.length : v.length-1;
+      if (n<v.length && (n<6 || !text.startsWith(v.slice(0,n)) || /[aiuAIU]$/.test(v))) continue;
+      const rest=text.slice(n);
+      // Drei Laute des Rests müssen unabhängig bestätigt sein (unten).
+      const reliable=rest.slice(0,3)+clearPhones.slice(n+3);
+      if (!this.different(i+1,rest,lowest,reliable)) continue;
+      for (const peak of this.evidence.peaks) {
+        if (peak.ms<startMs || peak.ms>=timeMs || peak.p!==v.at(-1)) continue;
+        if (this.evidence.sequence(v,startMs-120,peak.ms) &&
+            this.evidence.sequence(rest.slice(0,3),peak.ms+1,timeMs)) return n;
+      }
+    }
+    return null;
+  }
+
+  // Ein zweiter Versuch kann vom Decoder mit einem doppelten Konsonanten
+  // oder einem Teil des Nachbarworts geliefert werden. Nur mit vollständigem
+  // unabhängigem Lautbeleg und passender Fortsetzung korrigieren.
+  retryWord(i,item,following) {
+    const check=this.checks.get(i);
+    if (!item?.boundary || this.fits(i,item.text) || !this.fits(i+1,following?.text) ||
+        (check?.state==='confirmed' && !(check.errorClass==='added_word' && this.buffer[0].paused))) return false;
+    const {text,startMs,timeMs}=item;
+    const word=this.book.at(i);
+    return word.variants.some(v=>{
+      if (v.length<4 || !this.evidence.sequence(v,startMs-160,timeMs+40)) return false;
+      if (text.length===v.length+1 && text.startsWith(v) && following.text.startsWith(text.at(-1))) return true;
+      if (text.length===v.length-1 && v.endsWith(text) && this.buffer[0].text.endsWith(v[0])) return true;
+      return doubledOnly({variants:[v]},text);
+    });
   }
 
   // Während der freien Suche steht noch kein Sollwort fest. Die zweite
@@ -501,7 +549,8 @@ export class WordVerifier {
 
   closeWord(boundary=false) {
     if (!this.part) return;
-    this.buffer.push({boundary,text:this.part,timeMs:this.clock,lowest:this.lowest,clearPhones:this.clearPhones,startMs:this.startMs});
+    const paused=!boundary && this.signal?.pauseMs>=320;
+    this.buffer.push({boundary,paused,text:this.part,timeMs:this.clock,lowest:this.lowest,clearPhones:this.clearPhones,startMs:this.startMs});
     this.resetPart();
     if (!this.started && this.searchBreak!=null) this.foldRestart();
     if (this.buffer.length > (this.options?.length>1 ? 64 : MAX_WAITING)) {
@@ -705,6 +754,77 @@ export class WordVerifier {
     return single;
   }
 
+  // Bei wiederholten Wendungen kann dieselbe Lautfolge einen Rücksprung
+  // oder eine Lücke bedeuten (z.B. وَمَا أُنزِلَ in 2:136). Erst entscheiden,
+  // wenn die Fortsetzung nur noch zu einer Stelle in dieser Ayah passt.
+  repeatedGap(i,final) {
+    const q=this.buffer.slice(0,5);
+    const base=this.book.at(i).base;
+    const fits=start=>this.book.at(start+q.length-1)?.base===base &&
+      q.every((w,j)=>this.fits(start+j,w.text));
+    const forward=[1,2,3].filter(d=>{
+      if (fits(i+d)) return true;
+      // An der unterscheidenden Stelle fehlt gelegentlich der Anlaut.
+      // Ohne denselben Auslassungshinweis und zweiten Lautbeleg abwarten.
+      const check=this.checks.get(i);
+      return d===1 && q.length===3 && check?.errorClass==='omitted_word' &&
+        this.book.at(i).variants.includes(check.expected) && this.book.at(i+3)?.base===base &&
+        this.fits(i+1,q[0].text) && this.fits(i+2,q[1].text) && this.recovered(i+3,q[2]);
+    });
+    if (!forward.length) return 0;
+    for (let at=i-1;at>=base;at--) {
+      if (fits(at)) return !final && q.length<5 ? null : 0;
+    }
+    if (forward.length!==1 || q.length<3) return final ? 0 : null;
+    // Eine begonnene Selbstkorrektur hat Vorrang.
+    if (this.fits(i,q[1].text) && this.fits(i+1,q[2].text)) return 0;
+    return q.every(w=>w.boundary && w.lowest>=.6) ? forward[0] : 0;
+  }
+
+  weakStart(item,v) {
+    const n=item.text.length-v.length;
+    return v.length>=4 && n>=1 && n<=2 && item.text.endsWith(v) &&
+      !item.clearPhones.slice(0,n).replace(/[aiu ]/g,'') && this.evidence.sequence(v,item.startMs-80,item.timeMs+40);
+  }
+
+  // Bei einer verschluckten Grenze kann am ersten Wort nach der Lücke
+  // ein Lautrest hängen. Nur die vom Prüfer benannten Wörter markieren.
+  // Das vollständige Zielwort braucht eine unabhängige Lautfolge und
+  // zwei passende Folgewörter innerhalb derselben Ayah.
+  gapWithFragment(i) {
+    const [item,second,third]=this.buffer;
+    if (!this.started || !third || this.fits(i,second.text) || !item.boundary || !second.boundary ||
+        !third.boundary || second.lowest<.6 || third.lowest<.6) return false;
+    // Bei einem unklaren Anlaut vor einem vollständig belegten Wort
+    // bleibt die Lücke davor unsicher. Keine rote Markierung ohne Beleg.
+    if (item.lowest<.55 && this.book.at(i+3)?.base===this.book.at(i).base &&
+        this.fits(i+2,second.text) && this.fits(i+3,third.text) &&
+        this.book.at(i+1).variants.some(v=>this.weakStart(item,v))) {
+      this.issue('skipped_passage',true);
+      this.commit(i+1,item.timeMs);
+      this.buffer.shift();
+      return true;
+    }
+    const target=this.book.at(i+2);
+    if (!target || this.book.at(i+4)?.base!==this.book.at(i).base ||
+        !this.fits(i+3,second.text) || !this.fits(i+4,third.text)) return false;
+    const first=this.checks.get(i);
+    const next=this.checks.get(i+1);
+    const recent=check=>check?.errorClass==='omitted_word' && check.confidence>=.75 &&
+      Math.abs(check.timeMs-item.timeMs)<=2000;
+    const both=recent(first) && !!first.expected && this.split(i,first.expected);
+    if (!both && !(recent(next) && this.book.at(i+1).variants.includes(next.expected))) return false;
+    const exact=target.variants.some(v=>v.length>=5 && item.text.endsWith(v) &&
+      item.text.length>v.length && item.text.length<=v.length+4 &&
+      this.evidence.sequence(v,item.startMs-80,item.timeMs+40));
+    if (!exact) return false;
+    this.issue('omitted_word',!both);
+    this.issue('omitted_word');
+    this.commit(i+2,item.timeMs);
+    this.buffer.shift();
+    return true;
+  }
+
   uniqueOpening(start) {
     const words = [];
     for (const w of this.buffer.slice(0,4)) {
@@ -829,11 +949,12 @@ export class WordVerifier {
       }
       // Ohne Trennzeichen kann ein richtig gelesenes langes Wort mit
       // einem fremden Wort verschmelzen. Nur vollständige Präfixe abtrennen.
-      const joined = this.joinedPrefix(i,text,q[0].lowest,q[0].clearPhones);
+      const joined = this.joinedPrefix(i,text,q[0].lowest,q[0].clearPhones)?.length ||
+        this.verifiedPrefix(i,q[0]);
       if (joined) {
         this.commit(i,timeMs);
-        q[0].text = text.slice(joined.length);
-        q[0].clearPhones = q[0].clearPhones.slice(joined.length);
+        q[0].text = text.slice(joined);
+        q[0].clearPhones = q[0].clearPhones.slice(joined);
         continue;
       }
       // An einer verschluckten Grenze kann nach dem vollständigen Wort
@@ -870,6 +991,25 @@ export class WordVerifier {
       if (prefix && final && !after && unfinished(this.book.at(i+1),text.slice(prefix.length))) {
         this.commit(i,timeMs); q.shift(); continue;
       }
+      if (this.gapWithFragment(i)) continue;
+      // Auf beiden Seiten einer Auslassung kann der erste Laut des fehlenden
+      // Worts stehen bleiben. Die Nachbarn müssen separat hörbar sein.
+      if (q[2]?.boundary && this.fits(i+3,q[2].text) && this.book.at(i+3)?.base===this.book.at(i).base &&
+          q[0].boundary && q[1].boundary && after.length>=4 && text.at(-1)===after[0]) {
+        const gap=this.checks.get(i+1);
+        const first=text.slice(0,-1);
+        if (gap?.errorClass==='omitted_word' && gap.confidence>=.75 && gap.expected?.startsWith(after[0]) &&
+            this.book.at(i+1).variants.includes(gap.expected) && Math.abs(gap.timeMs-q[1].timeMs)<2000 &&
+            this.book.at(i).variants.includes(first) && this.evidence.sequence(first,q[0].startMs-120,timeMs) &&
+            this.book.at(i+2).variants.some(v=>v.slice(1)===after.slice(1) &&
+              this.evidence.sequence(v,q[1].startMs-80,q[1].timeMs+40))) {
+          this.commit(i,timeMs);
+          this.issue('omitted_word');
+          this.commit(i+2,q[1].timeMs);
+          q.splice(0,2);
+          continue;
+        }
+      }
       // Eine vom Decoder versehentlich geteilte Lautfolge wieder verbinden.
       if (after && this.fits(i,text+after)) {
         this.commit(i,q[1].timeMs); q.splice(0,2); continue;
@@ -895,6 +1035,14 @@ export class WordVerifier {
         }
       }
       const back=this.rewind(text,after);
+      if (back!=null && this.started && this.book.at(back).base===this.book.at(i).base) {
+        const gap=this.repeatedGap(i,final);
+        if (gap==null) break;
+        if (gap) {
+          for (let j=0;j<gap;j++) this.issue('omitted_word');
+          continue;
+        }
+      }
       if (back!=null && (this.fits(back+1,after) || (!this.fits(i+1,text) && back===i-1))) {
         this.commit(back,timeMs); q.shift(); continue;
       }
@@ -910,10 +1058,28 @@ export class WordVerifier {
           continue;
         }
       }
+      if (this.retryWord(i,q[1],q[2])) {
+        this.commit(i,q[1].timeMs);
+        q.splice(0,2);
+        continue;
+      }
+      // Nach einem Neuansatz ist nur die Endung sicher zugeordnet.
+      // Kein richtiges Wort verbuchen und keinen dauerhaften Fehler raten.
+      if (q[0].paused && q[1]?.boundary && this.fits(i+1,q[2]?.text) &&
+          this.book.at(i).variants.some(v=>this.weakStart(q[1],v))) {
+        this.issue('wrong_word',true);
+        q.splice(0,2);
+        continue;
+      }
       // Das erwartete Wort im zweiten Anlauf, ohne Fehlerwertung.
       if (after && this.fits(i,after)) {
         const check=this.checks.get(i);
-        if (back==null && !unfinished(this.book.at(i),text) && check?.errorClass==='added_word' &&
+        // Ein neuer Anlauf nach einer hörbaren Pause korrigiert die
+        // offene Stelle. Keine spätere Zusatzwortmeldung dafür übernehmen.
+        if (q[0].paused) {
+          this.clear();
+          this.insertion=null;
+        } else if (back==null && !unfinished(this.book.at(i),text) && check?.errorClass==='added_word' &&
             check.state==='confirmed' && (!check.observed || check.observed===text) &&
             (check.timeMs==null || Math.abs(check.timeMs-timeMs)<=4000)) this.issue('added_word');
         else {
@@ -928,8 +1094,29 @@ export class WordVerifier {
         this.issue('omitted_word'); continue;
       }
       const check=this.checks.get(i);
+      // Ein sehr kurzer, vollständig unsicherer Laut vor einer wiederholten
+      // Wendung ist kein belastbarer Wortersatz. Den Prüfer abwarten.
+      if (text.length<=2 && !q[0].clearPhones.trim() && this.fits(i+1,after) &&
+          this.fits(i+2,q[2]?.text) && q.slice(1,3).every(w=>w.boundary && w.lowest>=.7)) {
+        if (check?.errorClass==='omitted_word' && check.confidence>=.75 &&
+            this.book.at(i).variants.includes(check.expected) && Math.abs(check.timeMs-timeMs)<3600) {
+          this.issue('omitted_word');
+          q.shift();
+          continue;
+        }
+        if (!final && q.length===3) break;
+      }
       const matchingCheck=check?.state==='confirmed' && check.errorClass==='wrong_word' &&
         check.observed===text && (check.timeMs==null || Math.abs(check.timeMs-timeMs)<=4000);
+      // Beide Folgewörter können als ein Block eintreffen. Das falsche
+      // Wort davor nur bei akustisch belegter Doppelgrenze markieren.
+      if (after && q[1].boundary && this.split(i+1,after) &&
+          this.different(i,text,q[0].lowest,q[0].clearPhones) &&
+          this.evidence.sequence(after,q[1].startMs-120,q[1].timeMs+40)) {
+        this.issue('wrong_word',false,true);
+        q.shift();
+        continue;
+      }
       const twoFollowing=this.fits(i+2,q[2]?.text);
       if (after && this.fits(i+1,after) && (twoFollowing || final ||
           (back==null && matchingCheck && check.confidence>=.9 &&

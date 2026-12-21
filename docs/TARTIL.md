@@ -180,3 +180,19 @@ client/scripts/check-tartil-pauses.sh lite.onnx v5.onnx 011006.mp3 006038.mp3 06
 ```
 
 Der lokale Test erzeugt für die drei Alafasy-Aufnahmen aus EveryAyah je zehn Ausschnitte mit definierten Schnittzeitpunkten. Er prüft Abbruch im gemeinsamen Abschnitt und im unterscheidenden Wort, eine fremde Fortsetzung, ein vollständiges Wortende, zwei Sekunden Pause davor und danach sowie einen Neustart am Anfang und mitten im Wort. Die künstlichen Pausen erlauben reproduzierbare Vergleiche. Sie ersetzen keinen Mikrofontest auf dem Zielgerät. Eine fremde Fortsetzung ohne eindeutig feststehende Fundstelle darf weder eine Sure noch einen Wortfehler festlegen.
+
+## Wortfehler, Auslassungen und direkte Korrekturen
+
+- Bei wiederholten Wortfolgen, etwa وَمَا أُنزِلَ in 2:136, kann zunächst sowohl ein Rücksprung als auch eine Auslassung passen. Die Prüfung wartet in diesem Fall auf die unterscheidende Fortsetzung innerhalb derselben Ayah. Ein mehrdeutiges Paar allein reicht nicht für eine Fehlermarkierung.
+- Wenn der Decoder zwei Wörter zu einem Ausdruck verbindet, prüft Tartil die Grenze zusätzlich anhand der frühen Lautspur. Damit kann das richtige Wort vor einem Austausch erhalten bleiben. Eine zusammenhängende Lücke wird nur bei genügend Belegen in einzelne Fehler aufgeteilt. Ein unklarer Lautrest kann weiterhin als unsicher erscheinen.
+- Ein direkter neuer Anlauf nach einer hörbaren Pause kann einen offenen Hinweis auflösen. Bei einem doppelten Konsonanten im erkannten Wort oder einer überlappenden Wortgrenze sind eine passende zweite Lautfolge und die richtige Fortsetzung erforderlich. Ein echter, durchgängig gesprochener Einschub kann weiterhin als Zusatzwort zählen.
+
+### Reproduzierbare Audioprüfung
+
+Für die folgenden Tests die vier Dateien aus EveryAyah, Verzeichnis `Alafasy_128kbps`, in der angegebenen Reihenfolge lokal bereitstellen.
+
+```sh
+client/scripts/check-tartil-mistakes.sh lite.onnx v5.onnx 002102.mp3 002120.mp3 002124.mp3 002136.mp3
+```
+
+Der Test erzeugt temporär 17 Schnittproben mit Stopps, Auslassungen, Austausch, Korrekturen und Wiederholungen. Für 2:102 wird unter anderem das zwölfte Wort durch eine Wortform aus 2:124 ersetzt. Geprüft werden Vers, Wortposition, Fehlerart, Zahl der erkannten Wörter und unsichere Stellen. Die Schnittpunkte gelten nur für diese Aufnahmen. Fehler an Schnittkanten, sehr kurze Wörter und identische Folgen ohne unterscheidbare Fortsetzung bleiben mögliche Grenzen. Die Ergebnisse sind kein Maß für die Trefferquote bei anderen Stimmen, Umgebungen oder Geräten. Die Tests prüfen keine Tadschwīd-Bewertung.
