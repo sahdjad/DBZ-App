@@ -38,6 +38,7 @@ export class LiveTracker extends RecitationRecord {
   }
 
   searchAgain() {
+    this.preview=null;
     this.phase = this.scope.kind === 'focused' ? 'tracking' : 'searching';
     this.cursor = this.phase === 'tracking' ? this.range[0] : null;
     this.current = null;
@@ -77,11 +78,14 @@ export class LiveTracker extends RecitationRecord {
   accept({ event, reading, runId, capturedMs }) {
     if (runId !== this.take) {
       this.take = runId;
+      this.preview=null;
       this.pending.clear();
       this.last = null;
       this.joinStart = null;
     }
-    if (event.type === 'checker') this._check(event);
+    if (event.type==='preview') {
+      if (this.scope.kind==='free' && this.phase==='searching') this.preview=event.text;
+    } else if (event.type === 'checker') this._check(event);
     else if (event.type === 'word') this._word(event, reading, capturedMs);
     else if (event.type === 'pronunciation' || event.type === 'sound') {
       const g = wordIndex(this.index,event.location);
@@ -101,7 +105,10 @@ export class LiveTracker extends RecitationRecord {
           if (!notes.includes(event.detail)) this.soundDetails.set(g,[...notes,event.detail].join('\n'));
         }
       }
-    } else if (event.type === 'signal') this.signal = event.state;
+    } else if (event.type === 'signal') {
+      this.signal=event.state;
+      if (event.state==='lost') this.preview=null;
+    }
     this._bump();
   }
 
@@ -155,6 +162,7 @@ export class LiveTracker extends RecitationRecord {
       for (let k=this.last+1;k<g;k++) if (!this.marks.has(k)) this.passed.add(k);
     }
     if (this.passed.delete(g)) reading=true;
+    this.preview=null;
     this.signal = 'locked';
     if (this.last != null && g > this.last+4) this.stats.relocations++;
     this.approximate.delete(g);

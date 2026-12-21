@@ -38,7 +38,7 @@ const evTime = (e) => {
 export default function MushafShell({
   onClose, page, onPageChange, index, surahs,
   renderWord, version, forceTextLayout = false,
-  focusG = null, onLongPressWord, bottom, floatingControls = false, showPageSlider = true, status, overlay, settingsExtra,
+  focusG = null, onLongPressWord, bottom, floatingControls = false, showPageSlider = true, status, overlay, settingsExtra, searchPreview,
   chrome: chromeProp, onChromeChange, onMarksChanged, closeLabel = 'Zurück', onEscape,
 }) {
   const [prefs, setPrefs] = useMushafPrefs();
@@ -605,6 +605,8 @@ export default function MushafShell({
         className="flex-1 overflow-y-auto overflow-x-hidden overscroll-contain select-none"
         style={{ touchAction: 'pan-y pinch-zoom', overscrollBehaviorX: 'none', paddingTop: floatingControls ? 0 : 'env(safe-area-inset-top)', paddingBottom: floatingControls ? 0 : 'env(safe-area-inset-bottom)' }}
         data-testid="mushaf-scroll"
+        aria-hidden={searchPreview ? true : undefined}
+        data-preview={searchPreview ? 'true' : undefined}
       >
         {vertical ? (
           <div className="mushaf-vertical">
@@ -632,6 +634,9 @@ export default function MushafShell({
         )}
       </div>
 
+      {searchPreview && <div className="tartil-preview pointer-events-none">
+        <p dir="rtl" lang="ar" data-testid="shared-words">{searchPreview}</p>
+      </div>}
       {overlay}
 
       {/* Mac/PC (Maus, Trackpad): Pfeile am Rand. Links = weiter (Leserichtung). */}
@@ -655,12 +660,14 @@ export default function MushafShell({
           <BarIcon onClick={() => setSheet('contents')} label="Inhalt" icon={List} />
           <BarIcon onClick={() => setSheet('search')} label="Suche" icon={Search} />
           <div className="flex-1 min-w-0 text-center">
+            {searchPreview ? <div className="text-subhead font-semibold text-ivory">Tartil</div> : <>
             <div className="text-footnote font-semibold text-ivory truncate">{info ? surahName(info.surah) : ''}</div>
             <div className="text-caption text-sage-muted tabular-nums">
               {spread
                 ? (info ? `Juzʼ ${info.juz} · Seiten ${shown[0]}–${shown[1]}` : `Seiten ${shown[0]}–${shown[1]}`)
                 : (info ? `Juzʼ ${info.juz} · Seite ${page}` : `Seite ${page}`)}
             </div>
+            </>}
           </div>
           {framed && (
             <div className="flex items-center rounded-full bg-subtle p-0.5 mr-1" role="group" aria-label="Seitenansicht">

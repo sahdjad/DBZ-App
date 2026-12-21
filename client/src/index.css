@@ -997,6 +997,25 @@ body {
 /* Tartil – die Leseansicht behält ihre eigene Seitennavigation. */
 /* Beim Rezitieren bleibt die erste und letzte Zeile vollständig sichtbar.
    Die Leisten dürfen ausblenden, ohne den Satzspiegel zu verschieben. */
+/* Beim Suchen bleibt die letzte Seite für den Übergang im Layout, aber
+   weder ihr Titel noch ihre Ayah-Zeichen gehören zur gemeinsamen Lesung. */
+.mushaf-immersive [data-preview="true"] > * { visibility: hidden; }
+.tartil-preview {
+  position: absolute;
+  inset: calc(env(safe-area-inset-top) + 6rem) 6% calc(env(safe-area-inset-bottom) + 7rem);
+  display: grid;
+  place-items: center;
+}
+.tartil-preview p {
+  font: clamp(1.65rem, 8vw, 2.65rem)/2 'Uthmanic Hafs', serif;
+  max-width: 24em;
+  text-align: center;
+  text-wrap: balance;
+}
+@media (max-height: 480px) {
+  .tartil-preview { inset: 5rem 6% 6rem; }
+  .tartil-preview p { font-size: 1.4rem; line-height: 1.65; }
+}
 .mushaf-immersive[data-tartil] > .mushaf-bar { position: relative; flex-shrink: 0; }
 .mushaf-immersive[data-tartil] > .mushaf-bar.top-0 { order: -1; }
 .mushaf-immersive[data-tartil]:not(.is-framed) .mushaf-margin { display: none; }

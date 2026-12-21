@@ -4,6 +4,8 @@ import fs from 'node:fs';
 import { buildQuranIndex } from '../recitation/quranIndex.js';
 import { comparisons, verseWords } from '../recitation/similarAyat.js';
 import { createWordBook, WordVerifier } from '../asr/wordVerifier.js';
+import { LiveTracker } from '../recitation/liveTracker.js';
+import { AcousticEvidence } from '../asr/wordEnd.js';
 
 const json=path=>JSON.parse(fs.readFileSync(new URL('../../../'+path,import.meta.url)));
 const ix=buildQuranIndex(json('public/quran/index-v2.json'));
@@ -144,4 +146,108 @@ test('Al-Dschumuʿa und At-Taghābun bleiben bei vorläufiger Suche bis zum neun
     assert.deepEqual(words,Array.from({length:9},(_,j)=>id(surah,1,j+1)));
     assert.equal(events.some(e=>e.type==='checker'),false);
   }
+});
+
+function previewRun(start, focused=false) {
+  const tr=new LiveTracker(ix);
+  const events=[];
+  const v=new WordVerifier(book,event=>{
+    events.push(event);
+    tr.accept({event,runId:1});
+  },focused?start:null);
+  v.events([{type:'position',state:'locked',observed:[{word:start,span:{start},confidence:1,per:0}]}]);
+  let frame=0;
+  function say(s,proof=true,conf=.95) {
+    for(const p of s) {
+      if(proof && p!=='|') v.evidence.peaks.push({p,ms:frame*40});
+      v.phone({p,start:frame,end:frame++,conf},40);
+    }
+  }
+  return {tr,v,events,say};
+}
+
+test('Hūd und Al-Anʿām zeigen nur gemeinsame vollständige Wörter, ohne vorzeitig zu werten',()=>{
+  for (const [s,a,other] of [[11,6,id(6,38)],[6,38,id(11,6)]]) {
+    const {tr,say}=previewRun(other);
+    const words=phones(s,a);
+    const arabic=ref.ayahs.find(x=>x.s===s&&x.a===a).w;
+    say(words[0]+'|'+words[1]);
+    assert.equal(tr.preview,null);
+    say('|');
+    assert.equal(tr.preview,arabic.slice(0,2).join(' '));
+    say(words.slice(2,6).join('|'));
+    assert.equal(tr.preview,arabic.slice(0,5).join(' '));
+    assert.equal(tr.current,null);
+    assert.equal(tr.marks.size,0);
+    assert.equal(JSON.stringify(tr.summary()).includes(tr.preview),false);
+    say('|');
+    assert.equal(tr.preview,null);
+    assert.equal(tr.current,ix.wordOf(s,a,6));
+    assert.equal(tr.issues.size,0);
+    assert.equal(tr.marks.size,6);
+  }
+});
+
+test('Keine Vorschau ohne zweiten Lautbeleg, bei schwachem Wort oder gezieltem Start',()=>{
+  for(const [proof,conf,focused] of [[false,.95,false],[true,.42,false],[true,.95,true]]){
+    const {events,say}=previewRun(id(11,6),focused);
+    say(phones(11,6).slice(0,2).join('|')+'|',proof,conf);
+    assert.ok(!events.some(e=>e.type==='preview'));
+  }
+});
+
+test('Neue Suche und verlorener Anschluss entfernen den ungewerteten Text',()=>{
+  for(const reason of ['reset','lost','new']){
+    const {tr,say}=previewRun(id(11,6));
+    say(phones(11,6).slice(0,2).join('|')+'|');
+    assert.ok(tr.preview);
+    if(reason==='reset') tr.searchAgain();
+    else tr.accept({event:{type:'signal',state:reason},runId:reason==='new'?2:1});
+    assert.equal(tr.preview,null);
+    assert.equal(tr.marks.size,0);
+  }
+});
+
+test('Ein schwächerer Schlusslaut muss gewinnen und zählt nur in der Vorschau',()=>{
+  const evidence=new AcousticEvidence(['','|','م','i','ں'].map(char=>({char})));
+  evidence.peaks.push({p:'م',ms:0},{p:'i',ms:40});
+  const frame=(startFrame,silence)=>evidence.add({
+    inter1:Float32Array.of(Math.log(silence),-10,-10,-10,Math.log(.48)),startFrame,nFrames:1,vocab:5,
+  },40,true);
+  frame(2,.52);
+  assert.equal(evidence.previewEnding('مiں',0,80),false);
+  frame(3,.4);
+  assert.equal(evidence.previewEnding('مiں',0,120),true);
+  assert.equal(evidence.previewEnding('مiں',0,500),false);
+  assert.equal(evidence.sequence('مiں',0,120),false);
+  assert.equal(evidence.heard('ں',0,120),false);
+});
+
+test('Unsicheres Folgewort lässt bisherige Vorschau und Wertung unverändert',()=>{
+  const {tr,say}=previewRun(id(11,6));
+  const words=phones(11,6);
+  say(words.slice(0,2).join('|')+'|');
+  const previous=tr.preview;
+  assert.ok(previous);
+  say(words[2]+'|',false);
+  assert.equal(tr.preview,previous);
+  assert.equal(tr.marks.size,0);
+});
+
+test('Fehlender Schlusslaut des zweiten Wortes lässt nur das belegte erste Wort sichtbar',()=>{
+  for (const [proof,conf] of [[false,.95],[true,.48]]) {
+    const {tr,say}=previewRun(id(11,6));
+    const [a,b]=phones(11,6);
+    say(a+'|'+b.slice(0,-1));
+    say(b.at(-1)+'|',proof,conf);
+    assert.equal(tr.preview,book.at(book.index(id(11,6))).arabic);
+    assert.equal(tr.marks.size,0);
+    assert.equal(tr.current,null);
+  }
+});
+
+test('Bei abweichender Schreibweise trotz gleicher Lautfolge erscheint keine Vorschau',()=>{
+  const row=ref.ayahs.find(x=>x.s===11 && x.a===6);
+  const local=createWordBook({ayahs:[row,{...row,s:1,w:['X',...row.w.slice(1)]}]});
+  assert.equal(local.sharedReading(phones(11,6).slice(0,2).map(text=>({text}))),null);
 });

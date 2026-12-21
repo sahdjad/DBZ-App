@@ -48,19 +48,32 @@ export class AcousticEvidence {
   constructor(vocab) {
     this.chars = vocab.map(token=>token.char);
     this.peaks = [];
+    this.endings = [];
   }
 
-  add(heads, frameMs) {
+  add(heads, frameMs, preview=false) {
     if (!heads?.inter1 || heads.vocab !== this.chars.length) return;
     const { inter1, startFrame, nFrames, vocab } = heads;
     for(let i=0; i<nFrames; i++) {
+      const row=i*vocab;
       for(let j=2; j<vocab; j++) {
-        if (inter1[i*vocab+j] >= Math.log(.7)) {
+        const score=inter1[row+j];
+        if (score>=Math.log(.7)) {
           this.peaks.push({ms:(startFrame+i)*frameMs,p:this.chars[j]});
           break;
         }
+        // Nur für die Vorschau einen schwächeren Schlusslaut aufbewahren.
+        // Er muss auch gegen Stille und Wortgrenze der klare Sieger sein.
+        if (preview && score>=Math.log(.45)) {
+          let best=true;
+          for(let k=0;k<vocab;k++) {
+            if (k!==j && inter1[row+k]>=score) { best=false; break; }
+          }
+          if (best) this.endings.push({ms:(startFrame+i)*frameMs,p:this.chars[j]});
+        }
       }
     }
+    if(this.endings.length>24) this.endings.splice(0,this.endings.length-24);
     if(this.peaks.length>128) this.peaks.splice(0,this.peaks.length-128);
   }
 
@@ -75,6 +88,20 @@ export class AcousticEvidence {
       if (n===chars.length) return true;
     }
     return false;
+  }
+
+  // Bei starker Hauptspur darf ausschließlich der letzte Laut schwächer
+  // sein. Davor müssen alle Laute in der richtigen Reihenfolge vorliegen.
+  previewEnding(chars,from,to) {
+    if (chars.length<3) return false;
+    return this.endings.some(x=>{
+      if (x.ms<Math.max(from,to-280) || x.ms>to || x.p!==chars.at(-1)) return false;
+      let prefix='';
+      for(const y of this.peaks) {
+        if (y.ms>=from && y.ms<x.ms && !prefix.endsWith(y.p)) prefix+=y.p;
+      }
+      return prefix.endsWith(chars.slice(0,-1));
+    });
   }
 
   // Für widersprüchliche Wortgrenzen muss das ganze Zeitfenster passen.

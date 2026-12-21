@@ -109,12 +109,17 @@ export function createWordBook(reference) {
     }
     return result;
   }
-  function uniqueStart(words) {
+  // Das längste Lautmuster grenzt die Suche ein.
+  function startsFor(words) {
     ensureLookup();
     const keys = words.map(w => w.text.replace(short,''));
     const slot = keys.reduce((best,k,j)=>k.length>keys[best].length ? j : best,0);
+    return {slot,positions:lookup.get(soundKey(keys[slot])) || []};
+  }
+  function uniqueStart(words) {
+    const {slot,positions}=startsFor(words);
     let found=null;
-    for (const i of lookup.get(soundKey(keys[slot])) || []) {
+    for (const i of positions) {
       const start=i-slot;
       if (!words.every((w,j)=>matches(at(start+j),w.text))) continue;
       if (found!=null) return null;
@@ -122,7 +127,24 @@ export function createWordBook(reference) {
     }
     return found;
   }
-  return {at,index,exactReading,uniqueStart,candidates,total,vocab:reference.inventory?.vocab || []};
+  // Ohne Fundstelle nur wortgleiche Originalschrift aller exakten Treffer
+  // zeigen. Weder Lautzeichen noch eine vermutete Versnummer weitergeben.
+  function sharedReading(words) {
+    const {slot,positions}=startsFor(words);
+    let text=null, count=0;
+    for (const i of positions) {
+      const start=i-slot;
+      if (!words.every((w,j)=>at(start+j)?.variants.includes(w.text))) continue;
+      const row=words.map((_,j)=>at(start+j));
+      if (row.some(w=>w.base!==row[0].base || !w.arabic)) return null;
+      const arabic=row.map(w=>w.arabic).join(' ');
+      if (text && text!==arabic) return null;
+      text=arabic;
+      count++;
+    }
+    return count>1 ? text : null;
+  }
+  return {at,index,exactReading,uniqueStart,sharedReading,candidates,total,vocab:reference.inventory?.vocab || []};
 }
 
 // Die Pausen- und Einzelwortformen kommen aus der Referenz. Kurze Vokale
@@ -430,6 +452,40 @@ export class WordVerifier {
       if (this.options?.length>1) this.options = this.options.map(i=>i+1);
     }
     this.drain();
+    if (this.free && !this.hasAnchor && !this.started) this.preview();
+  }
+
+  preview() {
+    const q=this.buffer;
+    // Ungewerteter gemeinsamer Beginn. Keine offenen Silben, unvollständigen
+    // Wörter oder Hochrechnungen aus der Positionsmeldung anzeigen.
+    const clear=q.length>=2 && q.length<=8 && q.every(w=>{
+      if (!w.boundary || w.lowest<.45) return false;
+      // Eine schwache innere Silbe braucht die vollständige starke
+      // Zweitspur. Am Wortende niemals zwei schwache Belege kombinieren.
+      const weak=w.lowest<.7;
+      if (weak && ((w.clearPhones.endsWith(' ') && w.lowest<.6) || w.clearPhones.trim().split(' ').length>2)) return false;
+      return this.evidence.sequence(w.text,w.startMs-320,w.timeMs+40) ||
+        (!weak && this.evidence.previewEnding(w.text,w.startMs-320,w.timeMs+40));
+    });
+    let text=clear ? this.book.sharedReading(q) : null;
+    // Das zweite Wort kann trotz klarer Wortgrenze akustisch noch offen
+    // sein. Dann höchstens das vollständig belegte erste Wort anzeigen.
+    if (!clear && q.length===2 && q.every(w=>w.boundary) && q[0].lowest>=.7 && q[1].lowest>=.45) {
+      const [a,b]=q;
+      if (b.text.length>=3 && this.evidence.sequence(a.text,a.startMs-320,a.timeMs+40) &&
+          this.evidence.sequence(b.text.slice(0,-1),b.startMs-320,b.timeMs+40)) {
+        const pair=this.book.sharedReading(q);
+        if (pair) text=pair.split(' ')[0];
+      }
+    }
+    // Bereits bestätigte gemeinsame Wörter bei einem noch unsicheren
+    // Folgewort stehen lassen, solange der Anfang unverändert ist.
+    if (!text && this.shared && q[0]===this.sharedStart && q.length<=8) return;
+    if (this.shared===text || (!this.shared && !text)) return;
+    this.sharedStart=q[0];
+    this.shared=text;
+    this.emit({type:'preview',text,timeMs:this.clock});
   }
 
   fits(i, text) { return matches(this.book.at(i),text); }
@@ -914,7 +970,7 @@ export function verifiedTake(take, book, emit, anchor, free) {
     const cells = take.evidence();
     verifier.events(events);
     for (const cell of cells) {
-      verifier.evidence.add(cell.heads,cell.frameMs);
+      verifier.evidence.add(cell.heads,cell.frameMs,verifier.free && !verifier.started && !verifier.hasAnchor);
       verifier.checkEnd();
       for (const phone of cell.phonemes) verifier.phone(phone,cell.frameMs);
     }

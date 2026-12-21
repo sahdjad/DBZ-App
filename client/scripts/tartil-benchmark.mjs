@@ -40,10 +40,11 @@ try {
     const audio = new Float32Array(bytes.buffer, bytes.byteOffset, bytes.byteLength / 4);
     const tracker = new LiveTracker(index);
     const session = engine.startFreeRecitation(practice ? practicePolicy : policy);
-    let firstMs = null, firstWallMs = null;
+    let firstMs = null, firstWallMs = null, previewMs = null;
     const begin = performance.now();
     const take = verifiedTake(session,book,event => {
       tracker.accept({ event, runId: i, reading: false });
+      if (tracker.preview && previewMs==null) previewMs=session.now();
       if (tracker.current != null && firstMs == null) {
         firstMs = session.now();
         firstWallMs = Math.round(performance.now() - begin);
@@ -66,7 +67,7 @@ try {
     await take.end();
     computeMs = Math.round(computeMs + performance.now() - end);
     const { from, to, counts, suspected, approximateWords, wordIssues } = tracker.summary();
-    console.log(JSON.stringify({ probe:i+1, live, verifier:!!engine.model.wordVerifier, audioMs:Math.round(audio.length/16), computeMs, firstMs, firstWallMs,
+    console.log(JSON.stringify({ probe:i+1, live, verifier:!!engine.model.wordVerifier, audioMs:Math.round(audio.length/16), computeMs, firstMs, firstWallMs, previewMs,
       from, to, counts, suspected, approximateWords, wordIssues,
       ...(practice ? {soundNotes:[...tracker.soundRules].map(([g,rules])=>({word:index.id(g),rules:[...rules]}))} : {}) }));
     take.dispose();

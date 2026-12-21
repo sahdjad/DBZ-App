@@ -454,6 +454,13 @@ export default function HifzRecitationMode({ surahs, initialSpeech }) {
     : 'Noch einmal';
   const reviewLabel = checking ? retry : issue ? issueLabels[issue.kind]
     : tracker?.soundHints.has(review) ? 'Laut prüfen' : 'Unsicher';
+  const searchPreview=listening && hideMode && !showPages && tracker?.phase==='searching' ? tracker.preview : null;
+  useEffect(()=>{
+    const t=timing.current;
+    if (searchPreview && t.listening!=null && t.first==null) {
+      t.preview ??= Math.round(performance.now()-t.listening);
+    }
+  },[searchPreview]);
   let status;
   if (!tracker) status = index ? 'Mikrofon antippen und einfach losrezitieren – die App findet die Stelle selbst.' : 'Qur\'an-Index wird geladen …';
   else if (ended) status = 'Übung beendet.';
@@ -466,6 +473,7 @@ export default function HifzRecitationMode({ surahs, initialSpeech }) {
   else if (capture === 'paused' || capture === 'idle') status = `Pausiert${where ? ` · ${where}` : ''}. Der Stand bleibt erhalten.`;
   else if (tracker.signal === 'outside') status = 'Außerhalb der Übung · bitte im gewählten Bereich lesen.';
   else if (tracker.signal === 'lost') status = 'Anschluss wird gesucht · lies weiter.';
+  else if (searchPreview) status = 'Mehrere Ayat passen · lies weiter.';
   else if (tracker.signal === 'ambiguous') status = 'Mehrere Stellen passen · lies weiter.';
   else if (tracker.scope.test && current == null) status = 'Selbsttest · ' + tracker.scope.label + ' · ab Wort 1';
   else if (tracker.scope.reviewWords && current == null) status = 'Wiederholung · ' + where + ' · ab Wort 1';
@@ -611,6 +619,7 @@ export default function HifzRecitationMode({ surahs, initialSpeech }) {
             <p><strong>Entwickelt von Sahdjad Mahamadou für DBZ</strong></p>
             <p>Die Übungsfunktionen orientieren sich an Tarteel. Tartil ist ein unabhängiges DBZ-Projekt und nutzt die lokale Spracherkennung von Tilawa.</p>
             <p>Beide Modelle und die Lautreferenz benötigen einmalig rund 36 MB, dazu kommen etwa 14 MB für die lokale Verarbeitung. Wir empfehlen WLAN. <a className="underline" href="/ort/quellen.txt" target="_blank" rel="noreferrer">Quellen und Lizenzen</a></p>
+            <p>Bei gleichlautenden Stellen zeigt die freie Suche zuerst die gemeinsamen Wörter. Erst die eindeutige Fortsetzung bestimmt Sure, Seite und Wertung.</p>
             <p>Wörter erscheinen nach dem erkannten Wortende. Du kannst innerhalb der Ayah zurückgehen und wiederholen. Bei „Noch einmal“ oder „Wortende wiederholen“ bleibt das Mikrofon an. Eine rote Linie zeigt, wo die App eine Abweichung vermutet. Wiederhole die Stelle, um dich zu korrigieren. Liest du weiter, markiert die App bestätigte Wortfehler rot.</p>
             <p>„Laut prüfen“ weist auf mögliche Verwechslungen einzelner Konsonanten hin. Gepunktete Wörter sind unsicher. Beim Weiterlesen bleibt der Text an solchen Stellen sichtbar. Ein ungeprüftes Wort zählt dabei nicht als richtig.</p>
             <p>Im Selbsttest können nach dem Beenden experimentelle Lauthinweise erscheinen. Sie bleiben auf dem Gerät. Die KI verfolgt die Wortfolge. Sie kann Harakāt, Aussprache und Tadschwīd nicht zuverlässig beurteilen.</p>
@@ -636,6 +645,7 @@ export default function HifzRecitationMode({ surahs, initialSpeech }) {
           floatingControls={active}
           showPageSlider={!active || showPages}
           status={chrome ? statusBlock : null}
+          searchPreview={searchPreview}
           bottom={controls}
           overlay={(
             <>
@@ -696,6 +706,7 @@ export default function HifzRecitationMode({ surahs, initialSpeech }) {
               <summary className="cursor-pointer py-2">Geschwindigkeit auf diesem Gerät</summary>
               <p>{speech.hasVerifier ? 'Wortvergleich und zusätzliche Lautprüfung aktiv' : 'Wortvergleich ohne zusätzliche Lautprüfung'}</p>
               <p>Start bis Mikrofon bereit · {Math.round(timing.current.listening - timing.current.start)} ms</p>
+              {timing.current.preview != null && <p>Gemeinsame Wörter ab Mikrofonstart · {timing.current.preview} ms</p>}
               {timing.current.first != null && <p>Zuordnung ab Mikrofonstart · {timing.current.first} ms (inkl. Sprechpausen)</p>}
               {timing.current.signal != null && timing.current.first != null && <p>Erstes Signal bis Zuordnung · {Math.max(0, Math.round(timing.current.first + timing.current.listening - timing.current.signal))} ms</p>}
               {timing.current.audio > 0 && <>

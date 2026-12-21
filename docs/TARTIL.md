@@ -150,3 +150,21 @@ Der Test nutzt drei Wiedergabegeschwindigkeiten pro Aufnahme und 300 ms Vorlauf.
 4. **Training → Häufige Wortabweichungen** zeigt bis zu zehn Wortpositionen mit mindestens zwei Abweichungen. Die Statistik zählt je Übung einmal und berücksichtigt auch erledigte Stellen. Der Lernplan zeigt fällige Wiederholungen getrennt. Der Verlauf berücksichtigt die letzten 200 Sitzungen einschließlich lokal vorgemerkter Übungen des angemeldeten Kontos. Ohne Netz ist die Ansicht eventuell unvollständig. Ein Kaltstart erfordert eine Verbindung für die Anmeldung.
 5. Die Unterstreichung unterscheidet Vokal (violett), Dehnung (blau, doppelt), Buchstabe (ocker, gepunktet) und weitere Tadschwīd-Hinweise (türkis, gestrichelt). Die Auswertung nennt auch die Kategorie. Die Schätzung für Madd orientiert sich an der individuellen Referenz des Modells. Abweichungen unter einer Viertel-Zähleinheit außerhalb des Sollbereichs werden vorsorglich ausgeblendet. Diese Schwelle ist eine Heuristik. Für eine fachliche Bewertung fehlen annotierte Vergleichsaufnahmen mit gezielt variierten Lauten.
 6. Mit `PRACTICE=1 VERIFIER=v5.onnx node client/scripts/tartil-benchmark.mjs lite.onnx probe.raw` auch Lauthinweise testen. Die Probe enthält 16-kHz-Mono-Samples im Format Float32. Ein leerer Eintrag in `soundNotes` bedeutet nur, dass kein ausreichend belegter Hinweis vorlag.
+
+## Gleichlautende Einstiege beim freien Rezitieren
+
+Die Suche trennt die erste Textanzeige von der Zuordnung zu einer Ayah. Bei verdecktem Text zeigt sie bis zu acht gemeinsame Wörter ohne Seitenangabe. Die Vorschau braucht mindestens zwei abgeschlossene Wortgrenzen, mehrere exakt passende Referenzstellen und einheitliche arabische Schreibweise. Bei unklarem Schlusslaut des zweiten Wortes kann das erste bereits sichtbar sein. Reicht die akustische Bestätigung nicht aus, wartet die Anzeige. Eine offene Silbe genügt nie.
+
+Die Vorschau verändert weder Position noch Fehler, Hilfen oder Lernstand. Eine sichere Zuordnung ersetzt sie durch die Muṣḥaf-Seite. Bei neuer Suche, verlorenem Anschluss oder neuem Mikrofonlauf wird sie verworfen. Gezielte Übungen behalten ihren bekannten Start. Die Zusatzprüfung für schwächere Schlusslaute ist auf die Vorschau beschränkt.
+
+### Lokale Prüfung
+
+Für die beiden öffentlichen Alafasy-Aufnahmen aus dem Verzeichnis Alafasy_128kbps von EveryAyah werden FFmpeg und die bereits lokal vorhandenen Modelle benötigt.
+
+```sh
+client/scripts/check-tartil-shared.sh lite.onnx v5.onnx 006038.mp3 011006.mp3
+```
+
+Der Test spielt jede Aufnahme vollständig und bis zum Abbruch im gemeinsamen Abschnitt ab. Die abgeschnittenen Proben müssen ohne Zuordnung und Wertung enden. Bei vollständigen Aufnahmen werden 22 bzw. 16 Wörter erwartet. Die Ausgabe des Benchmarks enthält in `previewMs` den Zeitpunkt der ersten Vorschau im Audio und in `firstMs` den ersten zugeordneten Treffer. Beide Werte schließen die gesprochene Zeit und die Pausen ein. In der App zeigt „Geschwindigkeit auf diesem Gerät“ die tatsächlich vergangene Zeit ab Mikrofonstart.
+
+Mit 300 ms Vorlauf kam die erste Vorschau für Al-Anʿām 6:38 bei 3,1 s und für Hūd 11:6 bei 2,8 s. Die eindeutige Stelle ergab sich bei 9,5 bzw. 9,8 s. Diese Werte gelten für die genannten Proben. Andere Stimmen, Mikrofone und Sprechpausen können das Ergebnis verändern.
