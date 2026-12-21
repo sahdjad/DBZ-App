@@ -5,7 +5,7 @@ export const references = {
   hudhaify: {edition:'ar.hudhaify',name:'Ali Al-Hudhaifi'},
 };
 export function referenceUrl(number, reciter) {
-  if (!Number.isInteger(number) || number<1 || number>6236 || !Object.hasOwn(references,reciter)) return null;
+  if (!Number.isInteger(number) || number<1 || number>6236 || !Object.prototype.hasOwnProperty.call(references,reciter)) return null;
   return 'https://cdn.islamic.network/quran/audio/128/'+references[reciter].edition+'/'+number+'.mp3';
 }
 

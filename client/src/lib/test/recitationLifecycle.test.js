@@ -204,11 +204,12 @@ test('Worklet sendet den unvollständigen Block exakt einmal ohne aufgefüllte S
   worklet.port.onmessage({data:'finish'});
   worklet.port.onmessage({data:'finish'});
   assert.equal(worklet.process([[new Float32Array(32)]]),false);
-  assert.equal(messages.length,3);
-  assert.equal(messages[0].length,1600);
-  assert.equal(messages[1].length,128);
-  assert.equal(messages[1][127],.5);
-  assert.equal(messages[2],'finished');
+  assert.equal(messages.length,4);
+  assert.equal(messages[0].length,800);
+  assert.equal(messages[1].length,800);
+  assert.equal(messages[2].length,128);
+  assert.equal(messages[2][127],.5);
+  assert.equal(messages[3],'finished');
 });
 
 test('Mikrofonfilter ist optional und lässt die automatische Rauschunterdrückung aus',async()=>{
@@ -249,4 +250,36 @@ test('Lokale Übungen gehören zum aktiven Konto und überschreiben nur ältere 
   assert.deepEqual(mergeSessions([{...a,endedAt:'2026-03-10T10:01:00Z',counts:{memory:2}}],[a]),[a]);
   const final={...a,endedAt:'2026-03-10T10:10:00Z',counts:{memory:10}};
   assert.deepEqual(mergeSessions([final],[a]),[final]);
+});
+
+test('SIMD vor dem Download erkennen, auch bei gesperrtem WebAssembly',async()=>{
+  const {supportsSimd}=await import('../asr/liveSpeech.js');
+  assert.equal(supportsSimd(),true);
+  assert.equal(supportsSimd(null),false);
+  assert.equal(supportsSimd({validate:()=>false}),false);
+  assert.equal(supportsSimd({validate(){throw Error();}}),false);
+});
+
+test('Audioblöcke nach vier Sekunden umstellen, ohne Samples zu verlieren',async()=>{
+  const {readFileSync}=await import('node:fs');
+  const {runInNewContext}=await import('node:vm');
+  const n=new LiveSpeech();
+  let worklet;
+  runInNewContext(readFileSync(new URL('../../../public/asr-capture-worklet.js',import.meta.url),'utf8'),{
+    sampleRate:44100,
+    AudioWorkletProcessor:class {port={postMessage(data){if(typeof data!=='string') n.queue.push(data);}};},
+    registerProcessor(name,Processor){worklet=new Processor();},
+  });
+  const samples=Float32Array.from({length:44100*4.2+40},(_,i)=>i);
+  for(let i=0;i<samples.length;i+=128) worklet.process([[samples.subarray(i,i+128)]]);
+  worklet.port.onmessage({data:'finish'});
+  assert.equal(n.queue.length,83);
+  assert.equal(n.queue[79].length,2205);
+  assert.equal(n.queue[80].length,4410);
+  assert.equal(n.queue.at(-1).length,40);
+  let at=0;
+  for (const chunk of n.queue) for(const x of chunk) assert.equal(x,at++);
+  assert.equal(at,samples.length);
+  n.queue=[new Float32Array(800),new Float32Array(1600)];
+  assert.equal(n.backlog,.15);
 });

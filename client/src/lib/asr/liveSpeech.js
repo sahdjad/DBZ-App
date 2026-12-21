@@ -1,6 +1,19 @@
 // Aufnahme und Lebenszyklus für Tartil. Die Tonspur bleibt im lokalen Worker.
 const SAMPLE_RATE = 16000;
-const WORKLET_URL = '/asr-capture-worklet.js?v=2';
+const LIVE_LIMIT = 8; // Sekunden, unabhängig von der Blockgröße
+const WORKLET_URL = '/asr-capture-worklet.js?v=3';
+
+// Der ausgelieferte ONNX-Worker setzt WASM SIMD voraus. Älteres WebKit
+// kann WebAssembly melden und erst nach dem Download daran scheitern.
+// Minimales Modul mit i32.const 0 und i8x16.splat. Keine Ausführung.
+export function supportsSimd(wasm=globalThis.WebAssembly) {
+  try {
+    return wasm?.validate?.(new Uint8Array([
+      0,97,115,109,1,0,0,0,1,5,1,96,0,1,123,3,2,1,0,10,8,1,6,0,65,0,253,15,11
+    ]))===true;
+  } catch { return false; }
+}
+const simd=supportsSimd();
 
 // Einfaches Heruntertakten mit Mittelwertbildung (wirkt als Tiefpass), falls
 // der Browser keinen 16-kHz-AudioContext erlaubt (z. B. Firefox).
@@ -37,7 +50,7 @@ export class LiveSpeech {
   }
 
   get supported() {
-    return typeof WebAssembly === 'object' && typeof Worker === 'function'
+    return simd && typeof Worker === 'function'
       && typeof (globalThis.AudioContext || globalThis.webkitAudioContext) === 'function'
       && !!globalThis.navigator?.mediaDevices?.getUserMedia
       && typeof globalThis.AudioWorkletNode === 'function';
@@ -46,6 +59,11 @@ export class LiveSpeech {
   /** Modell laden (einmalig herunterladen, danach aus dem Gerätespeicher). */
   preload() {
     if (this.readyPromise) return this.readyPromise;
+    // Die kleine Aufnahmedatei vor dem ersten Tipp im HTTP-Cache
+    // bereitstellen. Keinen AudioContext und keine Freigabe anfordern.
+    if (!this.audio && typeof window!=='undefined') {
+      fetch(WORKLET_URL,{cache:'force-cache'}).then(r=>r.arrayBuffer()).catch(()=>{});
+    }
     this.readyPromise = new Promise((resolve, reject) => {
       this.cancelLoad = reject;
       const worker = new Worker(new URL('./asrWorker.js', import.meta.url), { type: 'module' });
@@ -56,8 +74,8 @@ export class LiveSpeech {
         if (m.runId != null && m.runId !== this.runId) return;
         if (m.type === 'consumed') {
           this.inFlight = false;
-          if (this.queue.length < 40) this.queueLimit = 80;
-          if (m.windowSec) this.onPerf({ elapsed: m.elapsed, windowSec: m.windowSec, backlog: this.queue.length / 10 });
+          if (this.backlog < LIVE_LIMIT / 2) this.queueLimit = LIVE_LIMIT;
+          if (m.windowSec) this.onPerf({ elapsed: m.elapsed, windowSec: m.windowSec, backlog: this.backlog });
           this._sendAudio();
           return;
         }
@@ -65,7 +83,7 @@ export class LiveSpeech {
         if (m.type === 'progress') this.onProgress(m);
         else if (m.type === 'ready') {
           this.hasVerifier = m.hasVerifier;
-          this.queueLimit = Math.max(80, this.queue.length + 40);
+          this.queueLimit = Math.max(LIVE_LIMIT, this.backlog + LIVE_LIMIT / 2);
           this.ready = true; this.cancelLoad = null; resolve();
         }
         else if (m.type === 'recitation' && this.session != null) {
@@ -96,6 +114,10 @@ export class LiveSpeech {
 
   // Während WASM rechnet, das neue Audio sammeln. Nach der Bestätigung
   // den Rückstand in Originalreihenfolge abarbeiten.
+  get backlog() {
+    return this.queue.reduce((n,chunk)=>n+chunk.length,0) / SAMPLE_RATE;
+  }
+
   _sendAudio() {
     if (!this.queue.length || !this.worker) return;
     // Auch beim Kaltstart die Wortgrenzen und Pausen in kurzen Fenstern auswerten.
@@ -124,7 +146,7 @@ export class LiveSpeech {
     this.modes = [];
     this.previousPosition = 0;
     this.hasSignal = false;
-    this.queueLimit = this.ready ? 80 : 300;
+    this.queueLimit = this.ready ? LIVE_LIMIT : 30;
     try {
       // WebKit braucht den Start des AudioContext innerhalb der Tipp-Geste.
       const Ctx = globalThis.AudioContext || globalThis.webkitAudioContext;
@@ -183,7 +205,7 @@ export class LiveSpeech {
         this.queue.push(chunk);
         if (!this.inFlight) this._sendAudio();
         // Kein unbegrenzter Tonpuffer, wenn das Betriebssystem den Worker anhält.
-        else if (this.queue.length >= this.queueLimit) {
+        else if (this.backlog >= this.queueLimit) {
           this.dispose();
           this.onState('error', 'timeout');
         }

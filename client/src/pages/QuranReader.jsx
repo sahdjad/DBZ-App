@@ -99,12 +99,12 @@ export default function QuranReader() {
     let cancelled = false;
     modelCached().then(async cached => {
       if (!cached || cancelled) return;
+      loadQuranIndex().catch(() => {});
       const { createSpeech } = await import('./HifzRecitationMode.jsx');
       if (cancelled) return;
       const speech = createSpeech();
       if (!speech.supported) return;
       warm.current = speech;
-      loadQuranIndex().catch(() => {});
       await speech.preload();
     }).catch(() => {}); // Regulärer Start kann die Vorbereitung erneut versuchen.
     const release = () => {

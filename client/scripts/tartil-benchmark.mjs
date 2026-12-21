@@ -11,6 +11,7 @@ import { policy, practicePolicy } from '../src/lib/asr/liveModel.js';
 
 const [path, ...samples] = process.argv.slice(2);
 const practice = process.env.PRACTICE === '1';
+const fastStart = process.env.BLOCK_MS!=='100';
 const live = process.env.LIVE === '1';
 const verifier = process.env.VERIFIER ? fs.readFileSync(process.env.VERIFIER) : null;
 if (!path || !samples.length) throw Error('Modellpfad und mindestens eine 16-kHz-Mono-Probe (.f32) angeben.');
@@ -52,12 +53,14 @@ try {
     });
     let computeMs = 0, n = 0;
     while (n < audio.length) {
+      const blockMs=fastStart && n<64000 ? 50 : 100;
+      const block=blockMs*16;
       const previous = n;
-      n = Math.min(audio.length, n + 1600);
+      n = Math.min(audio.length, n + block);
       if (live) {
         const wait = n / 16 - (performance.now() - begin);
         if (wait > 0) await new Promise(resolve => setTimeout(resolve, wait));
-        n = Math.min(audio.length, Math.max(n, Math.floor((performance.now() - begin) / 100) * 1600));
+        n = Math.min(audio.length, Math.max(n, Math.floor((performance.now() - begin) / blockMs) * block));
       }
       const before = performance.now();
       await take.pushAudio(audio.subarray(previous, n));

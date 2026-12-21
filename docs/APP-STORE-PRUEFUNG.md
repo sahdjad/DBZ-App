@@ -4,6 +4,17 @@
 
 Die iOS-App in `mobile/ios/App` lädt die Web-Oberfläche über HTTPS. Das Xcode-Projekt nennt iOS 15.0 als Mindestversion. Das ist keine Aussage zur tatsächlichen Leistung auf einzelnen Geräten. Die Mikrofon-, Kamera- und Fotohinweise stehen in `App/Info.plist`. Der Abschnitt vom November ist ein historischer Prüfstand vor der nativen App.
 
+### Lokale Vorprüfung mit WebKit
+
+Auf einer isolierten Demo mit gebautem Client und Python Playwright die Portnummer anpassen.
+
+```sh
+python client/scripts/check-ios-navigation.py 4358
+python client/scripts/check-tartil-mobile.py 4358
+```
+
+Der erste Test prüft Anmeldung und Navigation mit simulierter iOS-Schnittstelle. Der zweite Test prüft den Trainingsdialog mit einem simulierten Übungsverlauf bei 375, 393, 414, 440 und 820 CSS-Pixeln Breite. Ein weiterer Durchlauf simuliert fehlendes WebAssembly SIMD. In diesem Fall soll der Lernplan bedienbar bleiben und die lokale Erkennung keinen Modell-Download starten. Der Test prüft Bedienelemente und Darstellung. Er ersetzt weder die Geräteprüfung noch die Freigabe durch Apple.
+
 ### Vor der Einreichung am signierten Build prüfen
 
 - Auf einem älteren unterstützten iPhone, dem iPhone 11, dem betroffenen neueren iPhone und einem iPad jeweils iOS-Version, Build und Web-Version festhalten. Kaltstart und Wiederöffnung getrennt messen. Anmeldung und mehrmaliger Wechsel Start → Mehr → Qur’an müssen ohne blockierte Tasten funktionieren.

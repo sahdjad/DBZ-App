@@ -2,7 +2,7 @@ import { useState, useEffect, useRef, useMemo } from 'react';
 import { Mic, Award, Play, Square } from 'lucide-react';
 import { Button } from '../components/ui.jsx';
 import { useSessions } from '../lib/recitation/useSessions.js';
-import { progress, trainingRound, practicePlan, intervals } from '../lib/recitation/training.js';
+import { progress, trainingRound, practicePlan, focusRounds, intervals } from '../lib/recitation/training.js';
 import { reviewAyat, isCleanReview } from '../lib/recitation/review.js';
 import { referenceUrl, references, frequentWords } from '../lib/recitation/comparison.js';
 import { issueLabels } from '../lib/recitation/liveTracker.js';
@@ -24,6 +24,7 @@ export default function TartilTraining({index,owner,surahName,begin,clips,setCli
   const stats=useMemo(()=>progress(list || []),[list]);
   const rows=useMemo(()=>reviewAyat(list || [],index),[list,index]);
   const plan=useMemo(()=>practicePlan(list || [],index),[list,index]);
+  const focus=useMemo(()=>focusRounds(list || [],index),[list,index]);
   const frequent=useMemo(()=>frequentWords(list || [],index),[list,index]);
   const available=[...new Set(rows.map(r=>r.surah))];
   const options=weak ? available : Array.from({length:114},(_,i)=>i+1);
@@ -56,6 +57,7 @@ export default function TartilTraining({index,owner,surahName,begin,clips,setCli
       </> : <p role="status">{error?'Verlauf nicht erreichbar. Zufallsübungen bleiben verfügbar.':'Verlauf wird geladen …'}</p>}
     </section>
     {list && error && <p className="text-footnote text-sage">Letzter verfügbarer Stand. Der Verlauf ist möglicherweise unvollständig.</p>}
+    {!!focus.length && <FocusPractice groups={focus} begin={begin} surahName={surahName}/>}
     {list && <PracticePlan plan={plan} begin={begin} surahName={surahName}/>}
     {!!frequent.length && <details className="border-b border-line pb-2">
       <summary className="cursor-pointer min-h-11 py-3 font-semibold">Häufige Wortabweichungen · {frequent.length}</summary>
@@ -102,6 +104,24 @@ const prompts={
   skipped_passage:'Lies den Abschnitt einmal langsam, dann auswendig.',
   missed:'Wiederhole den Vers ohne Hilfe.',
 };
+const focusLabels={wrong_word:'Wortwahl',omitted_word:'Auslassungen',added_word:'Zusätzliche Wörter'};
+function FocusPractice({groups,begin,surahName}) {
+  const [choice,choose]=useState(null);
+  const {kind,count,rounds}=groups.find(g=>g.kind===choice) || groups[0];
+  const [first,...queue]=rounds.map(r=>({...r,label:surahName(r.surah)+' · Ayah '+r.ayah}));
+  return <section className="space-y-2 border-b border-line pb-4">
+    <h3 className="font-semibold text-body">Dein Übungsschwerpunkt</h3>
+    {groups.length>1 ? <div className="flex flex-wrap gap-x-4">
+      {groups.map(g=><button type="button" className={'min-h-11 text-subhead '+(kind===g.kind?'text-mint-light underline underline-offset-4 font-semibold':'text-sage')}
+        key={g.kind} onClick={()=>choose(g.kind)} aria-pressed={kind===g.kind}>{focusLabels[g.kind]}</button>)}
+    </div> : <p className="font-medium text-mint-light">{focusLabels[kind]}</p>}
+    <p className="text-footnote text-sage">In {count} Übungen der letzten 14 Tage erkannt. {prompts[kind]}</p>
+    <p className="text-subhead">{first.label}{queue.length>0 && ' und '+queue.length+' weitere'}</p>
+    <Button className="w-full" disabled={!begin} onClick={()=>begin({...first,queue})}>
+      <Mic size={17}/> {rounds.length===1?'Ayah gezielt üben':rounds.length+' Ayat gezielt üben'}
+    </Button>
+  </section>;
+}
 function PracticePlan({plan,begin,surahName}) {
   const {due,later,clean,previous,done}=plan;
   const tasks=due.slice(0,3);
@@ -145,7 +165,7 @@ export function NextPractice({tracker,begin,onTraining,saving}) {
   return <div className="space-y-2">
     {stage!=null && <p className="text-footnote text-sage">{!clean?'Für den nächsten Schritt übe die Ayah noch einmal auswendig ohne Hilfe.':
       stage===intervals.length?'Lernfolge abgeschlossen.':stage===0?'Nächste Wiederholung morgen.':'Nächste Wiederholung in '+intervals[stage]+' Tagen.'}</p>}
-    {next && <Button className="w-full" onClick={()=>begin({...next,queue:rest})}>Weiter · {next.label}</Button>}
+    {next && <Button className="w-full" disabled={saving} onClick={()=>begin({...next,queue:rest})}>Weiter · {next.label}</Button>}
     <Button variant={next?'ghost':undefined} className="w-full" disabled={saving} onClick={onTraining}>{stage!=null?'Zum Lernplan':'Nächste Runde'}</Button>
   </div>;
 }

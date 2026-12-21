@@ -128,7 +128,30 @@ export function practiceDetail({errorClass,expected,observed,madd},variants) {
   if (changes.length!==1) return;
   const i=changes[0], a=expected[i], b=observed[i];
   if (!vowels[a] || !vowels[b]) return;
+  // Die Modellklasse muss zur konkreten Lautänderung passen. Bei
+  // gleichzeitigem Wechsel von Länge und Vokal keinen Tipp raten.
+  if (errorClass==='short_vowel' && !/^[aiu]{2}$/.test(a+b)) return;
+  if (errorClass==='long_vowel' && !/^[AIU]{2}$/.test(a+b)) return;
+  if (errorClass==='vowel_length' && a.toLowerCase()!==b.toLowerCase()) return;
   const position=[...expected.slice(0,i+1)].filter(p=>vowels[p]).length;
   const tip={a:'Öffne den Mund leicht.',i:'Hebe den vorderen Zungenrücken leicht an.',u:'Runde die Lippen.'};
   return 'Vokal '+position+' · Erwartet '+vowels[a]+', möglicherweise '+vowels[b]+'. '+(tip[a] || 'Halte den langen Vokal gleichmäßig.');
+}
+
+// ref-v3 aux_schema liefert hier Klassen statt Lautschrift. Nur Hinweise
+// für im Wort eindeutig sichtbare Regeln, ohne Waḳf oder Kontext zu raten.
+export function articulationTip({errorClass,expected,observed},arabic) {
+  const word=arabic?.normalize('NFD');
+  if (!word || expected===observed) return;
+  if (errorClass==='ghunna' && expected==='held' && ['none','nasal'].includes(observed) &&
+      /[نم][\u064b-\u0650]*\u0651/u.test(word)) return soundLabels.ghunna;
+  if (errorClass==='qalqalah' && expected==='sughra' && observed==='none' &&
+      /[قطبجد][\u0652\u06e1]/u.test(word)) return soundLabels.qalqalah;
+  // Rāʾ und Lām sind kontextabhängig. Nur einen eindeutigen schweren
+  // Buchstaben nennen und keine automatische Aussprachebewertung ableiten.
+  if (errorClass==='tafkheem' && expected==='mofakham' && observed==='moraqaq') {
+    const letters=word.match(/[خصضغطقظ]/gu);
+    if (letters?.length===1 && !/[رل]/u.test(word))
+      return 'Tafkhīm · Vergleiche den Klang von '+letters[0]+' mit der Referenz.';
+  }
 }

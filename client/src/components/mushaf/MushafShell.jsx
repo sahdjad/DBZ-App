@@ -756,7 +756,7 @@ export function Sheet({ title, onClose, children, tall = false }) {
   return createPortal(
     <div className="fixed inset-0 z-[95] flex items-end sm:items-center justify-center sm:p-3" role="dialog" aria-modal="true" aria-label={title}>
       <div className="dbz-backdrop absolute inset-0 bg-black/40" onClick={() => { if (Date.now() - opened.current > 450) onClose(); }} />
-      <div className={`dbz-sheet dbz-glass-sheet relative w-full sm:max-w-md ${tall ? 'h-[88dvh] sm:h-[80vh]' : 'max-h-[88dvh]'} flex flex-col rounded-t-3xl sm:rounded-3xl bg-card dark:bg-elevated shadow-float`}
+      <div className={`dbz-sheet relative w-full sm:max-w-md ${tall ? 'h-[88dvh] sm:h-[80vh]' : 'max-h-[88dvh]'} flex flex-col rounded-t-3xl sm:rounded-3xl bg-card dark:bg-elevated shadow-float`}
         style={{ paddingBottom: 'env(safe-area-inset-bottom)' }}>
         <div className="flex items-center justify-between px-5 pt-4 pb-3 shrink-0">
           <h3 className="text-title3 text-ivory">{title}</h3>

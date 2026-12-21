@@ -542,7 +542,7 @@ export default function HifzRecitationMode({ surahs, initialSpeech }) {
           <button onClick={() => setSheet('about')} className="flex items-center gap-1.5 min-h-11 text-footnote text-sage" aria-label="Über Tartil">Über Tartil <Info size={16} /></button>
         </div>
         {!consent && <div className="mt-4"><Notice>Für die Spracherkennung fehlt noch deine Einwilligung (Konto → Datenschutz).</Notice></div>}
-        {!supported && <div className="mt-4"><Notice>Die Spracherkennung läuft in diesem Browser nicht. Bitte Safari oder Chrome aktualisieren.</Notice></div>}
+        {!supported && <div className="mt-4"><Notice>Dieses Gerät unterstützt die lokale Spracherkennung hier nicht. Prüfe, ob ein Systemupdate verfügbar ist. Lesen, Verlauf und Lernplan bleiben verfügbar.</Notice></div>}
         {indexError && <div className="mt-4"><Notice>{indexError}</Notice></div>}
 
         <button type="button" className="tartil-start w-full py-4 text-center disabled:opacity-50" onClick={() => begin({ kind: 'free' })} disabled={!index || !consent || !supported} data-testid="start-free">
@@ -593,7 +593,7 @@ export default function HifzRecitationMode({ surahs, initialSpeech }) {
             [Mic, 'Seite ' + page + ' üben', 'Direkt ab dem ersten Wort', startPage],
             [BookOpen, 'Seite ansehen', 'Muṣḥaf ohne Mikrofon öffnen', () => setOpen(true)],
           ].map(([Icon, title, detail, action]) => (
-            <button key={title} className="w-full flex items-center text-left gap-4 py-4 disabled:opacity-50" disabled={!index || (Icon !== BookOpen && Icon !== BookOpenText && (!consent || !supported))} onClick={action}>
+            <button key={title} className="w-full flex items-center text-left gap-4 py-4 disabled:opacity-50" disabled={!index || ((Icon === Target || Icon === Mic) && (!consent || !supported))} onClick={action}>
               <Icon size={22} strokeWidth={1.7} className="shrink-0 text-mint-light" />
               <span className="flex-1"><span className="block text-body font-medium text-ivory">{title}</span><span className="block text-footnote text-sage-muted">{detail}</span></span>
               <ChevronRight className="text-sage-muted" size={17} />

@@ -1,10 +1,11 @@
-// AudioWorklet: sammelt Mikrofon-Samples (Mono) und schickt sie in ~100-ms-
+// AudioWorklet: sammelt Mikrofon-Samples (Mono) und schickt sie zunächst in 50-ms-
 // Blöcken an den Haupt-Thread. Liegt als eigene Datei vor (nicht als Blob),
 // damit die Content-Security-Policy ('self') eingehalten wird.
 class DbzCaptureProcessor extends AudioWorkletProcessor {
   constructor() {
     super();
-    this.size = Math.round(sampleRate / 10);
+    this.fastBlocks = 80; // vier Sekunden für den Einstieg
+    this.size = Math.round(sampleRate / 20);
     this.buf = new Float32Array(this.size);
     this.len = 0;
     this.done = false;
@@ -29,6 +30,8 @@ class DbzCaptureProcessor extends AudioWorkletProcessor {
         this.len += n; i += n;
         if (this.len === this.size) {
           this.port.postMessage(this.buf, [this.buf.buffer]);
+          // Danach weniger Nachrichten und stabilere Pausenerkennung.
+          if (--this.fastBlocks === 0) this.size = Math.round(sampleRate / 10);
           this.buf = new Float32Array(this.size);
           this.len = 0;
         }

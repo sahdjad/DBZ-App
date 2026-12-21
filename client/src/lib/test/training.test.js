@@ -232,3 +232,51 @@ test('Wortfrequenz bleibt nach sauberer Wiederholung erhalten, ohne doppelte ode
   for(const n of [0,6237,NaN,'2:120']) assert.equal(referenceUrl(n,'ajmi'),null);
   assert.equal(referenceUrl(127,'toString'),null);
 });
+
+test('Tadschwīd-Klassen aus der Modellreferenz nur bei passendem Schriftbild lokal einordnen',async()=>{
+  const {articulationTip}=await import('../asr/liveModel.js');
+  const e={errorClass:'ghunna',expected:'held',observed:'nasal'};
+  assert.match(articulationTip(e,'إِنَّ'),/Ghunna/);
+  assert.equal(articulationTip(e,'مِنۡ'),undefined);
+  assert.equal(articulationTip({...e,observed:'held'},'إِنَّ'),undefined);
+  assert.match(articulationTip({errorClass:'qalqalah',expected:'sughra',observed:'none'},'قَبْلِ'),/Qalqala/);
+  assert.match(articulationTip({errorClass:'tafkheem',expected:'mofakham',observed:'moraqaq'},'قَدْ'),/ق/);
+  const location={surah:2,ayah:120,word:11};
+  const tr=new LiveTracker(ix);
+  const v=new WordVerifier(book,event=>tr.accept({runId:1,event}),location);
+  v.commit(book.index(location),180);
+  const before=tr.summary();
+  const event={...e,type:'checker',state:'confirmed',location,timeMs:200,confidence:.999};
+  v.events([{...event,confidence:.97},{...event,observed:'unknown'}]);
+  assert.equal(tr.soundDetails.size,0);
+  v.events([event]);
+  assert.match(tr.soundDetails.get(tr.current),/Ghunna/);
+  assert.deepEqual(tr.summary(),before);
+});
+
+test('Schwerpunkte aus 14 Tagen – zwei unabhängige Übungen, höchstens drei Ayat, saubere Wiederholung löst auf',async()=>{
+  const {focusRounds}=await import('../recitation/training.js');
+  const now=new Date(2026,3,15);
+  const session=(id,d,words)=>({id,startedAt:new Date(2026,3,d),wordIssues:words.map(word=>({word,kind:'omitted_word'}))});
+  const first=session('first',2,['2:120:11','2:120:7','2:120:7','2:136:8','2:136:99']);
+  const list=[first,first,session('stale',1,['2:120:11']),session('future',16,['2:120:11']),
+    {startedAt:now,approximateWords:['2:120:11']}];
+  assert.deepEqual(focusRounds(list,ix,now),[]);
+  list.push(session('second',7,['2:120:11','2:102:3','2:136:8','2:138:1']));
+  const [g]=focusRounds(list,ix,now);
+  assert.equal(g.count,2);
+  assert.equal(g.rounds.length,3);
+  assert.deepEqual(g.rounds[0].reviewWords,[7,11]);
+  assert.deepEqual([g.rounds[0].from,g.rounds[0].to],ix.ayahRange(2,120,120));
+  for (const [ayah,count] of [[120,31],[136,31]]) list.push({startedAt:now,complete:true,from:'2:'+ayah,to:'2:'+ayah,scope:{kind:'focused'},counts:{memory:count}});
+  assert.deepEqual(focusRounds(list,ix,now),[]);
+});
+
+test('Harakāt – Vokalwechsel und reine Längenabweichung trennen',()=>{
+  const tip=(errorClass,expected,observed)=>practiceDetail({errorClass,expected,observed},[expected]);
+  assert.match(tip('vowel_length','قAل','قaل'),/langes ā/);
+  assert.match(tip('long_vowel','قAل','قIل'),/langes ī/);
+  assert.equal(tip('vowel_length','قAل','قiل'),undefined);
+  assert.equal(tip('short_vowel','قAل','قIل'),undefined);
+  assert.equal(tip('long_vowel','قaل','قiل'),undefined);
+});

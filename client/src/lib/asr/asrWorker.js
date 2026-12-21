@@ -57,6 +57,9 @@ async function init() {
   book = createWordBook(JSON.parse(new TextDecoder().decode(referenceBytes)));
   referenceBytes = null;
   postMessage({ type: 'ready', hasVerifier: !!engine.model.wordVerifier });
+  // Beim Vorladen den Suchindex außerhalb des ersten Audioblocks bauen.
+  // Läuft bereits eine Aufnahme, erfolgt der Aufbau wie bisher bei Bedarf.
+  setTimeout(()=>{ if (!take) book.ensureLookup(); },0);
 }
 
 async function handle(msg) {

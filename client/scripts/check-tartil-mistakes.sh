@@ -46,6 +46,7 @@ for (const [n,start,end] of [[6,5580,6790],[8,7600,8590],[10,10080,10540],[12,11
   add(120,'Austausch '+n,[-n],...substitute,pause(80),after,pause(950));
   add(120,'Korrektur '+n,[],...substitute,pause(420),cut(b,start,15700),pause(950));
 }
+add(120,'Kurzes Wort 11',[11],cut(b,0,10540),cut(b,11700,15700),pause(950));
 // 2:136, identische Wortpaare vor und nach der Lücke.
 for (const [n,again,start,end,stop] of [[6,5540,8900,9890,16790],[18,22240,25740,26760,32500]]) {
   add(136,'Lücke '+n,[n],cut(d,0,start),cut(d,end,stop),pause(950));
@@ -61,7 +62,7 @@ const path=process.argv[2];
 const cases=JSON.parse(fs.readFileSync(path+'/cases.json'));
 const rows=fs.readFileSync(path+'/report','utf8').trim().split('\n').map(line=>JSON.parse(line));
 assert.equal(rows.length,cases.length);
-const counts=[11,14,15,14,16,15,14,15,15,16,15,15,16,9,10,21,22];
+const counts=[11,14,15,14,16,15,14,15,15,16,15,15,16,15,9,10,21,22];
 assert.equal(counts.length,cases.length);
 for (const [i,{verse,name,marks}] of cases.entries()) {
   const r=rows[i];

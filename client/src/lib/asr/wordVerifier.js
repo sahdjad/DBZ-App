@@ -1,5 +1,5 @@
 import { AcousticEvidence, WordEnd } from './wordEnd.js';
-import { consonantClasses, soundLabels, practiceDetail } from './liveModel.js';
+import { consonantClasses, soundLabels, practiceDetail, articulationTip } from './liveModel.js';
 
 // Zweite Prüfung im lokalen Worker. Eine Positionsmeldung kann bereits mitten
 // in einer Silbe eintreffen. Erst die Lautfolge eines ganzen Worts darf die
@@ -60,7 +60,7 @@ export function createWordBook(reference) {
     const row = ref && starts.get(key(ref.surah,ref.ayah));
     return row && ref.word >= 1 && ref.word <= row.words.length ? row.base+ref.word-1 : null;
   }
-  // Erst bei stockender Zuordnung aufbauen. Das längste Wort schränkt
+  // Einmal pro Worker aufbauen. Das längste Wort schränkt
   // die Suche ein, anschließend die vollständige Folge prüfen.
   // Numerischer Suchschlüssel spart temporäre Strings beim ersten Audio.
   // Treffer immer vollständig nachprüfen, auch bei gleichem Schlüssel.
@@ -116,6 +116,23 @@ export function createWordBook(reference) {
     const slot = keys.reduce((best,k,j)=>k.length>keys[best].length ? j : best,0);
     return {slot,positions:lookup.get(soundKey(keys[slot])) || []};
   }
+  // Auch mitten in einem Vers kann eine identische Folge stehen, deren
+  // Ayat ganz unterschiedlich beginnen. Die Positionsspur alleine kann
+  // diese nicht trennen. Nur einmal beim freien Einstieg nachsehen.
+  function entryCandidates(i) {
+    const opening=candidates(i);
+    const base=at(i)?.base;
+    if (i===base || at(i+2)?.base!==base) return opening;
+    const words=[0,1,2].map(j=>({text:at(i+j).variants[0]}));
+    const {slot,positions}=startsFor(words);
+    const group=[];
+    for (const p of positions) {
+      const start=p-slot;
+      const other=at(start);
+      if (other && at(start+2)?.base===other.base && words.every((w,j)=>matches(at(start+j),w.text))) group.push(start);
+    }
+    return group.length>1 ? group : opening;
+  }
   function findStart(words,firstOnly) {
     const {slot,positions}=startsFor(words);
     let found=null;
@@ -147,7 +164,7 @@ export function createWordBook(reference) {
     }
     return count>1 ? text : null;
   }
-  return {at,index,exactReading,uniqueStart,hasReading,sharedReading,candidates,total,vocab:reference.inventory?.vocab || []};
+  return {at,index,ensureLookup,exactReading,uniqueStart,hasReading,sharedReading,candidates,entryCandidates,total,vocab:reference.inventory?.vocab || []};
 }
 
 // Die Pausen- und Einzelwortformen kommen aus der Referenz. Kurze Vokale
@@ -308,7 +325,8 @@ export class WordVerifier {
       if (this.next == null) {
         this.next = this.book.index(best.span?.start);
         if (this.next == null) continue;
-        if (this.free) this.options = this.book.candidates(this.next);
+        if (this.free) this.options = this.here>this.next
+          ? this.book.entryCandidates(this.next) : this.book.candidates(this.next);
         this.drain();
       }
     }
@@ -334,11 +352,14 @@ export class WordVerifier {
     const practice=Object.hasOwn(soundLabels,e.errorClass);
     if ((!practice || ['short_vowel','long_vowel','vowel_length'].includes(e.errorClass)) &&
         e.observed && variants.includes(e.observed)) return;
-    const comparison=practiceDetail(e,variants);
+    const articulation=articulationTip(e,arabic);
+    const comparison=articulation || practiceDetail(e,variants);
     // Keine Wertung bei widersprüchlicher Referenz, unklarem Vokal oder
     // Rundungsgrenze. Eine allgemeine Hilfe ist nur ohne Messdaten sinnvoll.
-    if (e.expected && !variants.includes(e.expected)) return;
+    if (e.expected && !articulation && !variants.includes(e.expected)) return;
     if (e.errorClass==='madd_natural' && e.madd && !comparison) return;
+    if (['ghunna','qalqalah','tafkheem'].includes(e.errorClass) &&
+        (e.expected || e.observed) && !articulation) return;
     if (e.expected && e.observed && !comparison &&
         (!practice || ['short_vowel','long_vowel','vowel_length'].includes(e.errorClass))) return;
     const detail=comparison || soundLabels[e.errorClass];
@@ -363,7 +384,7 @@ export class WordVerifier {
       this.searchEnd=null;
     }
     this.clock = (p.end+1)*frameMs;
-    if (p.p === '|') this.closeWord(true);
+    if (p.p === '|') { this.closeWord(true); this.fragment=null; }
     else {
       const ms = (p.start ?? p.end)*frameMs;
       this.startMs ??= ms;
@@ -395,6 +416,12 @@ export class WordVerifier {
       this.commit(this.next,this.clock);
       this.resetPart();
       return true;
+    }
+    // Nach einer vermeintlichen Pause kann der Decoder den Rest desselben
+    // Wortes verspätet liefern. Nur bis zur folgenden Grenze vormerken.
+    if (!this.buffer.length && this.signal.pauseMs>=320 && this.part.length>=3 &&
+        this.lowest>=.7 && this.book.at(this.next)?.variants.some(v=>v.length>this.part.length && v.startsWith(this.part))) {
+      this.fragment={i:this.next,start:this.startMs,end:this.clock,text:this.part};
     }
     if (this.next != null && this.fits(this.next,this.part)) {
       // Bei einer Pause kann der frühe Ausgang noch einen Block hinterher sein.
@@ -550,6 +577,19 @@ export class WordVerifier {
   closeWord(boundary=false) {
     if (!this.part) return;
     const paused=!boundary && this.signal?.pauseMs>=320;
+    const fragment=this.fragment;
+    this.fragment=null;
+    // Zeitstempel im Ton entscheiden, nicht die Ankunft der Modellblöcke.
+    // Bei einer wirklichen Pause, fehlender Endung oder fehlender zweiter
+    // Lautspur niemals aus zwei Versuchen ein Wort bilden.
+    if (boundary && fragment && fragment.i===this.next && !this.buffer.length &&
+        this.startMs>=fragment.end && this.startMs-fragment.end<=200 && this.lowest>=.7 &&
+        !this.checks.has(this.next) && this.book.at(this.next).variants.includes(fragment.text+this.part) &&
+        this.evidence.sequence(fragment.text+this.part,fragment.start-80,this.clock)) {
+      this.part=fragment.text+this.part;
+      this.clearPhones=fragment.text+this.clearPhones;
+      this.startMs=fragment.start;
+    }
     this.buffer.push({boundary,paused,text:this.part,timeMs:this.clock,lowest:this.lowest,clearPhones:this.clearPhones,startMs:this.startMs});
     this.resetPart();
     if (!this.started && this.searchBreak!=null) this.foldRestart();
@@ -797,10 +837,22 @@ export class WordVerifier {
         !third.boundary || second.lowest<.6 || third.lowest<.6) return false;
     // Bei einem unklaren Anlaut vor einem vollständig belegten Wort
     // bleibt die Lücke davor unsicher. Keine rote Markierung ohne Beleg.
-    if (item.lowest<.55 && this.book.at(i+3)?.base===this.book.at(i).base &&
-        this.fits(i+2,second.text) && this.fits(i+3,third.text) &&
-        this.book.at(i+1).variants.some(v=>this.weakStart(item,v))) {
-      this.issue('skipped_passage',true);
+    const following=item.lowest<.55 && this.book.at(i+3)?.base===this.book.at(i).base &&
+      this.fits(i+2,second.text) && this.fits(i+3,third.text) &&
+      this.book.at(i+1).variants.find(v=>this.weakStart(item,v));
+    if (following) {
+      // Ein sehr schwacher Anlaut kann vom Decoder stammen. Nur wenn
+      // zwischen den Nachbarn keine Zeit für das kurze Wort bleibt und
+      // die zweite Spur dessen Konsonanten nicht enthält, als Lücke werten.
+      const last=this.recent.get(i-1)?.timeMs;
+      const expected=this.book.at(i).variants[0].replace(/[aiuAIU~]/g,'');
+      const gap=item.startMs-last;
+      const clear=gap>=0 && gap<=80 && !this.checks.has(i) && !(this.support.get(i)>item.startMs+80) &&
+        expected.length===2 && item.lowest<.45 && !item.clearPhones.slice(0,-following.length).trim() &&
+        this.book.at(i+2).variants.includes(second.text) && this.book.at(i+3).variants.includes(third.text) &&
+        ![...expected].some(p=>this.evidence.heard(p,last,item.timeMs)) &&
+        this.evidence.sequence(following,item.startMs,item.timeMs);
+      this.issue(clear?'omitted_word':'skipped_passage',!clear);
       this.commit(i+1,item.timeMs);
       this.buffer.shift();
       return true;
@@ -1050,6 +1102,19 @@ export class WordVerifier {
       // (z. B. zweimal Sulaymān in 2:102). Vor einer Selbstkorrektur
       // deshalb das dritte Wort der Fortsetzung abwarten.
       if (back==null && after) {
+        // Zwei sichere Schlusswörter nach einem wiederholten Ausdruck.
+        // Der gemeinsame Teil könnte zu beiden Positionen gehören. Nur
+        // die Wörter dazwischen sicher markieren, das Ende offenlassen.
+        if (final && q.length===2 && this.recent.has(i-1) && this.book.at(i+4)?.base===this.book.at(i).base &&
+            this.fits(i+2,this.book.at(i-1).variants[0]) && !this.fits(i,after) && !this.fits(i+1,text) &&
+            q.every((w,j)=>w.boundary && w.lowest>=.7 && this.book.at(i+3+j).variants.includes(w.text)) &&
+            this.book.uniqueStart(q)===i+3) {
+          const pair=this.recent.has(i-2) && this.fits(i+1,this.book.at(i-2).variants[0]);
+          this.issue('omitted_word');
+          this.issue('omitted_word',pair);
+          this.issue('omitted_word',true);
+          continue;
+        }
         const skipped = [2,3].find(d=>this.book.at(i+d)?.base===this.book.at(i).base &&
           this.fits(i+d,text) && this.fits(i+d+1,after) && (!q[2] || this.fits(i+d+2,q[2].text)));
         if (skipped && q.length===2 && !final) break;
@@ -1124,7 +1189,13 @@ export class WordVerifier {
         // Eine einzige schwach erkannte Konsonantenverwechslung
         // ohne zweite Bestätigung ist kein gesicherter Wortfehler.
         const unconfirmed = check?.state !== 'confirmed';
-        const weak = unconfirmed && ((q[0].lowest < .5 &&
+        // Kurze Wörter sind für Verwechslungen besonders anfällig.
+        // Bei einem einzelnen schwachen Laut oder einer widersprechenden
+        // vollständigen zweiten Spur keine rote Markierung erzwingen.
+        const item=q[0];
+        const conflict=text.length<=6 && this.book.at(i).variants.some(v=>
+          v.length>=3 && this.evidence.isolated(v,item.startMs-40,timeMs));
+        const weak = unconfirmed && (conflict || (q[0].lowest < (text.length<=5 ? .7 : .5) &&
           this.book.at(i).variants.some(v=>v.length===text.length && [...v].filter((p,j)=>p!==text[j]).length===1)) ||
           doubledOnly(this.book.at(i),text));
         this.issue('wrong_word',weak || unfinished(this.book.at(i),text),twoFollowing || matchingCheck);
@@ -1210,8 +1281,23 @@ export class WordVerifier {
       const words=q.slice(-n);
       if (words.some(w=>w.lowest<.5)) continue;
       const start=this.book.uniqueStart(words);
-      if (start==null || this.book.at(start).ref.surah===this.book.at(this.next).ref.surah) continue;
-      const corroborated=this.here!=null && this.here>=start && this.here<=start+n;
+      if (start==null) continue;
+      const from=this.book.at(this.next), to=this.book.at(start);
+      const corroborated=this.here!=null && this.here>=start && this.here<start+n;
+      // Eine alte Position kann auch innerhalb einer langen Sure hängen
+      // bleiben. Dann nur nach einer Pause und mit eindeutiger, kompletter
+      // Folge in der neuen Ayah wechseln. Ähnliche Teilfolgen abwarten.
+      if (to.ref.surah===from.ref.surah) {
+        // Bei einer Teilfolge zählt die Lücke direkt davor. Die Dauer
+        // ungeklärter Wörter davor darf nicht als Stille gelten.
+        const last=q.length>n ? q[q.length-n-1].timeMs : this.recent.get(this.next-1)?.timeMs;
+        if (to.base===from.base || Math.abs(start-this.next)<=4 || n<5 ||
+            !(words[0].startMs-last>=700) || !words.every((w,j)=>w.boundary &&
+              w.lowest>=.7 && this.book.at(start+j).base===to.base &&
+              this.book.at(start+j).variants.includes(w.text))) continue;
+        return {start,offset:q.length-n};
+      }
+      if (!words.every(w=>w.boundary || w.paused)) continue;
       if (corroborated || n>=5) return {start,offset:q.length-n};
     }
     return null;

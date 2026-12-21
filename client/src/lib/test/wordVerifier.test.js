@@ -872,3 +872,96 @@ test('2:102 – ein Lautrest neben Sulaymān darf nur belegte Auslassungen marki
     assert.equal(tr.current,at(102,12));
   }
 });
+
+test('2:120 – kurzer Ausfall vor Hudā braucht lückenlose Zeit und eine unabhängige Lautfolge',()=>{
+  for (const mode of ['clear','consonant','pause','missing']) {
+    const {v,tr,read}=setup(120);
+    read(120,1,10);
+    const start=v.clock+(mode==='pause'?400:40);
+    v.evidence.peaks=mode==='missing'?[]:[...phones(120,12)].map((p,j)=>({p,ms:start+80+j*40}));
+    if (mode==='consonant') v.evidence.peaks.unshift({p:'ن',ms:start});
+    let frame=start/40;
+    for (const p of 'ءa'+phones(120,12)+'|'+phones(120,13)+'|'+phones(120,14)+'|')
+      v.phone({p,start:frame,end:frame++,conf:frame<=start/40+2 ? .38 : .94},40);
+    if (mode==='clear') {
+      assert.deepEqual(tr.summary().wordIssues,[{word:'2:120:11',kind:'omitted_word'}]);
+      assert.equal(tr.current,at(120,14));
+    } else assert.equal(tr.issues.size,0,mode);
+  }
+});
+
+test('2:102 – schwacher Laut in einem kurzen Wort bleibt offen, klare Abweichung bleibt rot',()=>{
+  for (const [confidence,early,red] of [[.63,false,false],[.94,true,false],[.94,false,true]]) {
+    const {v,tr,read}=setup(102);
+    read(102,1,14);
+    const word=phones(102,15);
+    let frame=v.clock/40;
+    if(early)v.evidence.peaks=[...word].map((p,j)=>({p,ms:(frame+j)*40}));
+    for (const p of word.replace('س','ف')+'|')
+      v.phone({p,start:frame,end:frame++,conf:p==='ف'?confidence:.98},40);
+    for(const n of [16,17])for(const p of phones(102,n)+'|')v.phone({p,start:frame,end:frame++,conf:.95},40);
+    assert.equal(tr.issues.has(at(102,15)),red);
+    assert.equal(tr.approximate.has(at(102,15)),!red);
+  }
+});
+
+test('2:136 – echte Pause und fehlende Lautspur verhindern das Zusammenkleben zweier Anläufe',()=>{
+  for(const [delta,early,recover] of [[120,true,true],[650,true,false],[120,false,false]]){
+    const text=phones(136,12), events=[];
+    const v=new WordVerifier(book,e=>events.push(e),id(136,12),{complete:()=>false,pauseMs:340,lastVoice:180});
+    let frame=0;
+    for(const p of text.slice(0,5))v.phone({p,start:frame,end:frame++,conf:.97},40);
+    v.pause();
+    frame+=Math.floor(delta/40);
+    if(early)v.evidence.peaks=[...text].map((p,j)=>({p,ms:j*40+(j>=5?delta:0)}));
+    for(const p of text.slice(5)+'|')v.phone({p,start:frame,end:frame++,conf:.94},40);
+    assert.equal(events.some(e=>e.type==='word'),recover);
+  }
+});
+
+test('2:102 – bei dreifacher Lücke zwischen gleichen Wörtern nur eindeutige Stellen markieren',()=>{
+  const {v,read,tr}=setup(102);
+  read(102,1,7); read(102,11,12); v.finish();
+  assert.deepEqual(tr.summary().wordIssues,[8,9].map(n=>({word:'2:102:'+n,kind:'omitted_word'})));
+  assert.deepEqual(tr.summary().approximateWords,['2:102:10']);
+  assert.equal(tr.current,at(102,12));
+});
+
+test('Mitten im Vers – 2:136, 2:285 und 3:84 trotz sicherer Positionsmeldung auseinanderhalten',()=>{
+  const out=[];
+  const v=new WordVerifier(book,e=>out.push(e));
+  v.events([{type:'position',state:'locked',observed:[{
+    word:id(285,17),span:{start:id(285,15)},confidence:1,per:0}]}]);
+  let frame=0;
+  const say=text=>{for(const p of text+'|') v.phone({p,start:frame,end:frame++,conf:.95},40);};
+  for(let n=24;n<=26;n++)say(phones(136,n));
+  assert.equal(out.some(e=>e.type==='word'||e.type==='checker'),false);
+  for(let n=27;n<=31;n++) say(phones(136,n));
+  for(let n=1;n<=4;n++) say(phones(137,n));
+  assert.deepEqual(out.filter(e=>e.type==='word')[0]?.word,id(136,24));
+  assert.equal(out.some(e=>e.type==='checker'),false);
+});
+
+test('Freie Suche nach Lesepause findet entfernte Ayah derselben Sure bei veralteter Position',()=>{
+  for(const [free,pause] of [[true,960],[false,960],[true,0]]) {
+    const {v,tr,read}=setup(120);
+    v.free=free;
+    read(120,1,5);
+    let frame=(v.clock+pause)/40;
+    for(let n=1;n<=5;n++){
+      for (const p of phones(102,n)+'|') v.phone({p,start:frame,end:frame++,conf:.96},40);
+      if (n<5) assert.equal(tr.current,at(120,5));
+    }
+    assert.equal(tr.current,free&&pause?at(102,5):at(120,5));
+    assert.equal(tr.issues.size,0);
+  }
+});
+
+test('Unklare Laute vor einem neuen Vers ergeben keine künstliche Pause',()=>{
+  const {v,tr,read,say}=setup(120);
+  read(120,1,5);
+  say('ظAلiمIن'.repeat(3));
+  read(102,1,5);
+  assert.equal(tr.current,at(120,5));
+  assert.equal(v.started,true);
+});

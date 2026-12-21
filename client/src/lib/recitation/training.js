@@ -123,3 +123,39 @@ export function practicePlan(list,index,now=new Date()) {
   later.sort((a,b)=>a.days-b.days);
   return {due,later,done,clean,previous};
 }
+
+// Ein Durchgang zählt je Fehlertyp und Ayah einmal. Offene Stellen
+// bleiben bis zur nächsten sauberen Einzelversübung im Fokus.
+export function focusRounds(list,index,now=new Date()) {
+  const today=day(now);
+  const recent=[...list].sort((a,b)=>Date.parse(b.startedAt)-Date.parse(a.startedAt));
+  const seen=new Set(), resolved=new Set(), groups=new Map();
+  for (const s of recent) {
+    const d=day(new Date(s.startedAt));
+    if (!Number.isFinite(d) || d>today || d<today-13 || (s.id && seen.has(s.id))) continue;
+    if (s.id) seen.add(s.id);
+    if (isCleanReview(s,index)) { resolved.add(s.from); continue; }
+    const touched=new Set();
+    for (const {word:id,kind} of s.wordIssues || []) {
+      if (!['wrong_word','added_word','omitted_word'].includes(kind) || !/^\d+:\d+:\d+$/.test(id)) continue;
+      const [surah,ayah,word]=id.split(':').map(Number);
+      const key=surah+':'+ayah;
+      if (resolved.has(key) || !(index.surahAyat[surah-1]>=ayah && ayah>0)) continue;
+      const [from,to]=index.ayahRange(surah,ayah,ayah);
+      if (word<1 || word>to-from) continue;
+      if (!groups.has(kind)) groups.set(kind,{kind,count:0,verses:new Map()});
+      const group=groups.get(kind);
+      const item=group.verses.get(key) || {surah,ayah,from,to,words:new Set(),count:0};
+      if (!touched.has(kind)) group.count++;
+      if (!touched.has(kind+key)) item.count++;
+      touched.add(kind); touched.add(kind+key);
+      item.words.add(word);
+      group.verses.set(key,item);
+    }
+  }
+  return [...groups.values()].filter(g=>g.count>=2).sort((a,b)=>b.count-a.count).map(({kind,count,verses})=>({
+    kind,count,rounds:[...verses.values()].sort((a,b)=>b.count-a.count).slice(0,3)
+      .map(({surah,ayah,from,to,words})=>({kind:'focused',test:true,weak:true,from,to,surah,ayah,last:ayah,
+        length:1,reviewWords:[...words].sort((a,b)=>a-b)}))
+  }));
+}
