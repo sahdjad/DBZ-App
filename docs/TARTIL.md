@@ -168,3 +168,15 @@ client/scripts/check-tartil-shared.sh lite.onnx v5.onnx 006038.mp3 011006.mp3
 Der Test spielt jede Aufnahme vollständig und bis zum Abbruch im gemeinsamen Abschnitt ab. Die abgeschnittenen Proben müssen ohne Zuordnung und Wertung enden. Bei vollständigen Aufnahmen werden 22 bzw. 16 Wörter erwartet. Die Ausgabe des Benchmarks enthält in `previewMs` den Zeitpunkt der ersten Vorschau im Audio und in `firstMs` den ersten zugeordneten Treffer. Beide Werte schließen die gesprochene Zeit und die Pausen ein. In der App zeigt „Geschwindigkeit auf diesem Gerät“ die tatsächlich vergangene Zeit ab Mikrofonstart.
 
 Mit 300 ms Vorlauf kam die erste Vorschau für Al-Anʿām 6:38 bei 3,1 s und für Hūd 11:6 bei 2,8 s. Die eindeutige Stelle ergab sich bei 9,5 bzw. 9,8 s. Diese Werte gelten für die genannten Proben. Andere Stimmen, Mikrofone und Sprechpausen können das Ergebnis verändern.
+
+## Atempausen und Wiederholungen vor der Zuordnung
+
+Während der Vorschau kann das Ende einer Lautfolge verspätet eintreffen. Bisher konnte das letzte Wort dabei verschwinden oder mit dem nächsten Wort verschmelzen. Jetzt bleibt die Position des letzten Sprachsignals bis zur Prüfung erhalten. Der zweite Lautvergleich darf nur Signale bis zu dieser Grenze verwenden. Ein unbestätigter Rest wird beim Fortsetzen verworfen.
+
+Wenn nach einer Pause zwei bereits gehörte Wörter erneut folgen, prüft die Suche zuerst, ob der gesamte Wortlaut regulär im Koran vorkommt. Nur bei einer unmöglichen Fortsetzung und eindeutig wiederholtem Wortpaar im gemeinsamen Anfang darf sie die Wiederholung zusammenführen. Ein kurzer Lautrest muss zum unmittelbar vorherigen Wort passen. Bei widersprüchlichem Verlauf dürfen die fünf Wörter für die erneute Stellensuche nicht aus zwei durch die Pause getrennten Teilen zusammengesetzt werden. Die normale Zuordnung anhand einer eindeutigen Fortsetzung bleibt davon unabhängig.
+
+```sh
+client/scripts/check-tartil-pauses.sh lite.onnx v5.onnx 011006.mp3 006038.mp3 062001.mp3
+```
+
+Der lokale Test erzeugt für die drei Alafasy-Aufnahmen aus EveryAyah je zehn Ausschnitte mit definierten Schnittzeitpunkten. Er prüft Abbruch im gemeinsamen Abschnitt und im unterscheidenden Wort, eine fremde Fortsetzung, ein vollständiges Wortende, zwei Sekunden Pause davor und danach sowie einen Neustart am Anfang und mitten im Wort. Die künstlichen Pausen erlauben reproduzierbare Vergleiche. Sie ersetzen keinen Mikrofontest auf dem Zielgerät. Eine fremde Fortsetzung ohne eindeutig feststehende Fundstelle darf weder eine Sure noch einen Wortfehler festlegen.

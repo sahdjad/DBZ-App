@@ -116,17 +116,20 @@ export function createWordBook(reference) {
     const slot = keys.reduce((best,k,j)=>k.length>keys[best].length ? j : best,0);
     return {slot,positions:lookup.get(soundKey(keys[slot])) || []};
   }
-  function uniqueStart(words) {
+  function findStart(words,firstOnly) {
     const {slot,positions}=startsFor(words);
     let found=null;
     for (const i of positions) {
       const start=i-slot;
       if (!words.every((w,j)=>matches(at(start+j),w.text))) continue;
+      if (firstOnly) return start;
       if (found!=null) return null;
       found=start;
     }
     return found;
   }
+  const uniqueStart=words=>findStart(words,false);
+  const hasReading=words=>findStart(words,true)!=null;
   // Ohne Fundstelle nur wortgleiche Originalschrift aller exakten Treffer
   // zeigen. Weder Lautzeichen noch eine vermutete Versnummer weitergeben.
   function sharedReading(words) {
@@ -144,7 +147,7 @@ export function createWordBook(reference) {
     }
     return count>1 ? text : null;
   }
-  return {at,index,exactReading,uniqueStart,sharedReading,candidates,total,vocab:reference.inventory?.vocab || []};
+  return {at,index,exactReading,uniqueStart,hasReading,sharedReading,candidates,total,vocab:reference.inventory?.vocab || []};
 }
 
 // Die Pausen- und Einzelwortformen kommen aus der Referenz. Kurze Vokale
@@ -353,6 +356,12 @@ export class WordVerifier {
 
   phone(p, frameMs) {
     this.pendingEnd = null;
+    // Ein später Modellblock kann noch das alte Wort abschließen. Laute
+    // nach der Pause dürfen es dagegen nicht vervollständigen.
+    if (this.searchEnd!=null && (p.p==='|' || (p.start ?? p.end)*frameMs>this.searchEnd)) {
+      this.resetPart();
+      this.searchEnd=null;
+    }
     this.clock = (p.end+1)*frameMs;
     if (p.p === '|') this.closeWord(true);
     else {
@@ -414,7 +423,25 @@ export class WordVerifier {
           this.different(i+1,text.slice(v.length),lowest,clearPhones.slice(v.length)));
   }
 
+  // Während der freien Suche steht noch kein Sollwort fest. Die zweite
+  // Lautspur liefert ihr Ende teils erst beim nächsten Atemzug oder Stopp.
+  settleSearchEnd() {
+    const last=this.searchEnd;
+    if (last==null || !this.finalPhone || last-this.finalPhone.ms<80 ||
+        this.lowest<.55 || !this.evidence.sequence(this.part,this.startMs-320,last)) return;
+    this.searchEnd=null;
+    this.closeWord(true);
+  }
+
   pause() {
+    if (this.free && !this.hasAnchor && !this.started && this.shared && this.signal) {
+      this.searchBreak=this.signal.lastVoice;
+      if (this.part) {
+        this.searchEnd ??= this.searchBreak;
+        this.settleSearchEnd();
+      }
+      return;
+    }
     // Bei einer Lesepause bleibt ein angebrochenes Wort offen. Insbesondere
     // ein lang gedehnter Vokal allein ist keine Wortgrenze.
     if (!this.part || this.incomplete() || this.next == null) return;
@@ -430,6 +457,7 @@ export class WordVerifier {
   }
 
   checkEnd() {
+    this.settleSearchEnd();
     const end=this.pendingEnd;
     if (!end || end.i!==this.next || this.checks.has(end.i) ||
         !this.evidence.sequence(end.text,end.start-80,end.last)) return;
@@ -438,15 +466,44 @@ export class WordVerifier {
   }
 
   finish() {
-    if (this.part && !this.incomplete()) this.closeWord();
+    this.settleSearchEnd();
+    if (this.searchEnd==null && this.part && !this.incomplete()) this.closeWord();
     this.drain(true);
     this.clear();
+  }
+
+  // Vor der Zuordnung nach einer Pause zwei wiederholte Wörter abwarten.
+  // Nur eine tatsächlich unmögliche Fortsetzung zusammenführen. Ein
+  // regulär wiederkehrendes Wortpaar im Koran bleibt vollständig erhalten.
+  foldRestart() {
+    const q=this.buffer;
+    const at=q.findIndex(w=>w.startMs>this.searchBreak);
+    if (at<2 || q.length<at+2) return;
+    // Ein abgebrochener Anlaut oder Auslaut ist nur dann ein neuer
+    // Anlauf, wenn er zum unmittelbar vorausgehenden Wort passt.
+    const fragment=q[at].text;
+    const skip=q.length-at-2;
+    if (skip>1) return;
+    const [a,b]=q.slice(-2);
+    const matches=[];
+    for (let j=0;j<at-1;j++) {
+      if (q[j].text!==a.text || q[j+1].text!==b.text) continue;
+      const prev=q[j-1]?.text;
+      if (!skip || prev?.startsWith(fragment) || prev?.endsWith(fragment)) matches.push(j);
+    }
+    if ((skip && fragment.length>2) || matches.length!==1 || !a.boundary || !b.boundary || a.lowest<.55 || b.lowest<.55 ||
+        this.book.hasReading(q) || !this.book.sharedReading(q.slice(0,at))) return;
+    this.searchBreak=null;
+    const from=matches[0];
+    q.splice(from,at+skip-from);
+    this.restarted=true;
   }
 
   closeWord(boundary=false) {
     if (!this.part) return;
     this.buffer.push({boundary,text:this.part,timeMs:this.clock,lowest:this.lowest,clearPhones:this.clearPhones,startMs:this.startMs});
     this.resetPart();
+    if (!this.started && this.searchBreak!=null) this.foldRestart();
     if (this.buffer.length > (this.options?.length>1 ? 64 : MAX_WAITING)) {
       this.buffer.shift();
       if (this.options?.length>1) this.options = this.options.map(i=>i+1);
@@ -714,6 +771,17 @@ export class WordVerifier {
         this.openings=null;
       }
     }
+    if (this.restarted && !this.started && this.next==null && q.length>=4 && q.length<=MAX_WAITING) {
+      const w=q.at(-1);
+      if (w.boundary && w.lowest>=.7 && this.evidence.sequence(w.text,w.startMs-320,w.timeMs+40)) {
+        const start=this.book.uniqueStart(q);
+        if (start!=null && q.every((x,j)=>this.book.at(start+j).base===start &&
+            this.book.at(start+j).variants.includes(x.text))) {
+          this.next=start;
+          this.here=start+q.length-1;
+        }
+      }
+    }
     if (this.next == null && this.entryPair != null && q.length === 2) {
       const start = this.entryPair;
       this.entryPair = null;
@@ -736,7 +804,10 @@ export class WordVerifier {
         // Wenn ein Laut verloren ging, erst nach einer eindeutigen Folge
         // neu einsteigen. Kein falscher Fehler am vermuteten Versanfang.
         const tail=q.slice(-5);
-        const recovered=!possible.length && tail.length===5 && tail.every(w=>w.lowest>=.55)
+        // Eine Wortfolge quer über die Atempause kann zufällig in einer
+        // anderen Sure vorkommen. Nur mit fünf neuen Wörtern neu suchen.
+        const recovered=!possible.length && tail.length===5 && tail.every(w=>w.lowest>=.55 &&
+          (this.searchBreak==null || w.startMs>this.searchBreak))
           ? this.book.uniqueStart(tail) : null;
         if (recovered==null) {
           this.emit({type:'signal',state:'ambiguous',timeMs:this.clock});

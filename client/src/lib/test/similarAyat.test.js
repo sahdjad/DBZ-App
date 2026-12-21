@@ -5,7 +5,7 @@ import { buildQuranIndex } from '../recitation/quranIndex.js';
 import { comparisons, verseWords } from '../recitation/similarAyat.js';
 import { createWordBook, WordVerifier } from '../asr/wordVerifier.js';
 import { LiveTracker } from '../recitation/liveTracker.js';
-import { AcousticEvidence } from '../asr/wordEnd.js';
+import { AcousticEvidence, WordEnd } from '../asr/wordEnd.js';
 
 const json=path=>JSON.parse(fs.readFileSync(new URL('../../../'+path,import.meta.url)));
 const ix=buildQuranIndex(json('public/quran/index-v2.json'));
@@ -163,7 +163,14 @@ function previewRun(start, focused=false) {
       v.phone({p,start:frame,end:frame++,conf},40);
     }
   }
-  return {tr,v,events,say};
+  function pause() {
+    v.signal=new WordEnd();
+    v.signal.lastVoice=frame*40+80;
+    frame+=16;
+    v.signal.samples=frame*40*16;
+    v.pause();
+  }
+  return {tr,v,events,say,pause};
 }
 
 test('Hūd und Al-Anʿām zeigen nur gemeinsame vollständige Wörter, ohne vorzeitig zu werten',()=>{
@@ -250,4 +257,68 @@ test('Bei abweichender Schreibweise trotz gleicher Lautfolge erscheint keine Vor
   const row=ref.ayahs.find(x=>x.s===11 && x.a===6);
   const local=createWordBook({ayahs:[row,{...row,s:1,w:['X',...row.w.slice(1)]}]});
   assert.equal(local.sharedReading(phones(11,6).slice(0,2).map(text=>({text}))),null);
+});
+
+test('Später Lautbeleg trennt beim Atemholen den gemeinsamen Teil vom nächsten Wort',()=>{
+  for (const [s,a] of [[11,6],[6,38]]) {
+    const {tr,v,say,pause}=previewRun(id(6,38));
+    const words=phones(s,a);
+    say(words.slice(0,4).join('|')+'|');
+    const fifth=words[4].slice(0,-1);
+    say(fifth.slice(0,-1));
+    say(fifth.at(-1),false);
+    pause();
+    assert.equal(tr.current,null);
+    assert.equal(v.buffer.length,4);
+    v.evidence.peaks.push({p:fifth.at(-1),ms:v.signal.lastVoice-80});
+    v.checkEnd();
+    assert.equal(v.buffer.length,5);
+    assert.equal(tr.marks.size,0);
+    say(words[5]+'|');
+    assert.equal(tr.current,ix.wordOf(s,a,6));
+    assert.equal(tr.marks.size,6);
+    assert.equal(tr.issues.size,0);
+  }
+});
+
+test('Abbruch am entscheidenden Laut bleibt ohne Wertung, auch bei späterer Sprache',()=>{
+  const {tr,v,say,pause}=previewRun(id(11,6));
+  const words=phones(11,6);
+  say(words.slice(0,5).join('|')+'|'+words[5].slice(0,-1));
+  say(words[5].at(-1),false);
+  pause();
+  v.evidence.peaks.push({p:words[5].at(-1),ms:v.signal.lastVoice+40});
+  v.checkEnd();
+  v.finish();
+  assert.equal(tr.current,null);
+  assert.equal(tr.marks.size,0);
+  assert.equal(tr.issues.size,0);
+});
+
+test('Neuanlauf ab Wort eins oder mitten im gemeinsamen Teil zählt jedes Wort genau einmal',()=>{
+  for (const [s,a,n] of [[11,6,5],[6,38,5],[62,1,8]]) {
+    for(const start of [0,2]) {
+      const {tr,say,pause,events}=previewRun(id(s,a));
+      const words=phones(s,a);
+      say(words.slice(0,n).join('|')+'|');
+      pause();
+      say(words.slice(start,n).join('|')+'|');
+      assert.equal(tr.marks.size,0,s+':'+a+' ab '+(start+1));
+      say(words[n]+'|');
+      assert.deepEqual(events.filter(e=>e.type==='word').map(e=>e.word),
+        Array.from({length:n+1},(_,i)=>id(s,a,i+1)));
+      assert.equal(tr.issues.size,0);
+    }
+  }
+});
+
+test('Reguläre Wortwiederholungen bleiben auch nach einer Pause im Text',()=>{
+  for(const [s,a,n] of [[2,136,6],[4,108,4],[4,137,6]]) {
+    const {v}=previewRun(id(s,a));
+    v.buffer=phones(s,a).slice(0,n+2).map((text,j)=>({text,startMs:j*100,boundary:true,lowest:.95}));
+    v.searchBreak=(n-1)*100;
+    assert.equal(book.hasReading(v.buffer),true);
+    v.foldRestart();
+    assert.equal(v.buffer.length,n+2);
+  }
 });
