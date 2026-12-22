@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { useParams, Link } from 'react-router-dom';
 import { Mic, Square, Upload, ArrowLeft, Pause, Camera, AlertTriangle, Info, Trash2, Pencil, FolderOpen, Lock } from 'lucide-react';
+import LoadError from '../components/LoadError.jsx';
 import AppLayout from '../components/AppLayout.jsx';
 import { api } from '../lib/api.js';
 import { Card, CardHeader, Button, StatusBadge, Spinner, useToast, FileAttachment } from '../components/ui.jsx';
@@ -45,7 +46,8 @@ export default function AufgabeDetail() {
     if (ok.length) setFiles((f) => [...f, ...ok]);
   };
 
-  const load = () => api.get(`/assignments/${id}`).then(setData).catch((e) => toast.push(e.message, 'error'));
+  const [error, setError] = useState(null);
+  const load = () => api.get(`/assignments/${id}`).then((d) => { setError(null); setData(d); }).catch(setError);
   useEffect(() => { load(); /* eslint-disable-next-line */ }, [id]);
 
   const submit = async () => {
@@ -73,6 +75,7 @@ export default function AufgabeDetail() {
     }
   };
 
+  if (error) return <AppLayout title="Aufgabe"><LoadError error={error} retry={load} back="/aufgaben" /></AppLayout>;
   if (!data) return <AppLayout title="Aufgabe"><Spinner /></AppLayout>;
   const a = data.assignment;
   const sub = data.submission;
@@ -150,11 +153,12 @@ export default function AufgabeDetail() {
                 <div className="text-sm text-ivory mb-1">Feedback der Lehrkraft</div>
                 {review.gradeLabel && <div className="text-sm text-mint-light">Bewertung: {review.gradeLabel}</div>}
                 {review.feedbackText && <p data-noi18n className="text-sage text-sm whitespace-pre-line mt-1">{review.feedbackText}</p>}
-                {(review.tajwid || review.pronunciation || review.fluency) && (
+                {[review.tajwid, review.pronunciation, review.fluency, review.memorization, review.errorCount].some((v) => v != null) && (
                   <div className="text-xs text-sage-muted mt-2 flex flex-wrap gap-3">
                     {review.tajwid != null && <span>Tajwid: {review.tajwid}</span>}
                     {review.pronunciation != null && <span>Aussprache: {review.pronunciation}</span>}
                     {review.fluency != null && <span>Flüssigkeit: {review.fluency}</span>}
+                    {review.memorization != null && <span>Hifz: {review.memorization}</span>}
                     {review.errorCount != null && <span>Fehler: {review.errorCount}</span>}
                   </div>
                 )}

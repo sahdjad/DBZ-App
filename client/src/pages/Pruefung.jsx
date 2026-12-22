@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { useParams, useNavigate, Link } from 'react-router-dom';
 import { ArrowLeft, GraduationCap, CheckCircle2, Clock, Send, ExternalLink, Printer, Mic, Square, Paperclip, FileText, Trash2 } from 'lucide-react';
+import LoadError from '../components/LoadError.jsx';
 import AppLayout from '../components/AppLayout.jsx';
 import { api } from '../lib/api.js';
 import { Card, CardHeader, Button, Badge, StatusBadge, Spinner, useToast, FileAttachment } from '../components/ui.jsx';
@@ -30,13 +31,14 @@ function ExamAttachments({ examId, files }) {
 
 export default function Pruefung() {
   const { user } = useAuth();
+  const { id } = useParams();
   const navigate = useNavigate();
   return (
     <AppLayout title="Prüfung">
       <button onClick={() => navigate('/pruefungen')} className="hidden">
         <ArrowLeft size={16} /> Zu den Prüfungen
       </button>
-      {MANAGER.includes(user.role) ? <ManagerExam /> : <StudentExam />}
+      {MANAGER.includes(user.role) ? <ManagerExam key={id} /> : <StudentExam key={user.id + ':' + id} userId={user.id} />}
     </AppLayout>
   );
 }
@@ -93,26 +95,42 @@ function ResponseUploader({ examId, onDone }) {
 }
 
 // --- Schüler -----------------------------------------------------------------
-function StudentExam() {
+function StudentExam({ userId }) {
   const { id } = useParams();
   const toast = useToast();
   const [data, setData] = useState(null);
-  const [answers, setAnswers] = useState({});
+  const [answers, updateAnswers] = useState({});
   const [busy, setBusy] = useState(false);
-
-  const load = () => api.get(`/exams/${id}`).then(setData);
+  const [error, setError] = useState(null);
+  const [refresh, setRefresh] = useState(0);
+  const [storageFailed, setStorageFailed] = useState(false);
+  const draft = useRef(null);
+  const load = () => { setError(null); setRefresh((n) => n + 1); };
   useEffect(() => {
+    let cancelled = false;
     (async () => {
       const d = await api.get(`/exams/${id}`);
-      setData(d);
-      // Nur bei echten Frage-Prüfungen einen Versuch anlegen (Link-Prüfungen brauchen keinen).
+      if (cancelled) return;
       if (d.exam.questions?.length && (!d.attempt || d.attempt.status === 'in_progress')) {
-        await api.post(`/exams/${id}/attempt`);
+        const { attempt } = await api.post(`/exams/${id}/attempt`);
+        if (cancelled) return;
+        if (attempt.status !== 'in_progress') return load();
+        draft.current = `exam:${userId}:${id}:${attempt.id}`;
+        try {
+          updateAnswers(JSON.parse(sessionStorage.getItem(draft.current)) || {});
+        } catch { setStorageFailed(true); }
       }
-    })();
-    // eslint-disable-next-line
-  }, [id]);
+      setData(d);
+    })().catch((err) => { if (!cancelled) setError(err); });
+    return () => { cancelled = true; };
+  }, [id, userId, refresh]);
 
+  const setAnswers = (next) => {
+    updateAnswers(next);
+    try { sessionStorage.setItem(draft.current, JSON.stringify(next)); }
+    catch { setStorageFailed(true); }
+  };
+  if (error) return <LoadError error={error} retry={load} back="/pruefungen" />;
   if (!data) return <Spinner />;
   const { exam, attempt, passPercentage } = data;
 
@@ -217,7 +235,12 @@ function StudentExam() {
           ? { questionId: q.id, text: answers[q.id]?.text || '' }
           : { questionId: q.id, selected: answers[q.id]?.selected || [] },
       );
+      const missing = payload.filter((a) => !a.text?.trim() && !a.selected?.length).length;
+      if (missing === payload.length) return toast.push('Bitte beantworte mindestens eine Frage.', 'error');
+      if (missing && !window.confirm(`Offene Fragen: ${missing}. Trotzdem endgültig abgeben?`)) return;
       await api.post(`/exams/${id}/submit`, { answers: payload });
+      try { sessionStorage.removeItem(draft.current); } catch { /* Speicher gesperrt */ }
+      setData(null);
       toast.push('Prüfung abgegeben', 'success');
       load();
     } catch (err) {
@@ -243,6 +266,7 @@ function StudentExam() {
             {exam.questions.length === 0 && <p className="text-sm text-sage-muted text-center">Diese Prüfung findet extern statt – tippe oben auf „Prüfung öffnen".</p>}
           </>
         )}
+        {storageFailed && <p role="alert">Zwischenspeichern nicht möglich. Bleib bis zur Abgabe auf dieser Seite.</p>}
         {exam.questions.map((q, i) => (
           <div key={q.id} className="rounded-lg border border-line p-3">
             <div className="text-ivory mb-2">{i + 1}. {q.prompt} <span className="text-xs text-sage-muted">({q.points} P)</span></div>
@@ -280,7 +304,8 @@ function ManagerExam() {
   const [exam, setExam] = useState(null);
   const [attempts, setAttempts] = useState([]);
 
-  const load = () => api.get(`/exams/${id}/attempts`).then((d) => { setExam(d.exam); setAttempts(d.attempts); });
+  const [error, setError] = useState(null);
+  const load = () => api.get(`/exams/${id}/attempts`).then((d) => { setError(null); setExam(d.exam); setAttempts(d.attempts); }).catch(setError);
   useEffect(() => { load(); }, [id]);
 
   const publish = async () => {
@@ -289,6 +314,7 @@ function ManagerExam() {
     load();
   };
 
+  if (error) return <LoadError error={error} retry={load} back="/pruefungen" />;
   if (!exam) return <Spinner />;
   return (
     <div className="space-y-4">

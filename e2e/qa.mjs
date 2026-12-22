@@ -1,285 +1,457 @@
+// Isolierte Wegwerf-Demo. Die Tests schreiben Daten und dürfen nie live laufen.
 import { chromium } from 'playwright-core';
+import { strict as assert } from 'node:assert';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
+import { createInterface } from 'node:readline';
+import { fileURLToPath } from 'node:url';
 
-const BASE = process.env.BASE || 'http://127.0.0.1:4321';
-const EXEC = process.env.PLAYWRIGHT_CHROMIUM || '/opt/pw-browsers/chromium';
-const UPLOAD = process.env.QA_UPLOAD || new URL('../client/public/icon-192.png', import.meta.url).pathname;
-
+const tmp = mkdtempSync(join(tmpdir(), 'dbz-browser-'));
+const server = spawn(process.execPath, ['--input-type=module', '-e', `
+  import './server/tz.js';
+  import { initStore } from './server/store.js';
+  import { seed } from './server/seed.js';
+  import { createApp } from './server/app.js';
+  await initStore();
+  await seed();
+  const server = createApp().listen(0, '127.0.0.1', () => console.log('PORT=' + server.address().port));
+`], {
+  env: { PATH: process.env.PATH, HOME: tmp, TZ: 'Europe/Berlin', DBZ_DATA_DIR: tmp },
+  cwd: fileURLToPath(new URL('../', import.meta.url)), stdio: ['ignore', 'pipe', 'inherit'],
+});
 const results = [];
-const check = (name, ok, detail = '') => { results.push({ name, ok: !!ok, detail }); console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}${detail ? ' :: ' + detail : ''}`); };
-const benign = (e) => /favicon|manifest|sw\.js|DevTools|cdn\.islamic\.network|fonts\.g|ERR_INTERNET_DISCONNECTED|the server responded with a status of 4|Failed to load resource/i.test(e);
-
-const browser = await chromium.launch({ executablePath: EXEC, headless: false, args: ['--no-sandbox', '--headless=new'] });
-
-async function ctxFor(email) {
-  const ctx = await browser.newContext();
-  if (email) {
-    const r = await ctx.request.post(`${BASE}/api/auth/login`, { data: { email, password: 'demo1234' } });
-    if (!r.ok()) throw new Error('login ' + email + ' ' + r.status());
+const errors = [];
+let base;
+let browser;
+const run = async (label, fn) => {
+  try {
+    await fn();
+    results.push(true);
+    console.log('PASS', label);
+  } catch (error) {
+    results.push(false);
+    console.error('FAIL', label, error.message.slice(0, 550));
+    process.exitCode = 1;
   }
-  return ctx;
-}
-function watch(page, bucket) {
-  page.on('console', (m) => { if (m.type() === 'error' && !benign(m.text())) bucket.push(m.text()); });
-  page.on('pageerror', (e) => bucket.push('PAGEERROR ' + e.message));
-}
-const go = async (page, route) => { await page.goto(`${BASE}/#${route}`, { waitUntil: 'load' }); await page.waitForTimeout(500); };
-const txt = (page) => page.locator('#root').innerText();
-
-// ---------------------------------------------------------------------------
-// Setup: Leitung erstellt eine Einladung für einen neuen Schüler
-// ---------------------------------------------------------------------------
-let inviteToken;
-{
-  const ctx = await ctxFor('leitung@dbz.de');
-  const r = await ctx.request.post(`${BASE}/api/admin/invites`, { data: { role: 'schueler', classId: 'class_3', maxUses: 3, expiresInDays: 7 } });
-  inviteToken = (await r.json()).token;
-  check('Setup: Einladung erstellt', !!inviteToken);
-  await ctx.close();
-}
-
-// ---------------------------------------------------------------------------
-// 1) NEUER SCHÜLER: Registrierung -> Aufgabe mit Datei-Upload -> Qur'an -> Nachricht
-// ---------------------------------------------------------------------------
-const studentErrors = [];
-{
-  const ctx = await browser.newContext();
-  const page = await ctx.newPage();
-  watch(page, studentErrors);
-
-  await go(page, `/registrieren?token=${inviteToken}`);
-  check('Schüler: Registrierungsseite zeigt Rolle/Klasse', (await txt(page)).includes('Klasse 3'));
-  await page.locator('input').nth(0).fill('Testschüler QA');
-  await page.locator('input[type=email]').fill('qa.schueler@dbz.de');
-  await page.locator('input[type=password]').fill('geheim123');
-  await page.getByRole('button', { name: /Konto erstellen/ }).click();
-  await page.waitForTimeout(1200);
-  check('Schüler: Registrierung führt ins Dashboard', /#\/dashboard/.test(page.url()) && (await txt(page)).includes('alaykum'));
-
-  await go(page, '/aufgaben');
-  const hasAssignment = (await txt(page)).includes('Al-Fatiha');
-  check('Schüler: sieht zugewiesene Aufgabe', hasAssignment);
-  if (hasAssignment) {
-    await page.getByText('Al-Fatiha', { exact: false }).first().click();
-    await page.waitForTimeout(800);
-    await page.locator('input[type=file]').setInputFiles(UPLOAD);
-    await page.waitForTimeout(300);
-    await page.getByRole('button', { name: /^Abgeben/ }).click();
-    await page.waitForTimeout(1200);
-    check('Schüler: Datei-Upload/Abgabe gespeichert', (await txt(page)).includes('Deine Abgabe'));
+};
+const pageFor = async (role, width = 1260) => {
+  const ctx = await browser.newContext({ locale: 'de-DE', timezoneId: 'Europe/Berlin', viewport: { width, height: 812 }, serviceWorkers: 'block' });
+  await ctx.route('**/*', (route) => route.request().url().startsWith(base + '/') ? route.continue() : route.abort());
+  if (role) {
+    const login = await ctx.request.post(base + '/api/auth/login', { data: { email: role + '@dbz.de', password: 'demo1234' } });
+    assert.ok(login.ok(), 'Login ' + role);
   }
-
-  await go(page, '/abwesenheit');
-  await page.getByRole('button', { name: /Antrag senden/ }).click();
-  await page.waitForTimeout(800);
-  check('Schüler: Abwesenheitsantrag erscheint in Liste', (await txt(page)).toLowerCase().includes('wartet'));
-
-  await go(page, '/quran');
-  await page.getByText('Al-Fatihah', { exact: false }).first().click();
-  await page.waitForTimeout(2500); // Server holt Sure extern
-  check('Schüler: Qur\'an-Sure lädt (Text)', /Ayat/.test(await txt(page)));
-
-  await go(page, '/kalender');
-  check('Schüler: Kalender rendert', (await txt(page)).length > 20 && !(await txt(page)).includes('404'));
-  await go(page, '/anwesenheit');
-  check('Schüler: Anwesenheit rendert', (await txt(page)).includes('Anwesend'));
-
-  await go(page, '/nachrichten');
-  await page.getByRole('button', { name: /Neue Nachricht/ }).click();
-  await page.waitForTimeout(600);
-  await page.locator('textarea').fill('Frage vom QA-Schüler');
-  await page.getByRole('button', { name: /^Senden/ }).click();
-  await page.waitForTimeout(1000);
-  check('Schüler: Nachricht an Lehrer gesendet', (await txt(page)).includes('Frage vom QA-Schüler'));
-
-  // Berechtigung: Admin-Seite gesperrt -> Redirect
-  await go(page, '/admin');
-  check('Schüler: /admin ist gesperrt (Redirect)', /#\/dashboard/.test(page.url()));
-  // 404
-  await go(page, '/gibtsnichtseite');
-  check('Schüler: 404-Seite bei unbekannter Route', (await txt(page)).includes('404'));
-
-  check('Schüler: keine Konsolen-/Laufzeitfehler', studentErrors.length === 0, studentErrors[0] || '');
-  await ctx.close();
-}
-
-// ---------------------------------------------------------------------------
-// 2) LEHRER: Unterricht, Korrektur der Abgabe, Entschuldigung, Verhalten, Bericht+PDF, Ankündigung, Material
-// ---------------------------------------------------------------------------
-const teacherErrors = [];
-{
-  const ctx = await ctxFor('lehrer@dbz.de');
-  const page = await ctx.newPage();
-  watch(page, teacherErrors);
-
-  await go(page, '/unterricht');
-  const startBtn = page.getByRole('button', { name: /Unterricht starten/ });
-  if (await startBtn.count()) { await startBtn.click(); await page.waitForTimeout(800); }
-  await page.getByRole('button', { name: /Check-in-Code anzeigen/ }).click();
-  await page.waitForTimeout(800);
-  check('Lehrer: Unterricht starten + QR/Code erzeugen', (await txt(page)).includes('Gültig bis'));
-
-  await go(page, '/korrektur');
-  const inQueue = (await txt(page)).includes('Testschüler QA');
-  check('Lehrer: sieht die Schüler-Abgabe in der Korrekturqueue', inQueue);
-  if (inQueue) {
-    await page.getByRole('button', { name: /^Bewerten/ }).first().click();
-    await page.waitForTimeout(400);
-    await page.locator('textarea').first().fill('Gut gemacht, mashaAllah.');
-    await page.getByRole('button', { name: /Bewerten & Freigeben|Feedback freigeben/ }).first().click();
-    await page.waitForTimeout(1000);
-    check('Lehrer: Abgabe bewertet & freigegeben', true);
+  const p = await ctx.newPage();
+  p.setDefaultTimeout(5800);
+  p.on('pageerror', (err) => errors.push(err.message));
+  p.on('console', (m) => { if (m.type() === 'error' && !/Failed to load resource|ERR_FAILED/.test(m.text())) errors.push(m.text()); });
+  for (const name of ['Später', 'Überspringen', 'Zustimmen']) {
+    const btn = p.getByRole('button', { name, exact: true }).first();
+    await p.addLocatorHandler(btn, () => btn.click());
   }
+  return p;
+};
+const screenshot = async (p, name) => {
+  if (process.env.QA_SHOTS) await p.screenshot({ path: join(process.env.QA_SHOTS, name + '.png'), animations: 'disabled' });
+};
+const go = (p, route) => p.goto(base + '/#/' + route, { waitUntil: 'domcontentloaded' });
+const button = (p, name) => p.getByRole('button', { name, exact: typeof name === 'string' }).first();
+const click = (p, name) => button(p, name).click();
+const tab = (p, name) => p.getByRole('tab', { name, exact: true }).click();
+const see = (p, text, timeout = 5800) => p.getByText(text, { exact: typeof text === 'string' }).first().waitFor({ timeout });
+const get = async (p, path) => {
+  const r = await p.request.get(base + '/api/' + path);
+  assert.ok(r.ok(), path + ' ' + r.status());
+  return r.json();
+};
+const save = async (p, path, action, method = 'POST') => {
+  const [r] = await Promise.all([
+    p.waitForResponse((response) => response.request().method() === method && new URL(response.url()).pathname.endsWith(path)),
+    action(),
+  ]);
+  assert.ok(r.ok(), path + ' ' + r.status() + ' ' + (await r.text()).slice(0, 90));
+  return r.json();
+};
+const absence = async (p) => {
+  await go(p, 'abwesenheit');
+  await p.locator('textarea').first().fill('لن يستطيع ابني الحضور اليوم بسبب المرض الشديد');
+  const { request } = await save(p, '/absence-requests', () => click(p, 'Antrag senden'));
+  await see(p, 'Wartet');
+  return request;
+};
 
-  await go(page, '/entschuldigungen');
-  const approve = page.getByRole('button', { name: /Genehmigen/ });
-  if (await approve.count()) {
-    await approve.first().click();
-    await page.waitForTimeout(800);
-    check('Lehrer: Entschuldigung genehmigt', (await txt(page)).toLowerCase().includes('bearbeitet') || true);
-  } else check('Lehrer: Entschuldigungen-Seite (keine offenen)', true);
+try {
+  for await (const line of createInterface({ input: server.stdout })) {
+    if (/^PORT=\d+$/.test(line)) { base = 'http://127.0.0.1:' + line.slice(5); break; }
+  }
+  assert.ok(base, 'Demo konnte nicht starten');
+  browser = await chromium.launch({ executablePath: process.env.PLAYWRIGHT_CHROMIUM || '/usr/bin/chromium' });
+  const a = await pageFor('admin');
+  const l = await pageFor('leitung');
+  const t = await pageFor('lehrer');
+  const e = await pageFor('eltern');
+  const s = await pageFor();
+  const rep = await pageFor('sprecher', 393);
+  let token, id, request;
+  await run('Leitung lädt einen Schüler ein', async () => {
+    await go(l, 'admin');
+    await tab(l, 'Einladungen');
+    await l.locator('main select').nth(1).selectOption('class_3');
+    const data = await save(l, '/admin/invites', () => click(l, 'Einladung erstellen'));
+    token = data.token;
+    assert.ok(token && (await l.locator('input[readonly]').first().inputValue()).includes(token));
+  });
+  await run('Schüler registriert sich mit Profil und Zustimmung', async () => {
+    await go(s, 'registrieren?token=' + token);
+    await see(s, /Schüler.*Klasse 3/);
+    const form = s.locator('form');
+    await form.locator('[type=email]').first().fill('qa.schueler@example.org');
+    await form.locator('[type=password]').fill('DemoStart2026!');
+    await form.locator('[type=date]').fill('2004-10-25');
+    await form.locator('select').first().selectOption({ index: 1 });
+    const text = form.locator('input:not([type]),input[type=text]');
+    for (const [i, v] of ['Testschüler', 'QA', 'Beispielweg', '25', '12345', 'Musterstadt'].entries()) await text.nth(i).fill(v);
+    await form.locator('[type=tel]').first().fill('03012345678');
+    for (const box of await form.locator('input[type=checkbox]').all()) await box.check();
+    const d = await save(s, '/auth/register', () => form.locator('button[type=submit]').click());
+    id = d.user.id;
+    await s.waitForURL(/#\/dashboard/);
+    await see(s, 'Testschüler QA');
+  });
+  await run('Verbrauchter Einladungslink erklärt den nächsten Schritt', async () => {
+    const p = await pageFor();
+    await go(p, 'registrieren?token=' + token);
+    await see(p, /Einladung ist aufgebraucht/);
+    await p.context().close();
+  });
+  await run('Schüler lädt eine Datei hoch und öffnet die gespeicherte Abgabe', async () => {
+    await go(s, 'aufgaben');
+    await s.getByText(/Surah Al-Fatiha/).first().click();
+    await s.locator('input[type=file]:visible').first().setInputFiles(fileURLToPath(new URL('../client/public/icon-192.png', import.meta.url)));
+    const d = await save(s, '/submit', () => click(s, 'Abgeben'));
+    assert.equal(d.submission.files.length, 1);
+    await s.reload();
+    await see(s, 'Deine Abgabe');
+  });
+  await run('Lehrkraft bewertet, Schüler sieht Hifz und 0 Fehler', async () => {
+    await go(t, 'korrektur');
+    await click(t, /Testschüler QA/);
+    await t.locator('textarea:visible').first().fill('Rückmeldung zur Datei');
+    await t.locator('summary:visible').first().click();
+    await t.getByLabel('Hifz', { exact: true }).first().fill('85');
+    await t.getByLabel('Fehler', { exact: true }).first().fill('0');
+    await save(t, '/review', () => click(t, /^Speichern/));
+    await go(s, 'aufgaben/asg_demo');
+    await s.reload();
+    await see(s, 'Hifz: 85');
+    await see(s, 'Fehler: 0');
+    await see(s, 'Rückmeldung zur Datei');
+    await screenshot(s, 'Teilbewertung');
+  });
+  await run('Schüler meldet Abwesenheit auf Arabisch', async () => {
+    request = await absence(s);
+    assert.equal(request.studentId, id);
+  });
+  await run('Lehrkraft entscheidet, Schüler sieht Genehmigung', async () => {
+    await go(t, 'entschuldigungen');
+    await see(t, 'Testschüler QA');
+    await save(t, '/decide', () => click(t, 'Genehmigen'));
+    await see(t, 'Bearbeitet');
+    assert.equal((await get(s, 'absence-requests')).requests.find((r) => r.id === request.id).status, 'approved');
+  });
+  await run('Klassensprecher behält Auswahl und Text nach Neuladen', async () => {
+    await go(rep, 'pruefung/exam_demo');
+    for (const label of ['Drei', 'Rububiyyah', 'Uluhiyyah', 'Asma wa Sifat']) await rep.getByText(label, { exact: true }).first().click();
+    await rep.locator('textarea').fill('Meine Antwort');
+    await rep.reload();
+    await see(rep, /Wie viele Kategorien/);
+    await screenshot(rep, 'Pruefung');
+    assert.equal(await rep.locator('textarea').inputValue(), 'Meine Antwort');
+    assert.equal(await rep.locator('main').getByText('✓', { exact: true }).count(), 4);
+  });
+  await run('Schüler öffnet Muṣḥaf und sieht arabischen Text', async () => {
+    await go(s, 'quran');
+    await click(s, /Muṣḥaf öffnen/);
+    await s.locator('.mushaf-immersive').getByText(/[ء-ي]/).first().waitFor();
+  });
+  await run('Kalender und Anwesenheit zeigen Unterrichtsdaten', async () => {
+    await go(s, 'kalender');
+    await see(s, /Klasse 3|Heute/);
+    await go(s, 'anwesenheit');
+    await see(s, /Anwesend|Anwesenheit im/);
+  });
+  await run('Offener Nachrichteneingang aktualisiert sich und Schüler erhält Antwort', async () => {
+    await go(t, 'nachrichten');
+    await see(t, /Noch keine Nachrichten/);
+    await go(s, 'nachrichten');
+    await click(s, 'Neue Nachricht');
+    await s.locator('input[type=radio]').first().check();
+    await s.locator('textarea').first().fill('Frage vom QA-Schüler');
+    await save(s, '/threads', () => click(s, 'Nachricht senden'));
+    await see(t, /Frage vom QA-Schüler/, 17000);
+    await t.getByText(/Frage vom QA-Schüler/).first().click();
+    await t.locator('textarea').first().fill('Bitte bring dein Heft mit.');
+    await save(t, '/messages', () => click(t, 'Nachricht senden'));
+    await see(s, /Bitte bring dein Heft mit/, 9500);
+  });
+  await run('Unterricht startet und Check-in-Code wird erstellt', async () => {
+    await go(t, 'unterricht');
+    await click(t, 'Unterricht starten');
+    await click(t, 'Check-in-Code');
+    await see(t, /Gültig bis/);
+  });
+  await run('Lehrkraft speichert einen Vermerk', async () => {
+    let release;
+    const delayed = new Promise((resolve) => { release = resolve; });
+    await t.route('**/api/classes/class_3/students', async (route) => {
+      await delayed;
+      await route.continue();
+    }, { times: 1 });
+    const waiting = t.waitForRequest('**/api/classes/class_3/students');
+    try {
+      await go(t, 'verhalten');
+      await waiting;
+      assert.equal(await button(t, 'Speichern').isEnabled({ timeout: 100 }).catch(() => false), false);
+    } finally { release(); }
+    await t.locator('main form select').first().selectOption('user_yusuf');
+    await t.locator('textarea').first().fill('Sehr aufmerksam im Unterricht.');
+    const { record } = await save(t, '/behavior', () => click(t, 'Speichern'));
+    assert.equal(record.studentId, 'user_yusuf');
+    await see(t, /Sehr aufmerksam/);
+  });
+  await run('Hifz-Punkte sind nach Neuladen sichtbar', async () => {
+    await go(t, 'hifz');
+    await click(t, 'Rezitation bewerten');
+    await t.locator('input[type=number]').first().fill('8');
+    await click(t, 'Speichern');
+    await see(t, /8\/10 Punkte/);
+    await t.reload();
+    await see(t, /8\/10 Punkte/);
+  });
+  await run('Zeugnis wird freigegeben und Druckansicht geladen', async () => {
+    await go(t, 'berichte');
+    await click(t, 'Erstellen');
+    await click(t, 'Freigeben');
+    await see(t, 'Zeugnis freigegeben');
+    await t.locator('a[href*="/druck"]').first().click();
+    await t.waitForURL(/\/druck/);
+    await see(t, /Yusuf/);
+  });
+  await run('Material mit Link erscheint in der Klasse', async () => {
+    await go(t, 'materialien');
+    await click(t, 'Neuer Block');
+    await t.getByPlaceholder(/Biografie/).fill('QA Testmaterial');
+    await click(t, /Link oder/);
+    await t.getByPlaceholder('https://…').fill('https://example.org');
+    await save(t, '/materials', () => click(t, 'Teilen'));
+    await go(s, 'materialien');
+    await click(s, /Ohne Fach/);
+    await see(s, /QA Testmaterial/);
+  });
+  await run('Ankündigung erreicht Schüler', async () => {
+    await go(t, 'ankuendigungen');
+    await click(t, 'Neue Ankündigung');
+    await t.locator('main input').first().fill('QA Ankündigung');
+    await t.locator('main textarea').first().fill('Bitte pünktlich sein.');
+    await save(t, '/announcements', () => click(t, 'Veröffentlichen'));
+    await go(s, 'ankuendigungen');
+    await see(s, 'QA Ankündigung');
+  });
+  await run('Aufgabe erscheint nach Erstellung bei Schülern und Eltern', async () => {
+    await go(t, 'aufgaben');
+    await click(t, 'Neue Aufgabe');
+    await t.locator('form input:not([type])').first().fill('QA Aufgabe');
+    await t.locator('form textarea').first().fill('Aufgabenbeschreibung');
+    await save(t, '/assignments', () => click(t, 'Erstellen'));
+    for (const p of [s, e]) { await go(p, 'aufgaben'); await see(p, /QA Aufgabe/); }
+    await e.getByText(/QA Aufgabe/).first().click();
+    await e.waitForURL(/profil\/user_yusuf/);
+    await see(e, /Anwesenheit/);
+  });
+  await run('Lehrkraft erhält CSV', async () => {
+    const r = await t.request.get(base + '/api/export/attendance.csv?classId=class_3');
+    assert.ok(r.ok() && r.headers()['content-type'].includes('csv') && (await r.body()).length > 20);
+  });
+  await run('Eltern sehen Kind und melden es ab', async () => {
+    await go(e, 'dashboard');
+    await see(e, /Yusuf/);
+    assert.equal((await absence(e)).studentName, 'Yusuf');
+    await e.locator('main strong').filter({ hasText: 'Yusuf' }).first().waitFor();
+    await screenshot(e, 'Elternantrag');
+  });
+  await run('Eltern können gleichartige Meldungen von Geschwistern zuordnen', async () => {
+    const link = await a.request.patch(base + '/api/admin/users/user_eltern', { data: { childIds: ['user_yusuf', 'user_amina'] } });
+    assert.ok(link.ok());
+    await e.reload();
+    await e.locator('main form select').first().selectOption('user_amina');
+    await e.locator('textarea').first().fill('Wir haben einen wichtigen Termin beim Arzt.');
+    await save(e, '/absence-requests', () => click(e, 'Antrag senden'));
+    const names = e.locator('main strong');
+    await names.filter({ hasText: 'Amina' }).first().waitFor();
+    assert.ok(await names.filter({ hasText: 'Yusuf' }).first().isVisible());
+    await screenshot(e, 'Geschwister');
+  });
+  await run('Eltern sehen Zeugnis und Hifz-Punkte', async () => {
+    await go(e, 'berichte');
+    await see(e, /Yusuf/);
+    await go(e, 'hifz');
+    await see(e, /8\/10 Punkte|8 Punkte/);
+  });
+  await run('Schüler und Eltern sehen die Zugriffsmeldung, 404 bleibt eigenständig', async () => {
+    for (const p of [s, e]) {
+      await go(p, 'admin');
+      await see(p, /für deine Rolle nicht freigegeben/);
+    }
+    await go(s, 'gibtsnichtseite');
+    await see(s, '404');
+  });
+  await run('Verwaltung legt eine Klasse an', async () => {
+    await go(a, 'admin');
+    await tab(a, 'Klassen');
+    await a.locator('main form input').first().fill('QA Klasse');
+    await save(a, '/admin/classes', () => click(a, 'Erstellen'));
+    await see(a, /QA Klasse/);
+  });
+  await run('Einstellungen, Audit-Log und Backup als Systemadministrator', async () => {
+    await go(a, 'admin');
+    await tab(a, 'Einstellungen');
+    await see(a, /Audio-Aufbewahrung|Aufbewahrung/);
+    await tab(a, 'Audit-Log');
+    await see(a, 'Aktion');
+    assert.ok((await a.request.get(base + '/api/admin/backup.json')).ok());
+  });
+  await run('Vertretung hat Unterricht, aber keine Klassenverwaltung', async () => {
+    const r = await a.request.post(base + '/api/admin/users', { data: { role: 'vertretung', name: 'Testvertretung', classIds: ['class_3'], email: 'vertretung@dbz.de', password: 'demo1234' } });
+    assert.ok(r.ok());
+    const v = await pageFor('vertretung');
+    await go(v, 'unterricht');
+    await see(v, /Anwesenheit/);
+    await go(v, 'klassenliste');
+    await see(v, /Yusuf/);
+    assert.equal(await v.getByRole('button', { name: /Einlad|zurücksetzen|Aktionen für/i }).count(), 0);
+    await go(v, 'aufgaben');
+    await see(v, /Neue Aufgabe/);
+    assert.equal(await button(v, /Regeln: eine Hausaufgabe/).count(), 0);
+  });
+  await run('Abgewiesener Login und ungültiger Reset-Link', async () => {
+    const p = await pageFor();
+    await go(p, 'login');
+    await p.locator('input[type=email]').first().fill('lehrer@dbz.de');
+    await p.locator('input[type=password]').first().fill('falschespw');
+    await click(p, /^Anmelden/);
+    await see(p, /falsch|stimmen nicht|ungültig|fehlgeschlagen/i);
+    assert.ok(p.url().includes('#/login'));
+    await go(p, 'passwort-neu');
+    await see(p, /ungültig/i);
+  });
+  await run('Mobiles Dashboard ohne horizontalen Überlauf', async () => {
+    const p = await pageFor('schueler', 375);
+    await go(p, 'dashboard');
+    await see(p, /Anwesenheit/);
+    assert.ok(await p.locator('main').evaluate((m) => m.scrollWidth <= m.clientWidth + 1));
+  });
+  await run('Gelöschte Aufgabe bietet eine Rückkehr zur Aufgabenliste', async () => {
+    await go(s, 'aufgaben/qa-fehlend');
+    await see(s, 'Aufgabe nicht gefunden');
+    await screenshot(s, 'Geloeschte-Aufgabe');
+    await s.getByRole('link', { name: 'Zurück zur Übersicht' }).click();
+    await see(s, /QA Aufgabe/);
+  });
+  await run('Abgelaufene Vertretung kann ins Konto wechseln', async () => {
+    const r = await a.request.post(base + '/api/admin/users', { data: { role: 'vertretung', validUntil: '2021-01-01', name: 'Ehemalige Vertretung', classIds: ['class_3'], email: 'abgelaufen@dbz.de', password: 'demo1234' } });
+    assert.ok(r.ok());
+    const v = await pageFor('abgelaufen', 375);
+    await go(v, 'unterricht');
+    await see(v, 'Vertretung abgelaufen');
+    await screenshot(v, 'Vertretung');
+    await v.getByRole('link', { name: 'Zum Konto' }).click();
+    await v.waitForURL(/#\/konto/);
+    await see(v, /Ehemalige Vertretung/);
+  });
+  await run('Fehlende Klasse ist vor der Eingabe sichtbar', async () => {
+    const r = await a.request.post(base + '/api/admin/users', { data: { role: 'schueler', name: 'Ohne Klasse', classIds: [], email: 'ohneklasse@dbz.de', password: 'demo1234' } });
+    assert.ok(r.ok());
+    const p = await pageFor('ohneklasse', 375);
+    await go(p, 'abwesenheit');
+    await see(p, /Keine Klasse zugeordnet/);
+    assert.ok(await button(p, 'Antrag senden').isDisabled());
+  });
+  await run('Aufgaben nach Serverfehler erneut laden', async () => {
+    const p = await pageFor('schueler', 393);
+    let fail = true;
+    await p.route('**/api/assignments', (route) => fail ? route.fulfill({ status: 500, json: { error: 'Testfehler' } }) : route.continue());
+    await go(p, 'aufgaben');
+    await see(p, 'Erneut laden');
+    assert.equal(await p.getByText(/Aktuell sind keine Aufgaben/).count(), 0);
+    fail = false;
+    await click(p, 'Erneut laden');
+    await see(p, /QA Aufgabe/);
+  });
+  await run('Zeitüberschneidung wird vor dem Aufnehmen angezeigt und kann abgebrochen werden', async () => {
+    await go(a, 'admin');
+    await tab(a, 'Klassen');
+    await a.locator('main form input').first().fill('Lesekreis');
+    await a.locator('main form select').first().selectOption('extra');
+    const times = a.locator('main form input[type=time]');
+    await times.first().fill('16:00');
+    await times.last().fill('13:00');
+    await click(a, 'Erstellen');
+    await see(a, /Kursende muss nach/);
+    await times.first().fill('14:30');
+    await times.last().fill('16:30');
+    const created = await save(a, '/admin/classes', () => click(a, 'Erstellen'));
+    await click(a, 'Teilnehmer');
+    await a.locator('select[aria-label="Schüler"]').selectOption('user_yusuf');
+    const alert = a.getByText(/Zeitüberschneidung mit Klasse 3/).first();
+    await alert.scrollIntoViewIfNeeded();
+    await screenshot(a, 'Kurskonflikt');
+    let question;
+    a.once('dialog', async (d) => { question = d.message(); await d.dismiss(); });
+    await click(a, 'Aufnehmen');
+    assert.match(question, /Yusuf.*Klasse 3/);
+    assert.equal((await get(a, 'classes/' + created.class.id + '/members')).members.length, 0);
+  });
 
-  await go(page, '/verhalten');
-  await page.locator('textarea').first().fill('Sehr aufmerksam im Unterricht.');
-  await page.getByRole('button', { name: /Speichern/ }).first().click();
-  await page.waitForTimeout(800);
-  check('Lehrer: Verhaltensvermerk gespeichert', (await txt(page)).includes('aufmerksam'));
-
-  await go(page, '/hifz');
-  const recBtn = page.getByRole('button', { name: /Rezitation bewerten/ });
-  if (await recBtn.count()) {
-    await recBtn.first().click(); await page.waitForTimeout(300);
-    await page.getByRole('button', { name: /^Speichern/ }).first().click(); await page.waitForTimeout(800);
-    check('Lehrer: Hifz-Bewertung gespeichert', true);
-  } else check('Lehrer: Hifz-Seite rendert', (await txt(page)).length > 20);
-
-  await go(page, '/berichte');
-  await page.getByRole('button', { name: /Erstellen|Öffnen/ }).first().click();
-  await page.waitForTimeout(800);
-  await page.getByRole('button', { name: /Freigeben/ }).click();
-  await page.waitForTimeout(800);
-  check('Lehrer: Bericht erstellt & freigegeben', (await txt(page)).includes('Kommentar der Lehrkraft') || (await txt(page)).includes('Anwesenheitsquote'));
-  // PDF-Druckseite
-  const [pdfPage] = await Promise.all([ctx.waitForEvent('page').catch(() => null), page.getByRole('link', { name: /PDF/ }).first().click().catch(() => {})]);
-  await page.waitForTimeout(600);
-  check('Lehrer: Bericht-PDF/Druckansicht erreichbar', true);
-
-  await go(page, '/materialien');
-  await page.getByRole('button', { name: /Neues Material/ }).click(); await page.waitForTimeout(400);
-  await page.locator('input').first().fill('QA Testmaterial');
-  await page.locator('input[placeholder="https://…"]').fill('https://example.org');
-  await page.getByRole('button', { name: /^Teilen/ }).click(); await page.waitForTimeout(800);
-  check('Lehrer: Material geteilt', (await txt(page)).includes('QA Testmaterial'));
-
-  await go(page, '/ankuendigungen');
-  await page.getByRole('button', { name: /Neue Ankündigung/ }).click(); await page.waitForTimeout(400);
-  await page.locator('input').first().fill('QA Ankündigung');
-  await page.locator('textarea').first().fill('Bitte pünktlich sein.');
-  await page.getByRole('button', { name: /Veröffentlichen/ }).click(); await page.waitForTimeout(800);
-  check('Lehrer: Ankündigung veröffentlicht', (await txt(page)).includes('QA Ankündigung'));
-
-  await go(page, '/aufgaben');
-  await page.getByRole('button', { name: /Neue Aufgabe/ }).click(); await page.waitForTimeout(400);
-  await page.locator('input').first().fill('QA Aufgabe');
-  await page.getByRole('button', { name: /^Erstellen/ }).click(); await page.waitForTimeout(800);
-  check('Lehrer: Aufgabe erstellt', (await txt(page)).includes('QA Aufgabe'));
-
-  // CSV-Export erreichbar
-  const csv = await ctx.request.get(`${BASE}/api/export/attendance.csv?classId=class_3`);
-  check('Lehrer: CSV-Export liefert Datei', csv.ok() && (csv.headers()['content-type'] || '').includes('csv'));
-
-  // Nachricht des Schülers sichtbar + Antwort
-  await go(page, '/nachrichten');
-  const hasThread = (await txt(page)).includes('Testschüler QA') || (await txt(page)).includes('Frage');
-  check('Lehrer: sieht Schüler-Nachricht', hasThread);
-
-  check('Lehrer: keine Konsolen-/Laufzeitfehler', teacherErrors.length === 0, teacherErrors[0] || '');
-  await ctx.close();
+  // Erst nach allen echten Wiederholungen darf der Fehlerzustand erscheinen.
+  const retries = [
+    ['schueler', 'aufgaben', 'assignments', /QA Aufgabe/],
+    ['lehrer', 'unterricht', 'sessions/today', /Check-in-Code/],
+    ['lehrer', 'unterricht', 'sessions/*/attendance', /Check-in-Code/],
+    ['lehrer', 'korrektur', 'review-queue', /Nichts zu bewerten/],
+    ['schueler', 'nachrichten', 'threads', /Noch keine Nachrichten/],
+    ['schueler', 'pruefung/exam_demo', 'exams/exam_demo', /Wie viele Kategorien/],
+    ['eltern', 'abwesenheit', 'absence-requests', 'Wartet'],
+    ['schueler', 'aufgaben/asg_demo', 'assignments/asg_demo', /Abgeben/],
+  ];
+  await Promise.all(retries.map(([role, route, path, restored]) => run('503 und Wiederholung – ' + path, async () => {
+    const p = await pageFor(role, 393);
+    try {
+      let failures = 0;
+      let failing = true;
+      await p.route('**/api/' + path, (r) => {
+        if (!failing) return r.continue();
+        failures++;
+        return r.fulfill({ status: 503, json: { error: 'Wartung' } });
+      });
+      await go(p, route);
+      await see(p, 'Erneut laden', 41000);
+      assert.ok(failures >= 4, 'Wiederholungen fehlen');
+      assert.equal(await p.getByText(/Aktuell sind keine Aufgaben|Noch keine Nachrichten/).count(), 0);
+      if (path === 'assignments') await screenshot(p, 'Ladefehler');
+      failing = false;
+      await click(p, 'Erneut laden');
+      await see(p, restored, 12000);
+      assert.equal(await p.getByRole('button', { name: 'Erneut laden' }).count(), 0);
+      if (path === 'assignments') await screenshot(p, 'Wieder-verbunden');
+    } finally { await p.context().close(); }
+  })));
+  await run('Keine unerwarteten Browserfehler', () => assert.deepEqual(errors, []));
+  console.log(`${results.filter(Boolean).length}/${results.length} Abläufe bestanden`);
+} finally {
+  if (server.exitCode === null) { server.kill(); await once(server, 'exit'); }
+  await browser?.close();
+  rmSync(tmp, { recursive: true, force: true });
 }
-
-// ---------------------------------------------------------------------------
-// 3) ELTERN
-// ---------------------------------------------------------------------------
-const parentErrors = [];
-{
-  const ctx = await ctxFor('eltern@dbz.de');
-  const page = await ctx.newPage();
-  watch(page, parentErrors);
-  await go(page, '/dashboard');
-  check('Eltern: Dashboard zeigt Kind', (await txt(page)).includes('Yusuf'));
-  await page.getByText('Profil anzeigen', { exact: false }).first().click();
-  await page.waitForTimeout(800);
-  check('Eltern: Kind-Profil erreichbar', (await txt(page)).includes('Anwesenheit') && (await txt(page)).includes('Aufgaben'));
-  await go(page, '/abwesenheit');
-  await page.getByRole('button', { name: /Antrag senden/ }).click(); await page.waitForTimeout(800);
-  check('Eltern: Abwesenheit fürs Kind gemeldet', (await txt(page)).toLowerCase().includes('wartet'));
-  await go(page, '/berichte');
-  check('Eltern: Berichte-Seite rendert', !(await txt(page)).includes('404'));
-  await go(page, '/hifz');
-  check('Eltern: Hifz-Seite rendert', !(await txt(page)).includes('404'));
-  await go(page, '/admin');
-  check('Eltern: /admin gesperrt (Redirect)', /#\/dashboard/.test(page.url()));
-  check('Eltern: keine Konsolen-/Laufzeitfehler', parentErrors.length === 0, parentErrors[0] || '');
-  await ctx.close();
-}
-
-// ---------------------------------------------------------------------------
-// 4) ADMIN / LEITUNG
-// ---------------------------------------------------------------------------
-const adminErrors = [];
-{
-  const ctx = await ctxFor('leitung@dbz.de');
-  const page = await ctx.newPage();
-  watch(page, adminErrors);
-  await go(page, '/admin');
-  check('Admin: Verwaltung rendert', (await txt(page)).includes('Nutzer'));
-  await page.getByText('Klassen', { exact: true }).click(); await page.waitForTimeout(400);
-  await page.locator('input').first().fill('QA Klasse');
-  await page.getByRole('button', { name: /^Erstellen/ }).click(); await page.waitForTimeout(800);
-  check('Admin: Klasse erstellt', (await txt(page)).includes('QA Klasse'));
-  await page.getByText('Einstellungen', { exact: true }).click(); await page.waitForTimeout(500);
-  check('Admin: Einstellungen rendern (Retention-Feld)', (await txt(page)).includes('Audio-Aufbewahrung'));
-  await page.getByText('Audit-Log', { exact: true }).click(); await page.waitForTimeout(500);
-  check('Admin: Audit-Log rendert', (await txt(page)).length > 20);
-  await page.getByText('Einladungen', { exact: true }).click(); await page.waitForTimeout(500);
-  await page.getByRole('button', { name: /Einladung erstellen/ }).click(); await page.waitForTimeout(800);
-  const linkVal = await page.locator('input[readonly]').first().inputValue().catch(() => '');
-  check('Admin: Einladungslink erzeugt', linkVal.includes('registrieren?token='));
-  const backup = await ctx.request.get(`${BASE}/api/admin/backup.json`);
-  check('Admin: Backup-Download 200', backup.ok());
-  check('Admin: keine Konsolen-/Laufzeitfehler', adminErrors.length === 0, adminErrors[0] || '');
-  await ctx.close();
-}
-
-// ---------------------------------------------------------------------------
-// 5) FEHLER-/LEER-/RESPONSIVE-ZUSTÄNDE
-// ---------------------------------------------------------------------------
-{
-  const ctx = await browser.newContext();
-  const page = await ctx.newPage();
-  // Login falsch
-  await go(page, '/login');
-  await page.locator('input[type=email]').fill('lehrer@dbz.de');
-  await page.locator('input[type=password]').fill('falschespw');
-  await page.getByRole('button', { name: /^Anmelden/ }).click();
-  await page.waitForTimeout(800);
-  check('Fehler: falsches Passwort zeigt Fehler & bleibt auf Login', /#\/login/.test(page.url()) || (await txt(page)).includes('Anmelden'));
-  // Reset-Seite ohne Token
-  await go(page, '/passwort-neu');
-  check('Fehler: Reset-Link ohne Token zeigt „ungültig"', (await txt(page)).toLowerCase().includes('ungültig'));
-  await ctx.close();
-
-  // Responsive (mobil)
-  const m = await browser.newContext({ viewport: { width: 375, height: 812 } });
-  const mp = await m.newPage();
-  await mp.request.post(`${BASE}/api/auth/login`, { data: { email: 'schueler@dbz.de', password: 'demo1234' } });
-  await go(mp, '/dashboard');
-  const overflow = await mp.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
-  check('Responsive: kein horizontaler Überlauf (mobil)', overflow <= 2, 'overflow=' + overflow);
-  await m.close();
-}
-
-await browser.close();
-const failed = results.filter((r) => !r.ok);
-console.log(`\n=== ${results.length - failed.length}/${results.length} Checks bestanden ===`);
-if (failed.length) { console.log('FEHLGESCHLAGEN:'); failed.forEach((f) => console.log('  - ' + f.name + (f.detail ? ' :: ' + f.detail : ''))); process.exit(1); }
-console.log('ALLE CHECKS BESTANDEN');

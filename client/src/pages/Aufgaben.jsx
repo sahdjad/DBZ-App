@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { BookOpen, Plus, Trash2, ListChecks, ArchiveRestore, Lightbulb, Check, X, SlidersHorizontal, Pencil, ChevronDown, Archive } from 'lucide-react';
+import LoadError from '../components/LoadError.jsx';
 import AppLayout from '../components/AppLayout.jsx';
 import { api, peek } from '../lib/api.js';
 import { Card, CardHeader, Button, Badge, StatusBadge, Spinner, useToast, useSelection, useLongPress, SelectCheck, SelectionBar, ChoiceDialog, Segmented } from '../components/ui.jsx';
@@ -33,20 +34,21 @@ export default function Aufgaben() {
 function StudentView() {
   const [list, setList] = useState(() => peek('/assignments')?.assignments ?? null);
   const [openWeeks, setOpenWeeks] = useState(() => new Set());
-  useEffect(() => {
-    api.get('/assignments').then((d) => setList(d.assignments)).catch(() => setList([]));
-  }, []);
+  const [error, setError] = useState(null);
+  const load = () => api.get('/assignments').then((d) => { setError(null); setList(d.assignments); }).catch(setError);
+  useEffect(() => { load(); }, []);
+  if (error) return <LoadError error={error} retry={load} />;
   if (!list) return <Spinner />;
   if (!list.length) return <Card className="p-6 text-sage-muted">Aktuell sind keine Aufgaben zugewiesen.</Card>;
-  const isCurrent = (a) => a.canSubmit || a.studentStatus === 'revision_required' || !a.dueAt;
+  const isCurrent = (a) => (a.readOnly && new Date(a.dueAt) >= new Date()) || a.canSubmit || a.studentStatus === 'revision_required' || !a.dueAt;
   const current = groupByWeek(list.filter(isCurrent), (a) => a.dueAt);
   const past = groupByWeek(list.filter((a) => !isCurrent(a)), (a) => a.dueAt, { newestFirst: true });
   const toggle = (k) => setOpenWeeks((prev) => { const n = new Set(prev); n.has(k) ? n.delete(k) : n.add(k); return n; });
   const row = (a) => (
-    <Link key={a.id} to={`/aufgaben/${a.id}`} className="block">
+    <Link key={`${a.childId || ''}:${a.id}`} to={a.readOnly ? `/profil/${a.childId}` : `/aufgaben/${a.id}`} className="block">
       <div className="px-4 py-3 active:bg-hover hover:bg-hover/60 transition-colors flex items-center justify-between gap-3">
         <div className="min-w-0">
-          <div className="text-ivory line-clamp-2">{a.title}</div>
+          <div className="text-ivory line-clamp-2">{a.childName && <strong data-noi18n>{a.childName} · </strong>}{a.title}</div>
           <div className="text-xs text-sage-muted">{a.subjectName || 'Aufgabe'} · Frist {fmt(a.dueAt)}</div>
         </div>
         <StatusBadge status={a.studentStatus} />
@@ -351,6 +353,8 @@ function EditProposal({ p, klass, onDecide }) {
 }
 
 function ManagerView() {
+  const { user } = useAuth();
+  const [error, setError] = useState(null);
   const toast = useToast();
   const [list, setList] = useState(() => peek('/assignments')?.assignments ?? null);
   const [archived, setArchived] = useState(false);
@@ -379,7 +383,7 @@ function ManagerView() {
   const load = () => Promise.all([
     api.get('/assignments'),
     archived ? api.get('/assignments?archived=1') : Promise.resolve({ assignments: [] }),
-  ]).then(([d, h]) => { setList(d.assignments); setHidden(h.assignments); });
+  ]).then(([d, h]) => { setError(null); setList(d.assignments); setHidden(h.assignments); }).catch(setError);
   const now = Date.now();
   const isPast = (a) => Boolean(a.dueAt) && new Date(a.dueAt).getTime() < now;
   const visible = useMemo(() => (list ? list.filter((a) => (archived ? isPast(a) : !isPast(a))) : []), [list, archived]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -439,6 +443,7 @@ function ManagerView() {
       onRestore={() => runBulk([a.id], 'unarchive')} />
   ));
 
+  if (error) return <LoadError error={error} retry={load} />;
   if (!list) return <Spinner />;
   return (
     <div className="space-y-4">
@@ -452,7 +457,7 @@ function ManagerView() {
         </div>
       </div>
       {!archived && <ProposalInbox onChanged={load} classes={classes} />}
-      {!archived && <HomeworkRules classes={classes} />}
+      {!archived && user.role !== 'vertretung' && <HomeworkRules classes={classes} />}
       {archived && (
         <p className="text-xs text-sage-muted">
           Hausaufgaben kommen nach Ablauf der Frist automatisch hierher, sortiert nach Kalenderwoche. Abgaben, Bewertungen und

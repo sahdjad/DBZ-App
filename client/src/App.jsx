@@ -1,6 +1,6 @@
 import { Suspense, lazy, useEffect, useState } from 'react';
 import { useRefreshVersion } from './lib/refresh.js';
-import { Routes, Route, Navigate, useLocation } from 'react-router-dom';
+import { Routes, Route, Navigate, useLocation, Link } from 'react-router-dom';
 import { useAuth } from './lib/AuthContext.jsx';
 import { api } from './lib/api.js';
 import { calendarUrl, monthGrid } from './lib/calendarRange.js';
@@ -76,6 +76,11 @@ function Splash() {
   );
 }
 
+function expiredSubstitute(user) {
+  return user.role === 'vertretung' && user.validUntil &&
+    user.validUntil < new Date().toLocaleDateString('sv-SE', { timeZone: 'Europe/Berlin' });
+}
+
 function Protected({ children, roles }) {
   const { user, loading, unreachable, checkSession } = useAuth();
   const location = useLocation();
@@ -87,6 +92,13 @@ function Protected({ children, roles }) {
     <button type="button" className="mt-4 min-h-12 text-mint-light font-semibold" onClick={checkSession}>Jetzt erneut verbinden</button>
   </main>;
   if (!user) return <Navigate to="/login" state={{ from: location }} replace />;
+  if (expiredSubstitute(user) && !['/konto', '/mehr', '/benachrichtigungen'].includes(location.pathname)) {
+    return <main className="min-h-svh grid place-content-center px-6 text-center bg-bg">
+      <h1 className="text-title2 font-semibold">Vertretung abgelaufen</h1>
+      <p className="text-sage mt-2">Bitte wende dich an die Leitung. Du kannst im Konto die Rolle wechseln oder dich abmelden.</p>
+      <Link to="/konto" className="mt-4 py-3 text-mint-light font-semibold">Zum Konto</Link>
+    </main>;
+  }
   if (roles && !roles.includes(user.role)) return <KeinZugriff />;
   return children;
 }
@@ -135,7 +147,7 @@ const WARM = {
 };
 function useWarmTabs(user) {
   useEffect(() => {
-    if (!user) return undefined;
+    if (!user || expiredSubstitute(user)) return undefined;
     const idle = window.requestIdleCallback || ((fn) => setTimeout(fn, 1500));
     const cancel = window.cancelIdleCallback || clearTimeout;
     let n = 0;

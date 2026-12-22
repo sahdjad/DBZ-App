@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { GraduationCap, Plus, Trash2, Mic, Square, Paperclip } from 'lucide-react';
+import LoadError from '../components/LoadError.jsx';
 import AppLayout from '../components/AppLayout.jsx';
 import { api, peek } from '../lib/api.js';
 import { Card, CardHeader, Button, Badge, StatusBadge, Spinner, useToast } from '../components/ui.jsx';
@@ -16,7 +17,10 @@ export default function Pruefungen() {
 
 function StudentView() {
   const [list, setList] = useState(() => peek('/exams')?.exams ?? null);
-  useEffect(() => { api.get('/exams').then((d) => setList(d.exams)); }, []);
+  const [error, setError] = useState(null);
+  const load = () => api.get('/exams').then((d) => { setError(null); setList(d.exams); }).catch(setError);
+  useEffect(() => { load(); }, []);
+  if (error) return <LoadError error={error} retry={load} />;
   if (!list) return <Spinner />;
   if (!list.length) return <Card className="p-6 text-sage-muted">Aktuell sind keine Prüfungen verfügbar.</Card>;
   return (
@@ -47,10 +51,12 @@ function StudentView() {
 function ManagerView() {
   const [list, setList] = useState(() => peek('/exams')?.exams ?? null);
   const [creating, setCreating] = useState(false);
-  const load = () => api.get('/exams').then((d) => setList(d.exams));
+  const [error, setError] = useState(null);
+  const load = () => api.get('/exams').then((d) => { setError(null); setList(d.exams); }).catch(setError);
   useEffect(() => { load(); }, []);
 
   if (creating) return <CreateExam onDone={() => { setCreating(false); load(); }} onCancel={() => setCreating(false)} />;
+  if (error) return <LoadError error={error} retry={load} />;
   if (!list) return <Spinner />;
   return (
     <div className="space-y-4">

@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { ClipboardList, Plus, Pencil, Trash2, ChevronDown, History } from 'lucide-react';
+import LoadError from '../components/LoadError.jsx';
 import AppLayout from '../components/AppLayout.jsx';
 import { api, peek } from '../lib/api.js';
 import { Card, CardHeader, Button, StatusBadge, Spinner, useToast, ClassFolders } from '../components/ui.jsx';
@@ -29,7 +30,8 @@ export default function Protokolle() {
   const isLeadership = LEADERSHIP.includes(user.role);
   const canWrite = isManager || isRep || isLeadership;
 
-  const load = () => api.get('/protocols').then((d) => setProtocols(d.protocols)).catch((e) => { setProtocols([]); toast.push(e.message, 'error'); });
+  const [error, setError] = useState(null);
+  const load = () => api.get('/protocols').then((d) => { setError(null); setProtocols(d.protocols); }).catch(setError);
   useEffect(() => {
     load();
     if (canWrite) api.get('/classes').then((d) => setClasses(d.classes)).catch(() => {});
@@ -44,14 +46,15 @@ export default function Protokolle() {
   const shown = isLeadership ? (protocols || []).filter((p) => p.classId === cls) : protocols;
 
   const openNew = () => setForm({ classId: (isLeadership && cls) || classes[0]?.id || user.classIds?.[0] || '', date: today(), content: { ...EMPTY } });
-  const openEdit = (p) => setForm({ id: p.id, classId: p.classId, date: p.date, content: { ...EMPTY, ...p.content } });
+  const openEdit = (p) => setForm({ id: p.id, revision: p.revision ?? 0, classId: p.classId, date: p.date, content: { ...EMPTY, ...p.content } });
 
   const decide = async (id, decision) => {
     try {
-      await api.post(`/protocols/${id}/approve`, { decision });
+      await api.post(`/protocols/${id}/approve`, { decision, revision: protocols.find((p) => p.id === id)?.revision ?? 0 });
       toast.push(decision === 'approve' ? 'Protokoll freigegeben' : 'Zurückgegeben', 'success');
       load();
     } catch (err) {
+      if (err.status === 409) load();
       toast.push(err.message, 'error');
     }
   };
@@ -79,8 +82,9 @@ export default function Protokolle() {
         />
       )}
 
+      {error && <LoadError error={error} retry={load} />}
       {isLeadership && protocols && <ClassFolders groups={groups} selected={cls} onSelect={setCls} emptyText="Noch keine Protokolle." />}
-      {(!isLeadership || cls) && (
+      {!error && (!isLeadership || cls) && (
         !shown ? <Spinner /> : shown.length === 0 ? (
           <Card className="p-4 sm:p-5">
             <CardHeader title="Protokolle" icon={ClipboardList} />
@@ -245,18 +249,18 @@ function ProtocolForm({ form, setForm, classes, isRep, protocols, onDone }) {
   // Gibt es für Klasse+Datum schon ein Protokoll? Dann dieses bearbeiten.
   const existing = protocols.find((p) => p.classId === form.classId && p.date === form.date && p.id !== form.id);
   useEffect(() => {
-    if (existing && !form.id) setForm((f) => ({ ...f, id: existing.id, content: { ...EMPTY, ...existing.content } }));
+    if (existing && !form.id) setForm((f) => ({ ...f, id: existing.id, revision: existing.revision ?? 0, content: { ...EMPTY, ...existing.content } }));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [existing?.id]);
 
   // Schon freigegeben? Dann sieht die Klasse jede Änderung sofort (mit Hinweis).
   const approved = protocols.find((p) => p.id === form.id)?.status === 'approved';
-  const changeKey = (patch) => setForm((f) => ({ ...f, ...patch, id: undefined, content: f.id ? { ...EMPTY } : f.content }));
+  const changeKey = (patch) => setForm((f) => ({ ...f, ...patch, id: undefined, revision: 0, content: f.id ? { ...EMPTY } : f.content }));
 
   const save = async (submit) => {
     setBusy(true);
     try {
-      await api.post(`/classes/${form.classId}/protocols`, { date: form.date, content: form.content, submit });
+      await api.post(`/classes/${form.classId}/protocols`, { date: form.date, content: form.content, submit, protocolId: form.id, revision: form.revision ?? 0 });
       toast.push(approved ? 'Gespeichert – die Klasse wurde über die Änderung benachrichtigt' : isRep ? (submit ? 'Eingereicht – die Lehrkraft bestätigt' : 'Entwurf gespeichert') : 'Protokoll gespeichert', 'success');
       onDone();
     } catch (err) {

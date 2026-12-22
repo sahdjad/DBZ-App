@@ -1,6 +1,7 @@
-import { useEffect, useState, useCallback } from 'react';
+import { useEffect, useState, useCallback, useRef } from 'react';
 import { useAuth } from '../lib/AuthContext.jsx';
 import { Play, Square, QrCode, RefreshCw, Users2, DoorOpen, Printer, Clock, Trash2, ListChecks, RotateCcw, ChevronDown, MoreHorizontal } from 'lucide-react';
+import LoadError from '../components/LoadError.jsx';
 import AppLayout from '../components/AppLayout.jsx';
 import { api, peek } from '../lib/api.js';
 import { Card, CardHeader, Button, Badge, StatusBadge, Spinner, SkeletonRows, Section, ListGroup, Segmented, EmptyState, useToast, useSelection, SelectCheck, SelectionBar } from '../components/ui.jsx';
@@ -87,19 +88,34 @@ function TeacherUnterricht() {
   const [door, setDoor] = useState(null); // fester Tür-QR der Klasse
   const [doorOpen, setDoorOpen] = useState(false);
 
-  useEffect(() => {
-    api.get('/sessions/today').then((d) => {
-      setSessions(d.sessions);
-      if (d.sessions[0]) setActive(d.sessions[0].id);
-    });
-  }, []);
+  const [sessionError, setSessionError] = useState(null);
+  const [attendanceError, setAttendanceError] = useState(null);
+  const latest = useRef(0);
+  const pendingAttendance = useRef(false);
+  const loadSessions = () => api.get('/sessions/today').then((d) => {
+    setSessionError(null);
+    setSessions(d.sessions);
+    setActive((sid) => d.sessions.some((s) => s.id === sid) ? sid : d.sessions[0]?.id ?? null);
+  }).catch(setSessionError);
+  useEffect(() => { loadSessions(); }, []);
 
   const loadAttendance = useCallback(async (sid) => {
     if (!sid) return;
-    const d = await api.get(`/sessions/${sid}/attendance`);
-    setAttendance(d.attendance);
-    setSession(d.session);
-    if (d.session?.classId) api.get(`/classes/${d.session.classId}/checkin-qr`).then(setDoor).catch(() => {});
+    const seq = ++latest.current;
+    pendingAttendance.current = true;
+    try {
+      const d = await api.get(`/sessions/${sid}/attendance`);
+      if (seq !== latest.current) return;
+      setAttendanceError(null);
+      setAttendance(d.attendance);
+      setSession(d.session);
+      if (d.session?.classId) api.get(`/classes/${d.session.classId}/checkin-qr`)
+        .then((qr) => { if (seq === latest.current) setDoor(qr); }).catch(() => {});
+    } catch (err) {
+      if (seq === latest.current) setAttendanceError(err);
+    } finally {
+      if (seq === latest.current) pendingAttendance.current = false;
+    }
   }, []);
 
   const openCheckin = async () => {
@@ -127,11 +143,15 @@ function TeacherUnterricht() {
   };
 
   useEffect(() => {
-    if (!active) return;
+    if (!active || attendanceError) return;
     loadAttendance(active);
-    const t = setInterval(() => loadAttendance(active), 8000); // Live-Aktualisierung
+    // Die Wiederholungen eines Abrufs können länger als das Intervall dauern.
+    // Ein laufender Abruf muss sein Ergebnis oder seinen Fehler anzeigen können.
+    const t = setInterval(() => {
+      if (!document.hidden && !pendingAttendance.current) loadAttendance(active);
+    }, 8000);
     return () => clearInterval(t);
-  }, [active, loadAttendance]);
+  }, [active, loadAttendance, attendanceError]);
 
   const start = async () => {
     const d = await api.post(`/sessions/${active}/start`);
@@ -181,7 +201,10 @@ function TeacherUnterricht() {
 
   // Erst zeigen, wenn Sitzung UND Anwesenheit da sind -- sonst springt die
   // Seite, wenn Knöpfe und Liste nachträglich erscheinen (gemessen: CLS 0,2).
-  if (!sessions || (sessions.length > 0 && !session)) return <AppLayout title="Unterricht"><Spinner /></AppLayout>;
+  if (sessionError || (active && attendanceError)) return <AppLayout title="Unterricht">
+    <LoadError error={sessionError || attendanceError} retry={sessionError ? loadSessions : () => loadAttendance(active)} />
+  </AppLayout>;
+  if (!sessions || (sessions.length > 0 && session?.id !== active)) return <AppLayout title="Unterricht"><Spinner /></AppLayout>;
   if (!sessions.length) return <AppLayout title="Unterricht"><Card><EmptyState icon={Users2} title="Heute kein Unterricht" text="Heute ist keine Sitzung für deine Klassen geplant." /></Card></AppLayout>;
 
   const counts = (attendance || []).reduce((m, r) => { const k = ['present', 'late', 'excused'].includes(r.status) ? r.status : 'absent'; m[k] = (m[k] || 0) + 1; return m; }, {});
@@ -191,7 +214,7 @@ function TeacherUnterricht() {
     <AppLayout title="Unterricht">
       <SchoolDayBanner />
       {sessions.length > 1 && (
-        <Segmented className="w-full mb-4" options={sessions.map((s) => [s.id, s.className])} value={active} onChange={(id) => { setActive(id); setQr(null); }} />
+        <Segmented className="w-full mb-4" options={sessions.map((s) => [s.id, s.className])} value={active} onChange={(id) => { setActive(id); setQr(null); setDoor(null); }} />
       )}
 
       {/* Sitzung */}

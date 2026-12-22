@@ -1,3 +1,4 @@
+import { meaningfulContentWords, ABSENCE_REASON_MIN_WORDS } from './absence.js';
 // REST-API der DBZ-App. Alle Routen hängen unter /api.
 //
 // Sicherheit: Jede sensible Route prüft serverseitig Rolle UND Scope
@@ -390,6 +391,8 @@ function visibleClasses(user) {
 // Heutiges Datum in Ortszeit der Schule (TZ, siehe tz.js) -- nicht UTC.
 const localDateKey = (d = new Date()) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 const todayKey = () => localDateKey();
+const schoolDate = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Europe/Berlin' });
+const schoolTime = new Intl.DateTimeFormat('de-DE', { timeZone: 'Europe/Berlin', hour: '2-digit', minute: '2-digit' });
 
 /** Kombiniert ein Datum (YYYY-MM-DD) mit einer Uhrzeit (HH:MM) zu ISO. */
 function combineDateTime(dateKey, time) {
@@ -902,7 +905,7 @@ function inviteView(inv) {
 router.get('/invite/:token', (req, res) => {
   const inv = findInviteByToken(req.params.token);
   const v = validateInvite(inv);
-  if (!v.ok) return res.status(400).json({ valid: false, reason: v.reason });
+  if (!v.ok) return res.status(400).json({ valid: false, reason: v.reason, error: `Diese Einladung ist ${v.reason}. Bitte fordere einen neuen Link an.` });
   res.json({
     valid: true,
     role: inv.intendedRole,
@@ -2093,7 +2096,7 @@ function studentAssignments(studentId) {
     .filter((a) => targetsFor(a).includes(studentId))
     .map((a) => {
       const sub = db.all('submissions').find((s) => s.assignmentId === a.id && s.studentId === studentId);
-      const review = sub ? db.all('reviews').find((r) => r.submissionId === sub.id) : null;
+      const review = sub && sub.status !== 'submitted' ? db.all('reviews').find((r) => r.submissionId === sub.id) : null;
       const due = effectiveDue(a, studentId);
       const overdue = due ? new Date(due).getTime() < Date.now() : false;
       let status = 'not_opened';
@@ -2473,10 +2476,10 @@ router.get('/calendar', requireAuth, (req, res) => {
     const d = new Date(due);
     if (d < fromD || d > toD) return;
     events.push({
-      date: due.slice(0, 10),
+      date: schoolDate.format(d),
       type: 'deadline',
       title: who ? `${a.title} · ${who}` : a.title,
-      time: d.toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' }),
+      time: schoolTime.format(d),
     });
   };
   if (STUDENT_ROLES.includes(req.user.role)) {
@@ -2719,7 +2722,7 @@ function buildCalendarIcs(user) {
     const d = new Date(due);
     if (d < fromD || d > toD) return;
     const t = d.toLocaleTimeString('de-DE', { timeZone: 'Europe/Berlin', hour: '2-digit', minute: '2-digit' });
-    push({ uid: `due-${a.id}-${who || 'me'}`, start: icsDate(due.slice(0, 10)), allDay: true, summary: `Frist ${t}: ${a.title}${who ? ' · ' + who : ''}` });
+    push({ uid: `due-${a.id}-${who || 'me'}`, start: icsDate(schoolDate.format(d)), allDay: true, summary: `Frist ${t}: ${a.title}${who ? ' · ' + who : ''}` });
   };
   if (STUDENT_ROLES.includes(user.role)) db.all('assignments').filter((a) => targetsFor(a).includes(user.id)).forEach((a) => addDue(a, effectiveDue(a, user.id)));
   else if (user.role === ROLES.ELTERN) (user.childIds || []).forEach((cid) => { const ch = findUserById(cid); db.all('assignments').filter((a) => targetsFor(a).includes(cid)).forEach((a) => addDue(a, effectiveDue(a, cid), ch?.name)); });
@@ -2769,16 +2772,11 @@ router.get('/calendar/:token', (req, res) => {
 
 router.get('/absence-reasons', requireAuth, (_req, res) => res.json({ reasons: ABSENCE_REASONS }));
 
-// Grußformeln/Höflichkeitsfloskeln zählen nicht als Begründungs-Inhalt – sonst
-// reicht "As-salamu alaikum ..." allein, um eine reine Zeichenanzahl-Prüfung zu
-// erfüllen, ohne dass wirklich etwas gesagt wird.
-const GREETING_FILLER_RE = /\b(as-?salamu?\s*alaikum\S*|wa\s*alaikum\s*(as-?)?salam\S*|salamun\S*|hallo|hi|guten\s+(morgen|tag|abend)|liebe[r]?\s+\S+|sehr\s+geehrte[r]?\s+\S+|mit\s+freundlichen\s+gr[uü][sß]+en|liebe\s+gr[uü][sß]e|vielen\s+dank|danke\s*(schön)?|bitte|mfg|lg|gr[uü][sß]e?)\b/gi;
-
-function meaningfulContentWords(text) {
-  const stripped = (text || '').replace(GREETING_FILLER_RE, ' ');
-  return stripped.split(/[^a-zA-ZäöüÄÖÜß]+/).filter((w) => w.length >= 3).length;
+function absenceFamily(item) {
+  const parents = db.all('users').filter((u) => u.role === ROLES.ELTERN && u.status === 'active'
+    && u.childIds?.includes(item.studentId));
+  return [item.studentId, ...parents.map((p) => p.id)];
 }
-const ABSENCE_REASON_MIN_WORDS = 5;
 
 router.post('/absence-requests', requireAuth, (req, res) => {
   const { studentId, classId, requestType, reasonCategory, comment, sessionDate } = req.body || {};
@@ -2804,6 +2802,14 @@ router.post('/absence-requests', requireAuth, (req, res) => {
   const valid = ['absent', 'late', 'leave_early', 'other'];
   if (!valid.includes(requestType)) return res.status(400).json({ error: 'Ungültiger Antragstyp' });
 
+  const day = sessionDate || todayKey();
+  if (typeof day !== 'string' || !DATE_RE.test(day) || !Number.isFinite(Date.parse(day)) || new Date(day).toISOString().slice(0, 10) !== day)
+    return res.status(400).json({ error: 'Ungültiges Datum' });
+  const duplicate = db.all('absence_requests').find((r) =>
+    r.studentId === targetStudentId && r.classId === cid && r.requestType === requestType &&
+    r.status !== 'rejected' && (r.sessionDate || localDateKey(new Date(r.createdAt))) === day);
+  if (duplicate) return res.status(409).json({ error: 'Für diesen Tag liegt bereits eine solche Meldung vor. Siehe „Meine Meldungen“.', requestId: duplicate.id });
+
   const reqItem = {
     id: newId('absreq'),
     studentId: targetStudentId,
@@ -2812,7 +2818,7 @@ router.post('/absence-requests', requireAuth, (req, res) => {
     requestType,
     reasonCategory: reasonCategory || 'sonstiges',
     comment: comment || '',
-    sessionDate: sessionDate || null,
+    sessionDate: day,
     status: 'pending',
     decidedBy: null,
     decidedAt: null,
@@ -2821,14 +2827,14 @@ router.post('/absence-requests', requireAuth, (req, res) => {
   db.insert('absence_requests', reqItem);
   // Verwalter der Klasse benachrichtigen.
   db.all('users')
-    .filter((u) => canManageClass(u, cid) && !isAdmin(u))
+    .filter((u) => canDecideForClass(u, cid) && !substituteExpired(u))
     .forEach((t) =>
       notify(t.id, {
         type: 'absence_pending',
         level: 'warning',
         title: student.name,
         body: 'Abwesenheit gemeldet – wartet auf deine Entscheidung',
-        deepLink: '/entschuldigungen',
+        deepLink: `/entschuldigungen?antrag=${reqItem.id}`,
       }),
     );
   res.json({ request: reqItem });
@@ -2879,17 +2885,20 @@ router.post('/absence-requests/:id/decide', requireAuth, (req, res) => {
   if (!canDecideForClass(req.user, item.classId)) return res.status(403).json({ error: 'Über Entschuldigungen entscheidet die Klassenlehrkraft' });
   const { decision } = req.body || {};
   const map = { approve: 'approved', reject: 'rejected', needs_info: 'needs_info' };
-  if (!map[decision]) return res.status(400).json({ error: 'Ungültige Entscheidung' });
+  if (!Object.hasOwn(map, decision)) return res.status(400).json({ error: 'Ungültige Entscheidung' });
+  if (item.status !== 'pending' || (item.revision ?? 0) !== (req.body?.revision ?? 0))
+    return res.status(409).json({ error: 'Dieser Antrag wurde inzwischen bearbeitet. Bitte den aktuellen Stand prüfen.' });
   const before = { status: item.status };
+  item.revision = (item.revision ?? 0) + 1;
   item.status = map[decision];
   item.decidedBy = req.user.id;
   item.decidedAt = new Date().toISOString();
   db.commit();
   audit(req.user.id, 'absence.decide', 'absence_request', item.id, before, { status: item.status });
-  notify(item.studentId, {
+  absenceFamily(item).forEach((id) => notify(id, {
     type: 'absence_decided',
     level: decision === 'approve' ? 'info' : 'warning',
-    title: 'Entscheidung zu deiner Abwesenheit',
+    title: `Abwesenheit · ${item.studentName}`,
     body:
       decision === 'approve'
         ? 'Deine Abwesenheit wurde genehmigt.'
@@ -2897,7 +2906,7 @@ router.post('/absence-requests/:id/decide', requireAuth, (req, res) => {
           ? 'Deine Abwesenheit wurde abgelehnt.'
           : 'Zu deiner Abwesenheit gibt es eine Rückfrage.',
     deepLink: '/abwesenheit',
-  });
+  }));
   res.json({ ok: true, status: item.status });
 });
 
@@ -2917,6 +2926,7 @@ router.post('/absence-requests/:id/comments', requireAuth, (req, res) => {
   const comment = { id: newId('arc'), authorId: req.user.id, authorName: req.user.name, isManager, body, createdAt: new Date().toISOString() };
   item.comments = item.comments || [];
   item.comments.push(comment);
+  item.revision = (item.revision ?? 0) + 1;
   if (!isManager && item.status === 'needs_info') {
     item.status = 'pending';
     item.decidedBy = null;
@@ -2924,12 +2934,12 @@ router.post('/absence-requests/:id/comments', requireAuth, (req, res) => {
   }
   db.commit();
   audit(req.user.id, 'absence.comment', 'absence_request', item.id);
-  const recipients = isManager ? [item.studentId] : classManagersOfClasses([item.classId]).map((m) => m.id);
+  const recipients = isManager ? absenceFamily(item) : db.all('users').filter((u) => canDecideForClass(u, item.classId) && !substituteExpired(u)).map((u) => u.id);
   recipients.forEach((id) => notify(id, {
     type: 'absence_decided', level: 'info',
     title: isManager ? 'Rückfrage zu deiner Abwesenheit' : 'Antwort auf Rückfrage',
-    body: `${req.user.name}: ${body.slice(0, 100)}`,
-    deepLink: '/abwesenheit',
+    body: `Neue Nachricht zur Abwesenheit von ${item.studentName}.`,
+    deepLink: isManager ? '/abwesenheit' : `/entschuldigungen?antrag=${item.id}`,
   }));
   res.json({ ok: true, request: item });
 });
@@ -3324,6 +3334,18 @@ router.get('/assignments', requireAuth, (req, res) => {
       .map((a) => decorateForStudent(a, req.user.id));
     return res.json({ assignments: list.sort(byDueThenNew) });
   }
+  if (req.user.role === ROLES.ELTERN) {
+    const list = (req.user.childIds || []).flatMap((childId) => {
+      const child = findUserById(childId);
+      if (!child) return [];
+      const assigned = db.all('assignments').filter((a) => targetsFor(a).includes(childId));
+      return thisYearFor(req.user, assigned, (a) => a.dueAt || a.createdAt).map((a) => {
+        const { id, title, subjectName, dueAt, studentStatus } = decorateForStudent(a, childId);
+        return { id, title, subjectName, dueAt, studentStatus, childId, childName: child.name, readOnly: true };
+      });
+    });
+    return res.json({ assignments: list.sort(byDueThenNew) });
+  }
   if (isClassManager(req.user)) {
     const showArchived = req.query.archived === '1';
     const list = db
@@ -3407,7 +3429,7 @@ router.get('/assignments/:id', requireAuth, (req, res) => {
   if (STUDENT_ROLES.includes(req.user.role)) {
     if (!targetsFor(a).includes(req.user.id)) return res.status(403).json({ error: 'Kein Zugriff' });
     const sub = db.all('submissions').find((s) => s.assignmentId === a.id && s.studentId === req.user.id);
-    const review = sub ? db.all('reviews').find((r) => r.submissionId === sub.id) : null;
+    const review = sub && sub.status !== 'submitted' ? db.all('reviews').find((r) => r.submissionId === sub.id) : null;
     return res.json({ assignment: decorateForStudent(a, req.user.id), submission: sub || null, review });
   }
   if (!canManageClass(req.user, a.classId)) return res.status(403).json({ error: 'Kein Zugriff' });
@@ -3500,6 +3522,8 @@ router.post(
     if (!files.length && !text)
       return res.status(400).json({ error: 'Bitte Text eingeben oder eine Datei hochladen' });
 
+    // Während des Datei-Uploads kann bereits die erste Abgabe angelegt worden sein.
+    sub = db.all('submissions').find((s) => s.assignmentId === a.id && s.studentId === req.user.id);
     if (!sub) {
       sub = {
         id: newId('sub'),
@@ -3519,6 +3543,9 @@ router.post(
       sub.text = text || sub.text;
       sub.files = [...sub.files, ...files];
       sub.status = 'submitted';
+      sub.revision = (sub.revision ?? 0) + 1;
+      delete sub.reviewedAt;
+      delete sub.hiddenInQueue;
       sub.submittedAt = new Date().toISOString();
       db.commit();
     }
@@ -3589,7 +3616,7 @@ router.get('/review-queue', requireAuth, requireRole(CLASS_MANAGERS), (req, res)
     .filter((s) => canManageClass(req.user, s.classId) && !s.hiddenInQueue && !byId('assignments', s.assignmentId)?.archived)
     .map((s) => {
       const a = byId('assignments', s.assignmentId);
-      const review = db.all('reviews').find((r) => r.submissionId === s.id);
+      const review = s.status !== 'submitted' && db.all('reviews').find((r) => r.submissionId === s.id);
       return {
         id: s.id,
         assignmentId: s.assignmentId,
@@ -3601,7 +3628,7 @@ router.get('/review-queue', requireAuth, requireRole(CLASS_MANAGERS), (req, res)
         text: s.text,
         files: (s.files || []).filter((f) => !f.deleted),
         status: s.status,
-        submittedAt: s.submittedAt,
+        submittedAt: s.submittedAt, revision: s.revision ?? 0,
         review: review || null,
         sameDay: sameDayInfo(s),
       };
@@ -3647,7 +3674,7 @@ router.get('/homework-overview', requireAuth, requireRole(CLASS_MANAGERS), (req,
         const due = effectiveDue(a, u.id);
         const done = !!sub && DONE_STATUSES.includes(sub.status);
         const overdue = !!due && new Date(due).getTime() < now;
-        const review = sub ? db.all('reviews').find((r) => r.submissionId === sub.id) : null;
+        const review = sub && sub.status !== 'submitted' ? db.all('reviews').find((r) => r.submissionId === sub.id) : null;
         return {
           assignmentId: a.id,
           state: done ? 'done' : sub?.status === 'revision_required' ? 'revision' : overdue ? 'missed' : 'open',
@@ -3655,7 +3682,7 @@ router.get('/homework-overview', requireAuth, requireRole(CLASS_MANAGERS), (req,
           submission: sub ? {
             id: sub.id, assignmentId: a.id, assignmentTitle: a.title, studentName: u.name, className: findClass(classId)?.name,
             text: sub.text, files: (sub.files || []).filter((f) => !f.deleted), status: sub.status, submittedAt: sub.submittedAt,
-            review: review || null, sameDay: sameDayInfo(sub),
+            revision: sub.revision ?? 0, review: review || null, sameDay: sameDayInfo(sub),
           } : null,
         };
       });
@@ -3707,8 +3734,13 @@ router.post('/submissions/:id/review', requireAuth, (req, res) => {
   const sub = byId('submissions', req.params.id);
   if (!sub) return res.status(404).json({ error: 'Abgabe nicht gefunden' });
   if (!canManageClass(req.user, sub.classId)) return res.status(403).json({ error: 'Kein Zugriff' });
-  const { gradeLabel, feedbackText, outcome, tajwid, pronunciation, fluency, memorization, errorCount } =
-    req.body || {};
+  if ((req.body?.revision ?? 0) !== (sub.revision ?? 0))
+    return res.status(409).json({ error: 'Abgabe oder Bewertung wurde geändert. Bitte die neue Fassung prüfen.' });
+  let review = db.all('reviews').find((r) => r.submissionId === sub.id);
+  const previous = sub.status === 'submitted' ? null : review;
+  const { gradeLabel, feedbackText, tajwid, pronunciation, fluency, memorization, errorCount } =
+    { ...previous, ...req.body };
+  const outcome = req.body?.outcome;
   if (!['passed', 'revision', 'revision_required'].includes(outcome)) return res.status(400).json({ error: 'Bitte „bestanden" oder „überarbeiten" wählen' });
   // Teilbewertungen sind Zahlen von 0 bis 100, die Fehlerzahl 0 bis 999.
   const scores = { tajwid, pronunciation, fluency, memorization };
@@ -3719,7 +3751,7 @@ router.post('/submissions/:id/review', requireAuth, (req, res) => {
   const errs = num(errorCount);
   if (errs !== null && !(Number.isInteger(errs) && errs >= 0 && errs <= 999)) return res.status(400).json({ error: 'Ungültige Fehlerzahl' });
   const passed = outcome === 'passed';
-  let review = db.all('reviews').find((r) => r.submissionId === sub.id);
+  sub.revision = (sub.revision ?? 0) + 1;
   const payload = {
     submissionId: sub.id,
     teacherId: req.user.id,
@@ -3750,7 +3782,7 @@ router.post('/submissions/:id/review', requireAuth, (req, res) => {
     body: passed ? 'Es gibt neues Feedback zu deiner Abgabe.' : 'Bitte überarbeite deine Abgabe.',
     deepLink: '/aufgaben',
   });
-  res.json({ review, status: sub.status });
+  res.json({ review, status: sub.status, revision: sub.revision });
 });
 
 const num = (v) => (v === undefined || v === null || v === '' ? null : Number(v));
@@ -3960,6 +3992,8 @@ router.post('/classes/:id/protocols', requireAuth, (req, res) => {
   const s = sessionForDate(klass, date);
   let p = db.all('protocols').find((x) => x.sessionId === s.id);
   const now = new Date().toISOString();
+  if (req.body?.revision !== undefined && (req.body.revision !== (p?.revision ?? 0) || (req.body.protocolId ?? null) !== (p?.id ?? null)))
+    return res.status(409).json({ error: 'Protokoll geändert. Bitte die aktuelle Fassung öffnen.' });
   const wasApproved = p?.status === 'approved';
   const changed = !!p && JSON.stringify(p.content || {}) !== JSON.stringify(content);
   if (!p) {
@@ -3969,6 +4003,7 @@ router.post('/classes/:id/protocols', requireAuth, (req, res) => {
     };
     db.insert('protocols', p);
   } else {
+    p.revision = (p.revision ?? 0) + 1;
     p.content = content;
     p.date = date;
     p.updatedAt = now;
@@ -3985,8 +4020,9 @@ router.post('/classes/:id/protocols', requireAuth, (req, res) => {
   } else if (req.body?.submit) {
     p.status = 'submitted';
     p.submittedAt = now;
-  } else if (p.status === 'returned') {
+  } else {
     p.status = 'draft';
+    p.submittedAt = null;
   }
   db.commit();
   audit(req.user.id, 'protocol.write', 'protocol', p.id, null, { date, status: p.status });
@@ -4043,6 +4079,9 @@ router.post('/sessions/:id/protocol', requireAuth, (req, res) => {
     db.insert('protocols', p);
   } else {
     if (p.status === 'approved') return res.status(400).json({ error: 'Protokoll ist bereits freigegeben' });
+    p.revision = (p.revision ?? 0) + 1;
+    p.status = 'draft';
+    p.submittedAt = null;
     p.content = content ?? p.content;
     if (protocolType) p.protocolType = protocolType;
     db.commit();
@@ -4056,6 +4095,8 @@ router.post('/protocols/:id/submit', requireAuth, (req, res) => {
   const isRep =
     req.user.role === ROLES.KLASSENSPRECHER && (req.user.classIds || []).includes(p.classId);
   if (!isRep && !canManageClass(req.user, p.classId)) return res.status(403).json({ error: 'Kein Zugriff' });
+  if (!['draft', 'returned'].includes(p.status) || (req.body?.revision ?? 0) !== (p.revision ?? 0))
+    return res.status(409).json({ error: 'Protokoll geändert. Bitte erneut öffnen.' });
   p.status = 'submitted';
   p.submittedAt = new Date().toISOString();
   db.commit();
@@ -4079,7 +4120,10 @@ router.post('/protocols/:id/approve', requireAuth, (req, res) => {
   if (!canManageClass(req.user, p.classId)) return res.status(403).json({ error: 'Kein Zugriff' });
   const { decision } = req.body || {};
   if (!['approve', 'return'].includes(decision)) return res.status(400).json({ error: 'Ungültige Entscheidung' });
+  if (p.status !== 'submitted' || (req.body?.revision ?? 0) !== (p.revision ?? 0))
+    return res.status(409).json({ error: 'Protokoll geändert oder zurückgezogen. Bitte erneut prüfen.' });
   const before = { status: p.status };
+  p.revision = (p.revision ?? 0) + 1;
   p.status = decision === 'approve' ? 'approved' : 'returned';
   p.reviewedBy = req.user.id;
   p.reviewedAt = new Date().toISOString();
@@ -4960,12 +5004,17 @@ router.post('/exams/:id/submit', requireAuth, requireRole(STUDENT_ROLES), (req, 
   if (!att) return res.status(400).json({ error: 'Kein aktiver Versuch' });
   if (att.status !== 'in_progress') return res.status(400).json({ error: 'Bereits abgegeben' });
   const answers = Array.isArray(req.body?.answers) ? req.body.answers : [];
-  att.answers = exam.questions.map((q) => {
-    const a = answers.find((x) => x.questionId === q.id) || {};
+  const validated = exam.questions.map((q) => {
+    const a = answers.find((x) => x?.questionId === q.id) || {};
     return q.type === 'text'
       ? { questionId: q.id, text: String(a.text || '').trim() }
-      : { questionId: q.id, selected: Array.isArray(a.selected) ? a.selected : [] };
+      : { questionId: q.id, selected: Array.isArray(a.selected)
+        ? a.selected.map((v) => Number.isInteger(v) ? q.options[v]?.id : v).filter((v) => q.options.some((o) => o.id === v))
+        : [] };
   });
+  if (validated.length && !validated.some((a) => a.text || a.selected?.length))
+    return res.status(400).json({ error: 'Bitte beantworte mindestens eine Frage.' });
+  att.answers = validated;
   att.submittedAt = new Date().toISOString();
   att.status = 'submitted';
   const sc = computeScores(exam, att);
@@ -6641,7 +6690,7 @@ router.post('/penalties', requireAuth, requireRole([...CLASS_MANAGERS, ROLES.KLA
     });
   } else {
     db.all('users')
-      .filter((u) => canManageClass(u, classId) && !isAdmin(u))
+      .filter((u) => u.role === ROLES.KLASSENLEHRER && canManageClass(u, classId))
       .forEach((t) =>
         notify(t.id, {
           type: 'penalty_pending',
@@ -6800,10 +6849,10 @@ router.post('/penalties/:id/request-payment', requireAuth, (req, res) => {
   db.commit();
   audit(req.user.id, 'penalty.request_payment', 'penalty', p.id);
   db.all('users')
-    .filter((u) => canManageClass(u, p.classId) && !isAdmin(u))
+    .filter((u) => canManageClass(u, p.classId) && u.role === ROLES.KLASSENLEHRER)
     .forEach((t) => notify(t.id, {
       type: 'penalty_payment_request', level: 'info',
-      title: 'Zahlung zu bestätigen',
+      title: p.type === 'money' ? 'Zahlung zu bestätigen' : 'Erledigung zu bestätigen',
       body: `${p.studentName} meldet ${penaltyText(p)} als bezahlt/erledigt.`,
       deepLink: '/strafen', refId: p.id,
     }));
@@ -6821,7 +6870,7 @@ router.post('/penalties/:id/confirm-payment', requireAuth, requireRole(CLASS_MAN
   p.settledAt = new Date().toISOString();
   db.commit();
   audit(req.user.id, 'penalty.confirm_payment', 'penalty', p.id);
-  notify(p.studentId, { type: 'penalty_settled', level: 'success', title: 'Zahlung bestätigt', body: `${penaltyText(p)} wurde als erledigt bestätigt.`, deepLink: '/strafen' });
+  notify(p.studentId, { type: 'penalty_settled', level: 'success', title: p.type === 'money' ? 'Zahlung bestätigt' : 'Erledigung bestätigt', body: `${penaltyText(p)} wurde als erledigt bestätigt.`, deepLink: '/strafen' });
   res.json({ penalty: penaltyView(p) });
 });
 
@@ -6835,7 +6884,7 @@ router.post('/penalties/:id/decline-payment', requireAuth, requireRole(CLASS_MAN
   p.paymentRequestedBy = null;
   db.commit();
   audit(req.user.id, 'penalty.decline_payment', 'penalty', p.id);
-  notify(p.studentId, { type: 'penalty_new', level: 'warning', title: 'Zahlung nicht bestätigt', body: `${penaltyText(p)} ist weiterhin offen.`, deepLink: '/strafen' });
+  notify(p.studentId, { type: 'penalty_new', level: 'warning', title: p.type === 'money' ? 'Zahlung nicht bestätigt' : 'Erledigung nicht bestätigt', body: `${penaltyText(p)} ist weiterhin offen.`, deepLink: '/strafen' });
   res.json({ penalty: penaltyView(p) });
 });
 
@@ -7528,7 +7577,9 @@ router.post('/push/unsubscribe', requireAuth, (req, res) => {
 // Anstehende Termine (Unterricht + Fristen) für die nächsten Tage.
 function upcomingFor(user, days = 14, limit = 5) {
   const today = new Date(`${todayKey()}T00:00:00`);
-  const end = new Date(today.getTime() + days * 86400000);
+  const end = new Date(today);
+  end.setDate(end.getDate() + days);
+  end.setHours(23, 59, 59, 999);
   const events = [];
   const classes = visibleClasses(user);
   for (let d = new Date(today); d <= end; d.setDate(d.getDate() + 1)) {
@@ -7540,11 +7591,18 @@ function upcomingFor(user, days = 14, limit = 5) {
     if (!due) return;
     const dd = new Date(due);
     if (dd < today || dd > end) return;
-    events.push({ date: due.slice(0, 10), type: 'deadline', title: who ? `${a.title} · ${who}` : a.title, time: new Date(due).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' }) });
+    events.push({ date: schoolDate.format(dd), type: 'deadline', title: who ? `${a.title} · ${who}` : a.title, time: schoolTime.format(dd) });
   };
   if (STUDENT_ROLES.includes(user.role)) db.all('assignments').filter((a) => targetsFor(a).includes(user.id)).forEach((a) => addDue(a, effectiveDue(a, user.id)));
   else if (user.role === ROLES.ELTERN) (user.childIds || []).forEach((cid) => { const ch = findUserById(cid); db.all('assignments').filter((a) => targetsFor(a).includes(cid)).forEach((a) => addDue(a, effectiveDue(a, cid), ch?.name)); });
   else if (isClassManager(user)) db.all('assignments').filter((a) => canManageClass(user, a.classId)).forEach((a) => addDue(a, a.dueAt));
+  for (const ev of db.all('events')) {
+    if ((ev.status && ev.status !== 'approved') || !canSeeSharedEvent(user, ev)) continue;
+    for (const date of expandEvent(ev, today, end)) {
+      events.push({ date, title: ev.title, type: ev.scope || 'personal',
+        time: ev.allDay ? '' : [ev.startTime, ev.endTime].filter(Boolean).join('–') });
+    }
+  }
   return events.sort((a, b) => a.date.localeCompare(b.date) || (a.time || '').localeCompare(b.time || '')).slice(0, limit);
 }
 
@@ -7624,7 +7682,7 @@ router.get('/dashboard', requireAuth, (req, res) => {
   if (req.user.role === ROLES.ELTERN) {
     const children = (req.user.childIds || []).map((cid) => {
       const child = findUserById(cid);
-      return child ? { id: child.id, name: child.name, attendance: attendanceStats(child.id) } : null;
+      return child ? { id: child.id, name: child.name, hasClass: !!homeClassId(child), attendance: attendanceStats(child.id) } : null;
     }).filter(Boolean);
     return res.json({ ...base, role: 'eltern', children });
   }
@@ -7820,7 +7878,7 @@ function applyChangeRequest(cr) {
 router.get('/admin/pending-registrations', requireAuth, requireRole(ROLES.SUPER_ADMIN, ROLES.LEITUNG), (req, res) => {
   let list = db.all('users').filter((u) => u.status === 'pending');
   if (req.user.isDemo) list = list.filter((u) => u.isDemo);
-  res.json({ users: list.map(publicUser) });
+  res.json({ users: list.map(publicUser), needsApproval: needsApproval(req.user) });
 });
 
 // Offene Registrierung freischalten: als Schüler einer Klasse (Standard) oder
@@ -8346,10 +8404,14 @@ router.post('/admin/users/bulk-delete', requireAuth, requireRole(ROLES.SUPER_ADM
 });
 
 router.post('/admin/classes', requireAuth, requireRole(ROLES.SUPER_ADMIN, ROLES.LEITUNG), (req, res) => {
-  const { name, weekday, startTime, endTime, type, language, kind } = req.body || {};
-  if (!name) return res.status(400).json({ error: 'Name erforderlich' });
+  const { name, weekday = 6, startTime = '14:00', endTime = '18:00', type, language, kind } = req.body || {};
+  if (!Number.isInteger(weekday) || weekday < 0 || weekday > 6)
+    return res.status(400).json({ error: 'Ungültiger Wochentag' });
+  if (![startTime, endTime].every((v) => typeof v === 'string' && HHMM.test(v)) || startTime >= endTime)
+    return res.status(400).json({ error: 'Das Kursende muss nach dem Beginn liegen.' });
+  if (typeof name !== 'string' || !name.trim()) return res.status(400).json({ error: 'Name erforderlich' });
   if (kind !== undefined && !CLASS_KINDS.includes(kind)) return res.status(400).json({ error: 'Ungültige Art der Klasse' });
-  const payload = { name: name.trim(), kind: kind === 'extra' ? 'extra' : 'regular', type: type || 'presence', language: language || 'de', weekday: Number.isFinite(weekday) ? weekday : 6, startTime: startTime || '14:00', endTime: endTime || '18:00' };
+  const payload = { name: name.trim(), kind: kind === 'extra' ? 'extra' : 'regular', type: type || 'presence', language: language || 'de', weekday, startTime, endTime };
 
   // Leitung: erst nach Bestätigung durch den System-Administrator wirksam.
   if (needsApproval(req.user)) {
@@ -8401,7 +8463,14 @@ router.get('/classes/:id/members', requireAuth, requireRole(CLASS_MANAGERS), (re
   if (!c) return res.status(404).json({ error: 'Klasse nicht gefunden' });
   if (!canManageClass(req.user, c.id)) return res.status(403).json({ error: 'Kein Zugriff' });
   const students = db.all('users').filter((u) => STUDENT_ROLES.includes(u.role) && u.status === 'active' && (!req.user.isDemo || u.isDemo));
-  const mini = (u) => ({ id: u.id, name: u.name, className: findClass(homeClassId(u))?.name || null });
+  const mini = (u) => ({
+    id: u.id, name: u.name, className: findClass(homeClassId(u))?.name || null,
+    conflicts: (u.classIds || []).map(findClass).filter((other) =>
+      other && other.id !== c.id && other.active !== false && other.weekday === c.weekday &&
+      c.startTime < other.endTime && c.endTime > other.startTime)
+      .map((other) => canManageClass(req.user, other.id)
+        ? `${other.name} (${other.startTime}–${other.endTime})` : 'Weiterer Unterricht'),
+  });
   const byName = (a, b) => a.name.localeCompare(b.name, 'de');
   res.json({
     kind: c.kind === 'extra' ? 'extra' : 'regular',
@@ -8800,7 +8869,7 @@ function rulesTextFor(classId) {
 
 // Darf der Nutzer den Katalog/die Regeln DIESER Klasse bearbeiten?
 function canEditClassRules(user, classId) {
-  if (!classId) return false;
+  if (!classId || user.role === ROLES.VERTRETUNG) return false;
   if (isAdmin(user)) return true;
   if (isClassManager(user) && canManageClass(user, classId)) return true;
   if (user.role === ROLES.KLASSENSPRECHER && (user.classIds || []).includes(classId)) return true;

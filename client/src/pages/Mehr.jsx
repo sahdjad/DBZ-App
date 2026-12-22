@@ -19,7 +19,7 @@ function MehrContent() {
   const inTabs = new Set(tabs.map((t) => t.to));
   const groups = groupNav(items.filter((i) => !inTabs.has(i.to)));
   return (
-    <div className="max-w-2xl mx-auto">
+    <div className="dbz-more max-w-2xl mx-auto">
       <button
         type="button"
         onClick={openAccounts}

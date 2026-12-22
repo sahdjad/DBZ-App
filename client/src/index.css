@@ -965,6 +965,7 @@ body {
   .day-hero figure { border-inline-start: 2px solid rgb(var(--c-mint) / .42); padding-inline-start: .85rem }
   .dbz-checkin { border-radius: 1.5rem; box-shadow:0 6px 16px #07382e15 }
   .dbz-tabbar {
+    transition: visibility 0s linear 150ms;
     inset-inline: 10px;
     bottom: max(10px,env(safe-area-inset-bottom));
     padding-bottom: 2px !important;
@@ -973,9 +974,63 @@ body {
     box-shadow: inset 0 1px 2px #ffffff42,0 4px 24px #07382e24,0 0 0 .5px #07382e18;
   }
   .dbz-tab-lens { border-radius: 2rem }
+  html[data-dbz-finishing-input] .dbz-tabbar,
   body:has(.mushaf-immersive) .dbz-tabbar,
   body:has([data-dbz-fullscreen]) .dbz-tabbar,
-  body:has(input:not([type=checkbox],[type=radio],[type=range],[type=file],[type=button],[type=submit]):focus,textarea:focus,[contenteditable=true]:focus) .dbz-tabbar { visibility:hidden; pointer-events:none }
+  body:has(input:not([type=checkbox],[type=radio],[type=range],[type=file],[type=button],[type=submit]):focus,textarea:focus,[contenteditable=true]:focus) .dbz-tabbar { visibility:hidden; pointer-events:none; transition-delay:0s }
+}
+
+@media (max-width: 767px) {
+  html:is([data-text='max'],[data-text='xxl']) .dbz-mobile-title { font-size: min(2.125rem, 11vw); }
+  html:is([data-text='max'],[data-text='xxl']) .nav-glass > div { height: auto; min-height: 60px; padding-inline: 8px; }
+  html:is([data-text='max'],[data-text='xxl']) .dbz-reader-entry { gap: 12px; padding: 18px 14px; }
+  html:is([data-text='max'],[data-text='xxl']) .dbz-reader-entry > span { width: 44px; height: 44px; }
+  html:is([data-text='max'],[data-text='xxl']) .dbz-more :is(a,button) > .flex-1 { min-width: 0; }
+  html:is([data-text='max'],[data-text='xxl']) .dbz-more a > span:first-child { width: 32px; height: 32px; }
+  html:is([data-text='max'],[data-text='xxl']) .dbz-more a > svg { display: none; }
+  html:is([data-text='max'],[data-text='xxl']) .dbz-account a[href='#/ausweis'] { padding-inline: 8px; }
+  html:is([data-text='max'],[data-text='xxl']) .nav-glass h1:not(.opacity-0) { font-size: 19px; line-height: 1.15; white-space: normal; overflow-wrap: anywhere; }
+  html:is([data-text='max'],[data-text='xxl']) .nav-glass :is(a,button) { width: 44px; height: 48px; flex: none; padding: 0; }
+  html:is([data-text='max'],[data-text='xxl']) .nav-glass img { width: 40px; height: 40px; }
+  html:is([data-text='max'],[data-text='xxl']) .dbz-page { padding-inline: 16px; }
+  html:is([data-text='max'],[data-text='xxl']) .dbz-more :is(a,button) { padding-inline: 12px; gap: 12px; }
+  html:is([data-text='max'],[data-text='xxl']) .dbz-more :is(a,button) > .shrink-0:first-child { width: 40px; height: 40px; }
+  html:is([data-text='max'],[data-text='xxl']) .dbz-more > button { flex-wrap: wrap; }
+  html:is([data-text='max'],[data-text='xxl']) .dbz-more > button > .flex-1 { flex-basis: 100%; }
+  html:is([data-text='max'],[data-text='xxl']) .dbz-more > button > svg { display: none; }
+  html:is([data-text='max'],[data-text='xxl']) .dbz-account > div { padding-inline: 14px; }
+  html:is([data-text='max'],[data-text='xxl']) .dbz-account > div > div { max-width: 100%; }
+  html:is([data-text='max'],[data-text='xxl']) .day-hero > div:first-child > .flex { flex-wrap: wrap; gap: 4px; }
+  html:is([data-text='max'],[data-text='xxl']) .day-hero [lang='ar'] { padding-top: 0; }
+  html:is([data-text='max'],[data-text='xxl']) .dbz-attendance { flex-direction: column; padding: 16px; }
+  html:is([data-text='max'],[data-text='xxl']) .dbz-attendance > .grid { grid-template-columns: minmax(0, 1fr); gap: 8px; width: 100%; }
+  html:is([data-text='max'],[data-text='xxl']) .dbz-attendance > .grid > div { display: flex; align-items: center; gap: 10px; }
+  html:is([data-text='max'],[data-text='xxl']) .dbz-seg { display: grid; grid-auto-flow: row; grid-template-columns: minmax(0, 1fr); }
+  html:is([data-text='max'],[data-text='xxl']) .dbz-seg .dbz-seg-thumb { display: none; }
+  html:is([data-text='max'],[data-text='xxl']) .dbz-seg [aria-selected=true] { background: rgb(var(--c-card)); box-shadow: var(--shadow-card); }
+  html:is([data-text='max'],[data-text='xxl']) .dbz-account .dbz-seg { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  html:is([data-text='max'],[data-text='xxl']) .dbz-account .dbz-seg button { padding-inline: 2px; }
+  html:is([data-text='max'],[data-text='xxl']) :is(.dbz-account,.dbz-more,.dbz-mobile-title,
+    .dbz-page:is([data-route='/dashboard'],[data-route='/quran'],[data-route='/aufgaben'],[data-route='/nachrichten'])) {
+    overflow-wrap: anywhere;
+    hyphens: auto;
+  }
+  html:is([data-text='max'],[data-text='xxl']) :is(.dbz-account,.dbz-more) .truncate {
+    white-space: normal;
+    overflow: visible;
+  }
+  html:is([data-text='max'],[data-text='xxl']) .dbz-account .grid-cols-3 {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  html:is([data-text='max'],[data-text='xxl']) .dbz-account :is(button, a, input, select) {
+    max-width: 100%;
+    white-space: normal;
+    height: auto;
+    min-height: 44px;
+  }
+  html:is([data-text='max'],[data-text='xxl']) .dbz-account .flex:not(.flex-col) {
+    flex-wrap: wrap;
+  }
 }
 
 .tartil-mic {

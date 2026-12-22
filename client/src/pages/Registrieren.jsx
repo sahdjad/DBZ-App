@@ -306,7 +306,7 @@ export default function Registrieren() {
               ) : !token || invalid ? (
                 <Card className="p-4 mb-4">
                   <p className="text-sm text-sage mb-3">
-                    {invalid ? <span className="text-status-absent">Einladung {invalid}. </span> : null}
+                    {invalid ? <span className="text-status-absent">{invalid} </span> : null}
                     Gib deinen Einladungscode ein (oder öffne den erhaltenen Link):
                   </p>
                   <div className="flex gap-2">

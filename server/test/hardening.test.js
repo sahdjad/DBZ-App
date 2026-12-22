@@ -147,7 +147,7 @@ test('Abwesenheit lässt sich nur an die eigene Klasse melden', async () => {
   const s = await loginAs('schueler@dbz.de');
   assert.equal((await s('POST', '/absence-requests', { ...body, classId: other.id })).status, 403);
   assert.equal((await s('POST', '/absence-requests', { ...body, classId: 'class_3' })).status, 200);
-  assert.equal((await s('POST', '/absence-requests', body)).status, 200, 'ohne Klasse: eigene Klasse');
+  assert.equal((await s('POST', '/absence-requests', { ...body, sessionDate: '2025-02-01' })).status, 200, 'ohne Klasse: eigene Klasse');
   const p = await loginAs('eltern@dbz.de');
   assert.equal((await p('POST', '/absence-requests', { ...body, studentId: 'user_yusuf', classId: other.id })).status, 403);
 });
@@ -511,8 +511,10 @@ test('Eingaben: Hausaufgabe, Bewertung, CSV-Export, Tadschwid-HTML, Verhaltensve
   assert.equal((await rev({ outcome: 'passed', tajwid: -5 })).status, 400);
   assert.equal((await rev({ outcome: 'passed', fluency: 'sehr gut' })).status, 400);
   assert.equal((await rev({ outcome: 'passed', errorCount: 1.5 })).status, 400);
-  assert.equal((await rev({ outcome: 'revision', feedbackText: 'Bitte nochmal' })).status, 200, 'Wert der App');
-  assert.equal((await rev({ outcome: 'passed', tajwid: 8, errorCount: 2 })).status, 200);
+  const first = await rev({ outcome: 'revision', feedbackText: 'Bitte nochmal' });
+  assert.equal(first.status, 200, 'Wert der App');
+  assert.equal((await rev({ outcome: 'passed', tajwid: 8, errorCount: 2 })).status, 409);
+  assert.equal((await rev({ revision: first.data.revision, outcome: 'passed', tajwid: 8, errorCount: 2 })).status, 200);
 
   // CSV: Formel-Anfänge werden entschärft, Zahlen bleiben Zahlen.
   const { db } = await import('../store.js');

@@ -7,7 +7,7 @@ import { Card, Button, Spinner, useToast, ClassFolders, ChoiceDialog } from '../
 import { lastSeenLabel } from '../lib/format.js';
 import { useAuth } from '../lib/AuthContext.jsx';
 
-const TEACHER_ROLES = ['klassenlehrer', 'vertretung'];
+const TEACHER_ROLES = ['klassenlehrer'];
 const INVITE_ROLE_LABELS = { schueler: 'Schüler', klassensprecher: 'Klassensprecher(in)', eltern: 'Eltern' };
 
 // Lehrkräfte können hier – ohne Umweg über die Verwaltung – einen
@@ -429,7 +429,7 @@ export default function Klassenliste() {
         {isTeacher && currentClass && <ClassInviteCard classId={classId} className={currentClass.name} />}
         {user.role === 'klassenlehrer' && <MyRequestsCard key={reqRev} />}
         {user.role === 'klassenlehrer' && currentClass && currentClass.kind !== 'extra' && <PendingStudentsCard classId={classId} className={currentClass.name} onTaken={load} />}
-        {currentClass && ['klassenlehrer', 'vertretung', 'leitung', 'super_admin'].includes(user.role) && (
+        {currentClass && ['klassenlehrer', 'leitung', 'super_admin'].includes(user.role) && (
           <ClassResetCard classId={classId} className={currentClass.name} onDone={load} />
         )}
         <div className="flex flex-wrap items-center gap-3">
@@ -519,14 +519,14 @@ export default function Klassenliste() {
                       </td>
                       <td className="py-3 px-3 text-center text-xs text-sage-muted whitespace-nowrap hidden xl:table-cell">{lastSeenLabel(r.lastSeenAt)}</td>
                       <td className="py-2 px-2 text-center">
-                        <button
+                        {user.role !== 'vertretung' && <button
                           onClick={(e) => { e.stopPropagation(); setMenuFor(r); }}
                           disabled={busyId === r.id}
                           aria-label={`Aktionen für ${r.name}`}
                           className="grid place-items-center h-9 w-9 rounded-lg border border-line text-sage hover:bg-subtle transition"
                         >
                           <MoreHorizontal size={18} />
-                        </button>
+                        </button>}
                       </td>
                     </tr>
                   ))}

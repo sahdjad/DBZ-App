@@ -185,7 +185,11 @@ function PendingTab() {
   const [picked, setPicked] = useState({});
   const [busy, setBusy] = useState(null);
 
-  const load = () => api.get('/admin/pending-registrations').then((d) => setList(d.users));
+  const [approvalRequired, setApprovalRequired] = useState(false);
+  const load = () => api.get('/admin/pending-registrations').then((d) => {
+    setList(d.users);
+    setApprovalRequired(d.needsApproval);
+  });
   useEffect(() => { load(); api.get('/classes').then((d) => setClasses(d.classes)); }, []);
 
   // picked[id] = { role, classIds }
@@ -228,7 +232,7 @@ function PendingTab() {
                   <div className="text-ivory">{u.name}</div>
                   <div className="text-xs text-sage-muted">{u.email}</div>
                 </div>
-                {!isSuperAdmin && <Badge tone="late">braucht Admin-Bestätigung</Badge>}
+                {approvalRequired && <Badge tone="late">braucht Admin-Bestätigung</Badge>}
               </div>
               {u.profile && (
                 <div className="text-xs text-sage-muted mb-3 space-y-0.5">
@@ -802,6 +806,10 @@ function ClassesTab() {
   const create = async (e) => {
     e.preventDefault();
     try {
+      if (!form.startTime || !form.endTime || form.endTime <= form.startTime) {
+        toast.push('Das Kursende muss nach dem Beginn liegen.', 'error');
+        return;
+      }
       const res = await api.post('/admin/classes', { ...form, weekday: Number(form.weekday) });
       toast.push(res.pending ? 'Zur Bestätigung an den Administrator gesendet' : 'Klasse erstellt', 'success');
       setForm({ name: '', kind: 'regular', weekday: 6, startTime: '14:00', endTime: '18:00' });
@@ -889,8 +897,11 @@ function CourseMembers({ classId, onChanged }) {
   const [pick, setPick] = useState('');
   const load = () => api.get(`/classes/${classId}/members`).then((d) => { setData(d); setPick(''); }).catch((e) => toast.push(e.message, 'error'));
   useEffect(() => { load(); }, [classId]);
+  const selected = data?.available.find((m) => m.id === pick);
+  const conflicts = selected?.conflicts?.join(', ');
   const add = async () => {
     if (!pick) return;
+    if (conflicts && !window.confirm(`${selected.name} hat zeitgleich Unterricht (${conflicts}). Trotzdem aufnehmen?`)) return;
     try { await api.post(`/classes/${classId}/members`, { studentId: pick }); toast.push('Teilnehmer aufgenommen', 'success'); load(); onChanged?.(); }
     catch (err) { toast.push(err.message, 'error'); }
   };
@@ -909,8 +920,9 @@ function CourseMembers({ classId, onChanged }) {
           <Button variant="ghost" size="sm" onClick={() => remove(m.id)}><XCircle size={15} /> Austragen</Button>
         </div>
       ))}
-      <div className="flex items-center gap-2">
-        <select className="input py-1 text-sm w-auto flex-1" aria-label="Schüler" value={pick} onChange={(e) => setPick(e.target.value)}>
+      {conflicts && <p role="status" className="text-sm text-status-late">Zeitüberschneidung mit {conflicts}</p>}
+      <div className="flex flex-wrap items-center gap-2">
+        <select className="input py-1 text-sm min-w-0 flex-1" aria-label="Schüler" value={pick} onChange={(e) => setPick(e.target.value)}>
           <option value="">– Schüler wählen –</option>
           {data.available.map((m) => <option key={m.id} value={m.id}>{m.name}{m.className ? ` (${m.className})` : ''}</option>)}
         </select>

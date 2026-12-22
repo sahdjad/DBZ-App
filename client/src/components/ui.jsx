@@ -407,6 +407,7 @@ export function StatusBadge({ status }) {
     passed: { tone: 'present', label: 'Bestanden' },
     revision_required: { tone: 'late', label: 'Überarbeiten' },
     submitted: { tone: 'mint', label: 'Abgegeben' },
+    released: { tone: 'present', label: 'Freigegeben' },
     not_opened: { tone: 'neutral', label: 'Offen' },
     missed: { tone: 'absent', label: 'Verpasst' },
     pending: { tone: 'late', label: 'Wartet' },

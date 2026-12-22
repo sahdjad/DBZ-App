@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useParams, useNavigate } from 'react-router-dom';
 import { MessagesSquare, Plus, Send, ArrowLeft, ChevronLeft, Paperclip, Mic, Square, X, SmilePlus, FileText, Undo2, CheckCheck, Check, Trash2, ListChecks, Megaphone, Users, Inbox, Search, Copy, MessageCircle } from 'lucide-react';
+import LoadError from '../components/LoadError.jsx';
 import AppLayout from '../components/AppLayout.jsx';
 import { api, peek } from '../lib/api.js';
 import { useAuth } from '../lib/AuthContext.jsx';
@@ -38,8 +39,26 @@ export default function Nachrichten() {
   const isStaff = STAFF_ROLES.includes(user?.role);
   const [broadcastId, setBroadcastId] = useState(null);
 
-  const loadThreads = () => api.get('/threads').then((d) => { setThreads(d.threads); refreshBadges(); });
-  useEffect(() => { loadThreads(); }, []);
+  const [listError, setListError] = useState(null);
+  const loadThreads = (silent = false) => api.get('/threads').then((d) => {
+    setListError(null);
+    setThreads(d.threads);
+    if (!silent) refreshBadges();
+  }).catch(setListError);
+  useEffect(() => {
+    loadThreads();
+    const update = () => { if (!document.hidden) loadThreads(true); };
+    const timer = setInterval(update, 12000);
+    window.addEventListener('focus', update);
+    window.addEventListener('online', update);
+    document.addEventListener('visibilitychange', update);
+    return () => {
+      clearInterval(timer);
+      window.removeEventListener('focus', update);
+      window.removeEventListener('online', update);
+      document.removeEventListener('visibilitychange', update);
+    };
+  }, []);
   // Deep-Link aus einer Push-Benachrichtigung: direkt den Thread öffnen.
   useEffect(() => { if (threadId) { setActiveId(threadId); setView('thread'); } }, [threadId]);
 
@@ -80,7 +99,7 @@ export default function Nachrichten() {
           <Button variant="ghost" onClick={selection.clear}><X size={18} /> Abbrechen</Button>
         </div>
       ) : (
-        <div className="flex justify-end gap-2 mb-4">
+        <div className="flex flex-wrap justify-end gap-2 mb-4">
           {threads?.length > 0 && (
             <Button variant="ghost" disabled={!visibleThreads.length} onClick={() => selection.start()} aria-label="Auswählen" title="Auswählen"><ListChecks size={18} /> <span className="md:hidden lg:inline">Auswählen</span></Button>
           )}
@@ -96,7 +115,7 @@ export default function Nachrichten() {
         <button disabled={selection.active} aria-pressed={unreadOnly} onClick={() => setUnreadOnly(!unreadOnly)}
           className="min-h-11 rounded-full bg-card border border-line px-3 text-footnote aria-pressed:bg-mint aria-pressed:text-onaccent">Ungelesen</button>
       </div>}
-      {!threads ? <Spinner /> : threads.length === 0 ? (
+      {listError ? <LoadError error={listError} retry={() => loadThreads()} /> : !threads ? <Spinner /> : threads.length === 0 ? (
         <Card><EmptyState icon={MessagesSquare} title="Noch keine Nachrichten." /></Card>
       ) : (
         <div className="bg-card border border-line/70 rounded-2xl shadow-card overflow-hidden divide-y divide-line/70">
@@ -309,14 +328,15 @@ function NewThread({ onCancel, onOpen, onBroadcast }) {
   const [asBox, setAsBox] = useState('');
   const [q, setQ] = useState('');
 
-  useEffect(() => {
-    api.get('/message-contacts').then((d) => {
+  const [error, setError] = useState(null);
+  const load = () => api.get('/message-contacts').then((d) => {
+      setError(null);
       setData(d);
       if (d.contacts?.length) setRecipientId(d.contacts[0].id);
       else if (d.boxes?.length) setRecipientId(d.boxes[0].id);
       setAsBox(d.sendAs?.[0]?.key || '');
-    });
-  }, []);
+    }).catch(setError);
+  useEffect(() => { load(); }, []);
 
   const staff = Boolean(data?.sendAs);
   const send = async ({ body, file }) => {
@@ -361,7 +381,7 @@ function NewThread({ onCancel, onOpen, onBroadcast }) {
         <span className="text-ivory">Neue Nachricht</span>
       </div>
       <div className="p-4 space-y-3">
-        {!data ? <Spinner /> : !staff ? (
+        {error ? <LoadError error={error} retry={load} /> : !data ? <Spinner /> : !staff ? (
           data.contacts.length === 0 ? (
             <p className="text-sage-muted text-sm">Gerade ist niemand erreichbar.</p>
           ) : (
@@ -416,7 +436,10 @@ function NewThread({ onCancel, onOpen, onBroadcast }) {
 function BroadcastList({ onOpen }) {
   const [list, setList] = useState(() => peek('/broadcasts')?.broadcasts ?? null);
   const [open, setOpen] = useState(false);
-  useEffect(() => { api.get('/broadcasts').then((d) => setList(d.broadcasts)).catch(() => setList([])); }, []);
+  const [error, setError] = useState(null);
+  const load = () => api.get('/broadcasts').then((d) => { setError(null); setList(d.broadcasts); }).catch(setError);
+  useEffect(() => { load(); }, []);
+  if (error) return <LoadError error={error} retry={load} />;
   if (!list?.length) return null;
   return (
     <Card className="p-0 mb-3 overflow-hidden">
@@ -447,7 +470,10 @@ function BroadcastList({ onOpen }) {
 
 function BroadcastDetail({ id, onBack, onOpenThread }) {
   const [data, setData] = useState(null);
-  useEffect(() => { api.get(`/broadcasts/${id}`).then(setData).catch(() => setData(null)); }, [id]);
+  const [error, setError] = useState(null);
+  const load = () => api.get(`/broadcasts/${id}`).then((d) => { setError(null); setData(d); }).catch(setError);
+  useEffect(() => { load(); }, [id]);
+  if (error) return <LoadError error={error} retry={load} back="/nachrichten" />;
   if (!data) return <Spinner />;
   const b = data.broadcast;
   return (
@@ -507,10 +533,27 @@ function ThreadView({ id, onBack }) {
   const bottomRef = useRef(null);
 
   // Das Öffnen markiert den Thread als gelesen -> Zähler/Badges aktualisieren.
-  const load = () => api.get(`/threads/${id}`).then((d) => { setData(d.thread); refreshBadges(); });
+  const [error, setError] = useState(null);
+  const request = useRef(0);
+  const pending = useRef(false);
+  const load = async () => {
+    const current = ++request.current;
+    pending.current = true;
+    try {
+      const d = await api.get(`/threads/${id}`);
+      if (request.current !== current) return;
+      setError(null);
+      setData(d.thread);
+      refreshBadges();
+    } catch (err) {
+      if (request.current === current) setError(err);
+    } finally {
+      if (request.current === current) pending.current = false;
+    }
+  };
   useEffect(() => {
     load();
-    const t = setInterval(load, 6000); // leichte Live-Aktualisierung
+    const t = setInterval(() => { if (!document.hidden && !pending.current) load(); }, 6000); // leichte Live-Aktualisierung
     return () => clearInterval(t);
     // eslint-disable-next-line
   }, [id]);
@@ -555,6 +598,7 @@ function ThreadView({ id, onBack }) {
     }
   };
 
+  if (error && !data) return <LoadError error={error} retry={load} back="/nachrichten" />;
   if (!data) return <Spinner />;
   const meId = data.meId;
   // Namen über Nachrichten: in Gruppen und wenn auf der anderen Seite mehrere schreiben.
@@ -570,6 +614,7 @@ function ThreadView({ id, onBack }) {
 
   return (
     <ChatFrame phone={phone} vv={vv}>
+      {error && <p role="status" className="p-2 text-sage">Nachrichten konnten nicht aktualisiert werden.</p>}
       {phone ? (
         // iPhone: eigene Kopfzeile wie in Messenger-Apps (ganzer Bildschirm).
         <div className="nav-surface nav-glass shrink-0 relative z-[2] isolate flex items-center gap-2 pl-1 pr-3 pb-1.5" style={{ paddingTop: 'max(calc(env(safe-area-inset-top) + var(--dbz-edge, 0px)), 0.5rem)' }}>

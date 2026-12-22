@@ -136,7 +136,7 @@ function StudentHome({ d, rep = false }) {
       )}
 
       <Section title="Anwesenheit" action={<Link to="/anwesenheit" className="text-subhead text-mint-light dark:text-mint font-medium">Details</Link>}>
-        <Card className="p-4 sm:p-5 flex items-center gap-5">
+        <Card className="dbz-attendance p-4 sm:p-5 flex items-center gap-5">
           <Ring value={rate} size={76} stroke={7} label={`${rate}%`} />
           <div className="grid grid-cols-3 gap-4 flex-1 min-w-0">
             <Stat label="Anwesend" value={a.present} tone="present" />
@@ -326,7 +326,7 @@ function Upcoming({ items }) {
     <Section title="Anstehend" action={<Link to="/kalender" className="text-subhead text-mint-light dark:text-mint font-medium">Kalender</Link>}>
       <ListGroup>
         {items.map((e, i) => {
-          const d = new Date(e.date);
+          const d = new Date(`${e.date}T12:00:00`);
           return (
             <div key={i} className="flex items-center gap-3.5 px-4 py-3">
               <span className="w-11 shrink-0 text-center leading-none">
@@ -336,7 +336,7 @@ function Upcoming({ items }) {
               <span className="min-w-0 flex-1">
                 <span className="block text-body text-ivory truncate">{e.title}</span>
                 <span className="flex items-center gap-1 text-footnote text-sage-muted">
-                  {e.type === 'lesson' ? <GraduationCap size={13} /> : <Clock size={13} />} {e.time}
+                  {e.type === 'lesson' ? <GraduationCap size={13} /> : <Clock size={13} />} {e.time || 'Ganztägig'}
                 </span>
               </span>
             </div>

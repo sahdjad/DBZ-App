@@ -47,7 +47,7 @@ export default function Konto() {
     <AppLayout title="Konto & Einstellungen">
       {/* Handy: eine Spalte (kompakt, untereinander). Tablet/Desktop: zwei
           Spalten, damit die Breite genutzt wird und keine überlange Seite entsteht. */}
-      <div className="max-w-4xl mx-auto grid gap-4 sm:grid-cols-2 items-start">
+      <div className="dbz-account max-w-4xl mx-auto grid grid-cols-1 gap-4 sm:grid-cols-2 items-start">
         <Card className="p-5 sm:col-span-2">
           <div className="flex flex-col sm:flex-row items-center sm:items-center gap-4 text-center sm:text-left">
             <Avatar name={user.name} size={72} />

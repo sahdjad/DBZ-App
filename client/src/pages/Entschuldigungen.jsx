@@ -1,6 +1,9 @@
 import { createPortal } from 'react-dom';
 import { useState, useEffect, useMemo } from 'react';
 import { ClipboardCheck, MessageCircle, Send, X, ChevronRight } from 'lucide-react';
+import { useSearchParams } from 'react-router-dom';
+import { reasonLabel } from '../../../server/absence.js';
+import LoadError from '../components/LoadError.jsx';
 import AppLayout from '../components/AppLayout.jsx';
 import { api, peek } from '../lib/api.js';
 import { Card, CardHeader, Button, StatusBadge, Spinner, useToast, ClassFolders, useBackToClose } from '../components/ui.jsx';
@@ -74,7 +77,7 @@ function RequestRow({ r, decide, onCommentSent, defaultOpen, onShow }) {
                 </span>
               )}
             </div>
-            <div className="text-footnote text-sage-muted line-clamp-2 mt-0.5">Grund: {r.reasonCategory}{r.comment ? ` · ${r.comment}` : ''} · {r.sessionDate ? fmt(r.sessionDate) : fmt(r.createdAt)}</div>
+            <div className="text-footnote text-sage-muted line-clamp-2 mt-0.5">Grund: {reasonLabel(r.reasonCategory)}{r.comment ? ` · ${r.comment}` : ''} · {r.sessionDate ? fmt(r.sessionDate) : fmt(r.createdAt)}</div>
             <div className="text-caption text-mint mt-1 inline-flex items-center gap-0.5">Ganze Nachricht ansehen <ChevronRight size={12} /></div>
           </button>
           <button type="button" onClick={() => setOpen((o) => !o)} aria-expanded={open}
@@ -99,22 +102,27 @@ function RequestRow({ r, decide, onCommentSent, defaultOpen, onShow }) {
 export default function Entschuldigungen() {
   const toast = useToast();
   const [list, setList] = useState(() => peek('/absence-requests')?.requests ?? null);
-  const [shownId, setShownId] = useState(null);
+  const [params] = useSearchParams();
+  const [shownId, setShownId] = useState(params.get('antrag'));
+  useEffect(() => setShownId(params.get('antrag')), [params]);
+  const [error, setError] = useState(null);
 
-  const load = () => api.get('/absence-requests').then((d) => setList(d.requests));
+  const load = () => api.get('/absence-requests').then((d) => { setError(null); setList(d.requests); }).catch(setError);
   useEffect(() => { load(); }, []);
 
   const decide = async (id, decision) => {
     try {
-      await api.post(`/absence-requests/${id}/decide`, { decision });
+      await api.post(`/absence-requests/${id}/decide`, { decision, revision: list.find((r) => r.id === id)?.revision ?? 0 });
       toast.push('Entscheidung gespeichert', 'success');
       setShownId(null);
       load();
     } catch (err) {
+      if (err.status === 409) { setShownId(null); load(); }
       toast.push(err.message, 'error');
     }
   };
 
+  if (error) return <AppLayout title="Entschuldigungen"><LoadError error={error} retry={load} /></AppLayout>;
   if (!list) return <AppLayout title="Entschuldigungen"><Spinner /></AppLayout>;
   // Leitung/Admin: nur Einsicht, nach Klassen geordnet (entscheiden tut die Lehrkraft).
   if (list.length && list.every((r) => r.readOnly)) return <ReadOnlyOverview list={list} />;
@@ -152,7 +160,7 @@ export default function Entschuldigungen() {
               <button type="button" key={r.id} onClick={() => setShownId(r.id)} className="text-left flex items-center justify-between gap-3 rounded-lg border border-line bg-subtle/40 px-3 py-2.5 hover:bg-hover">
                 <div className="text-sm">
                   <span className="text-ivory">{r.studentName}</span>
-                  <span className="text-sage-muted"> · {TYPE_LABEL[r.requestType]} · {r.reasonCategory}</span>
+                  <span className="text-sage-muted"> · {TYPE_LABEL[r.requestType]} · {reasonLabel(r.reasonCategory)}</span>
                 </div>
                 <StatusBadge status={r.status} />
               </button>
@@ -199,7 +207,7 @@ function ReadOnlyOverview({ list }) {
             <div key={r.id} className="flex items-center justify-between gap-3 rounded-xl border border-line bg-card px-3 py-2.5">
               <div className="text-sm min-w-0">
                 <div className="text-ivory truncate">{r.studentName}</div>
-                <div className="text-xs text-sage-muted">{TYPE_LABEL[r.requestType]} · {r.reasonCategory} · {r.sessionDate ? fmt(r.sessionDate) : fmt(r.createdAt)}</div>
+                <div className="text-xs text-sage-muted">{TYPE_LABEL[r.requestType]} · {reasonLabel(r.reasonCategory)} · {r.sessionDate ? fmt(r.sessionDate) : fmt(r.createdAt)}</div>
               </div>
               <StatusBadge status={r.status} />
             </div>
@@ -229,7 +237,7 @@ function RequestSheet({ r, decide, onCommentSent, onClose }) {
         </div>
         <div className="flex flex-wrap items-center gap-2 mb-3">
           <StatusBadge status={r.status} />
-          <span className="text-xs px-2 py-0.5 rounded-full bg-subtle text-sage">Grund: {r.reasonCategory}</span>
+          <span className="text-xs px-2 py-0.5 rounded-full bg-subtle text-sage">Grund: {reasonLabel(r.reasonCategory)}</span>
           {r.studentAbsences > 0 && <span className="text-xs px-2 py-0.5 rounded-full bg-status-late/15 text-status-late">schon {r.studentAbsences}× abwesend</span>}
         </div>
         <div className="rounded-xl border border-line bg-subtle/40 p-4">

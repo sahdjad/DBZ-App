@@ -77,7 +77,9 @@ function TotalsBar({ list, onToggle, open }) {
 }
 
 function PenaltyRow({ p, actions }) {
-  const st = STATUS[p.status] || { label: p.status, tone: 'neutral' };
+  const st = p.status === 'payment_pending' && p.type !== 'money'
+    ? { label: 'Erledigung gemeldet – wartet auf Bestätigung', tone: 'neutral' }
+    : STATUS[p.status] || { label: p.status, tone: 'neutral' };
   return (
     <div className="py-3 flex items-start justify-between gap-3 flex-wrap">
       <div className="min-w-0">
@@ -301,6 +303,8 @@ function RecordForm({ onCreated }) {
 }
 
 function ManagerView() {
+  const { user } = useAuth();
+  const canDecide = user.role !== 'vertretung';
   const toast = useToast();
   const [data, setData] = useState(null);
   const load = () => api.get('/penalties').then((d) => setData(d));
@@ -363,8 +367,8 @@ function ManagerView() {
                 actions={
                   <>
                     {p.type !== 'other' && <Button size="sm" variant="ghost" onClick={() => changeAmount(p)}>Höhe</Button>}
-                    <Button size="sm" onClick={() => act(p.id, 'approve')}><Check size={16} /> Genehmigen</Button>
-                    <Button size="sm" variant="danger" onClick={() => reject(p.id)}><X size={16} /> Ablehnen</Button>
+                    {canDecide && <Button size="sm" onClick={() => act(p.id, 'approve')}><Check size={16} /> Genehmigen</Button>}
+                    {canDecide && <Button size="sm" variant="danger" onClick={() => reject(p.id)}><X size={16} /> Ablehnen</Button>}
                   </>
                 }
               />
@@ -375,13 +379,13 @@ function ManagerView() {
 
       {payReq.length > 0 && (
         <Card className="p-4 sm:p-5 border-mint/30">
-          <CardHeader title="Zahlungsanfragen" subtitle={`${payReq.length} Schüler melden eine Zahlung/Erledigung`} icon={HandCoins} />
+          <CardHeader title="Gemeldete Zahlungen und Erledigungen" subtitle={`${payReq.length} Schüler melden eine Zahlung/Erledigung`} icon={HandCoins} />
           <div className="divide-y divide-line">
             {payReq.map((p) => (
               <PenaltyRow
                 key={p.id}
                 p={p}
-                actions={
+                actions={canDecide &&
                   <>
                     <Button size="sm" onClick={() => act(p.id, 'confirm-payment')}><Check size={16} /> Bestätigen</Button>
                     <Button size="sm" variant="danger" onClick={() => act(p.id, 'decline-payment')}><X size={16} /> Ablehnen</Button>
@@ -426,7 +430,7 @@ function ManagerView() {
                   <>
                     {p.type !== 'other' && <Button size="sm" variant="ghost" onClick={() => changeAmount(p)}>Höhe</Button>}
                     {p.type !== 'other' && <Button size="sm" variant="ghost" onClick={() => convert(p)}>{p.type === 'money' ? '→ Seiten' : '→ Geld'}</Button>}
-                    <Button size="sm" variant="outline" onClick={() => act(p.id, 'settle')}><Check size={16} /> Erledigt</Button>
+                    {canDecide && <Button size="sm" variant="outline" onClick={() => act(p.id, 'settle')}><Check size={16} /> Erledigt</Button>}
                   </>
                 }
               />

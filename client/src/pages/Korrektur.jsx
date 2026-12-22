@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { EyeOff, Pin, ChevronLeft, ChevronUp, ChevronDown, Search, Mic, Inbox as InboxIcon, Clock } from 'lucide-react';
+import LoadError from '../components/LoadError.jsx';
 import AppLayout from '../components/AppLayout.jsx';
 import SameDayWarning from '../components/SameDayWarning.jsx';
 import HomeworkOverview from '../components/HomeworkOverview.jsx';
@@ -48,7 +49,12 @@ const SCORES = [['tajwid', 'Tajwid'], ['pronunciation', 'Aussprache'], ['fluency
 
 function ReviewForm({ sub, onSaved, saveLabel = 'Feedback freigeben' }) {
   const toast = useToast();
-  const [form, setForm] = useState(EMPTY_FORM);
+  const [form, setForm] = useState(() => ({
+    ...Object.fromEntries(Object.keys(EMPTY_FORM).map((k) => [k, sub.review?.[k] ?? EMPTY_FORM[k]])),
+    outcome: sub.status === 'revision_required' ? 'revision' : 'passed',
+    revision: sub.revision ?? 0,
+  }));
+  const [conflict, setConflict] = useState(null);
   const [busy, setBusy] = useState(false);
   const set = (k) => (e) => setForm({ ...form, [k]: e.target.value });
   const save = async () => {
@@ -58,7 +64,8 @@ function ReviewForm({ sub, onSaved, saveLabel = 'Feedback freigeben' }) {
       toast.push('Bewertung gespeichert', 'success');
       onSaved();
     } catch (err) {
-      toast.push(err.message, 'error');
+      if (err.status === 409) setConflict(err.message);
+      else toast.push(err.message, 'error');
     } finally {
       setBusy(false);
     }
@@ -88,7 +95,10 @@ function ReviewForm({ sub, onSaved, saveLabel = 'Feedback freigeben' }) {
           ))}
         </div>
       </details>
-      <Button className="w-full sm:w-auto" onClick={save} loading={busy}>{saveLabel}</Button>
+      {conflict ? <div role="alert" className="space-y-2">
+        <p>{conflict} Kopiere bei Bedarf vorher deine Rückmeldung.</p>
+        <Button onClick={() => window.location.reload()}>Neue Fassung laden</Button>
+      </div> : <Button className="w-full sm:w-auto" onClick={save} loading={busy}>{saveLabel}</Button>}
     </div>
   );
 }
@@ -127,7 +137,7 @@ function ReviewCard({ sub, onDone }) {
       </div>
       <SameDayWarning sameDay={sub.sameDay} />
       <div className="mt-3 space-y-2"><SubmissionContent sub={sub} /></div>
-      {open && <div className="mt-4 border-t border-line pt-4"><ReviewForm sub={sub} onSaved={onDone} /></div>}
+      {open && <div className="mt-4 border-t border-line pt-4"><ReviewForm key={`${sub.id}:${sub.revision}`} sub={sub} onSaved={onDone} /></div>}
     </Card>
   );
 }
@@ -164,7 +174,8 @@ function Inbox({ onFocusChange }) {
   const [query, setQuery] = useState('');
   const [order, setOrder] = useState('oldest');
   const [selectedId, setSelectedId] = useState(null);
-  const load = () => api.get('/review-queue').then((d) => setList(d.submissions)).catch((e) => toast.push(e.message, 'error'));
+  const [error, setError] = useState(null);
+  const load = () => api.get('/review-queue').then((d) => { setError(null); setList(d.submissions); }).catch(setError);
   useEffect(() => { load(); /* eslint-disable-next-line */ }, []);
   // iPhone: beim Öffnen einer Abgabe oben beginnen.
   useEffect(() => { if (!wide) document.querySelector('main.dbz-scroll')?.scrollTo({ top: 0 }); }, [selectedId, wide]);
@@ -181,6 +192,7 @@ function Inbox({ onFocusChange }) {
     return [...m].sort((a, b) => a[1].localeCompare(b[1], 'de'));
   }, [list, classId]);
 
+  if (error) return <LoadError error={error} retry={load} />;
   if (!list) return <Spinner />;
   const openCount = list.filter(isOpen).length;
   const groups = groupByDay(filterQueue(list, { status, classId, assignmentId, query }), order);
@@ -333,12 +345,13 @@ function Detail({ sub, pos, total, onPrev, onNext, onBack, onSaved, hasNext }) {
         {r && (
           <div className="rounded-xl bg-subtle/50 border border-line/60 p-3 text-footnote text-sage space-y-1">
             <div className="font-semibold text-ivory">Bisherige Bewertung{r.gradeLabel ? `: ${r.gradeLabel}` : ''}</div>
+            {SCORES.map(([key, label]) => r[key] != null && <div key={key}>{label}: {r[key]}</div>)}
             {r.feedbackText && <p className="whitespace-pre-line" data-noi18n>{r.feedbackText}</p>}
           </div>
         )}
         <div className="border-t border-line/60 pt-4">
           <h3 className="text-headline font-semibold text-ivory mb-3">{r ? 'Neu bewerten' : 'Bewerten'}</h3>
-          <ReviewForm sub={sub} onSaved={onSaved} saveLabel={hasNext ? 'Speichern und weiter' : 'Speichern'} />
+          <ReviewForm key={`${sub.id}:${sub.revision}`} sub={sub} onSaved={onSaved} saveLabel={hasNext ? 'Speichern und weiter' : 'Speichern'} />
         </div>
       </div>
     </Card>

@@ -24,16 +24,46 @@ betroffenen Rolle/Seite/Fehler aufgelistet (Exit-Code 1).
 Hinweis: `playwright-core` ist bewusst **keine** Projekt-Abhängigkeit (der Test ist
 optional und braucht eine Browser-Binary). Auf CI/lokal bei Bedarf installieren.
 
-## Vollständiger QA-Durchlauf (`qa.mjs`)
+## Rollen und Abläufe lokal prüfen (`qa.mjs`)
 
-`qa.mjs` simuliert echte Nutzer über alle Rollen und prüft ganze Abläufe end-to-end:
-Registrierung per Einladung, Datei-Upload/Abgabe, Lehrer-Korrektur, Entschuldigung,
-Verhalten, Hifz, Bericht + PDF, Material, Ankündigung, Nachrichten (Hin- und Rückweg),
-Admin (Klassen/Einladungen/Backup), Qur'an-Reader, sowie Fehler-, Leer- und
-Berechtigungszustände und mobilen Layout-Überlauf. 44 Prüfungen.
+Dieser Test nutzt sieben Demo-Rollen in Chromium. Er legt beim Start einen
+eigenen, temporären Datenbestand an, startet einen Server auf einer freien
+Portnummer unter 127.0.0.1 und räumt nach dem Lauf beides wieder auf. Die
+Tests verändern ausschließlich die Wegwerf-Demo. Eine externe Basis-URL
+oder ein separat laufender Server ist dafür nicht erforderlich. Der Test
+blockiert externe Browseranfragen und Service Worker.
+
+Im Projektverzeichnis mit installierten Server- und Client-Abhängigkeiten
+und lokal verfügbarem Chromium ausführen.
 
 ```bash
-npm run build
-DBZ_DATA_DIR=$(mktemp -d) JWT_SECRET=dev PORT=4000 npm start &   # Dev-Modus für Test-Cookies
-BASE=http://127.0.0.1:4000 PLAYWRIGHT_CHROMIUM=/pfad/zu/chromium node e2e/qa.mjs
+# Optional, falls der Treiber fehlt
+npm install --no-save --package-lock=false playwright-core
+npm --prefix client run build
+PLAYWRIGHT_CHROMIUM=/usr/bin/chromium QA_SHOTS=./qa-bilder node e2e/qa.mjs
 ```
+
+Der Browserpfad ist standardmäßig `/usr/bin/chromium`. Ohne `QA_SHOTS` werden
+keine Screenshots geschrieben. Bei einem fehlgeschlagenen Test endet der
+Lauf mit Exit-Code 1. Einzelne Meldungen über simulierte HTTP-Fehler sind
+Teil der Wiederholungsprüfung.
+
+Die Abläufe umfassen unter anderem Einladung und Anmeldung, Abgabe und
+Bewertung, Prüfungsentwurf, Geschwister, Nachrichten in beide Richtungen,
+Unterricht, Vermerke bei langsamem Laden, Zeugnis, Hifz, Muṣḥaf, Rollenwechsel,
+Kurskonflikte und Verwaltung. Acht simulierte Ausfälle mit HTTP 503 prüfen
+die automatischen Wiederholungen und die anschließende Rückkehr zu den Daten
+über „Erneut laden“.
+
+### Ergänzende Prüfungen
+
+```bash
+node --test server/test/flows.test.js
+npm test
+npm run lint
+```
+
+Die gezielten Tests prüfen auch konkurrierende Entscheidungen, neue Fassungen
+von Abgaben und Protokollen sowie Datumsgrenzen. Sie sind in `npm test`
+enthalten. Für eine Freigabe auf iOS bleiben Gerätetests für Tastatur,
+Navigation, Push-Zustellung und das Verhalten nach einem App-Wechsel sinnvoll.

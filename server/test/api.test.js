@@ -741,7 +741,7 @@ test('Abwesenheitsantrag: Grußformel allein reicht nicht als Begründung (auch 
 
   const realReason = await student('POST', '/absence-requests', {
     requestType: 'absent', reasonCategory: 'krankheit',
-    comment: 'Assalamu alaikum, starke Bauchschmerzen und Fieber seit heute früh.',
+    sessionDate: '2025-01-11', comment: 'Assalamu alaikum, starke Bauchschmerzen und Fieber seit heute früh.',
   });
   assert.equal(realReason.status, 200, 'Kurze, aber echte Begründung wird akzeptiert');
 });
@@ -750,7 +750,7 @@ test('Abwesenheitsantrag: Rückfrage in der App klären (nicht extern) - Antwort
   const student = await loginAs('schueler@dbz.de');
   const create = await student('POST', '/absence-requests', {
     requestType: 'absent', reasonCategory: 'sonstiges',
-    comment: 'Muss heute leider zu einem Termin, kann nicht am Unterricht teilnehmen.',
+    sessionDate: '2025-01-18', comment: 'Muss heute leider zu einem Termin, kann nicht am Unterricht teilnehmen.',
   });
   const id = create.data.request.id;
 
@@ -2155,7 +2155,7 @@ test('Mehrere Rollen pro Person: Leitung vergibt bis Leitung, Person wechselt oh
 
 test('Entschuldigungen: Leitung/Admin sehen nur (ohne Freitext), entscheiden darf nur die Klassenlehrkraft', async () => {
   const student = await loginAs('schueler@dbz.de');
-  const r = await student('POST', '/absence-requests', { requestType: 'absent', reasonCategory: 'krank', comment: 'Ich habe Fieber und muss heute leider zuhause bleiben' });
+  const r = await student('POST', '/absence-requests', { requestType: 'absent', reasonCategory: 'krank', sessionDate: '2025-01-25', comment: 'Ich habe Fieber und muss heute leider zuhause bleiben' });
   assert.equal(r.status, 200);
   const admin = await loginAs('admin@dbz.de');
   const list = (await admin('GET', '/absence-requests')).data.requests;

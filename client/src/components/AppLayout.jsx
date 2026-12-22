@@ -565,9 +565,9 @@ export default function AppLayout({ children, title, back, actions, wide = false
               </div>
             )}
             {!showBack && pathname !== '/dashboard' && (
-              <div aria-hidden="true" className="md:hidden px-4 pt-3 -mb-2 text-[2.125rem] leading-[1.1] font-bold tracking-[-0.022em] text-ivory">{title}</div>
+              <div aria-hidden="true" className="dbz-mobile-title md:hidden px-4 pt-3 -mb-2 text-[2.125rem] leading-[1.1] font-bold tracking-[-0.022em] text-ivory">{title}</div>
             )}
-            <div key={pathname} className={`dbz-page px-4 sm:px-6 lg:px-8 xl:px-10 pt-5 md:pt-7 ${wide ? 'max-w-[90rem]' : 'max-w-6xl'} w-full mx-auto pb-[calc(var(--dbz-tabbar-h,0px)+2rem)] md:pb-14`}>{children}</div>
+            <div key={pathname} data-route={pathname} className={`dbz-page px-4 sm:px-6 lg:px-8 xl:px-10 pt-5 md:pt-7 ${wide ? 'max-w-[90rem]' : 'max-w-6xl'} w-full mx-auto pb-[calc(var(--dbz-tabbar-h,0px)+2rem)] md:pb-14`}>{children}</div>
           </div>
           {/* nach dem Inhalt: attachScrollFeel nutzt das erste Kind */}
           <PullToRefresh scrollRef={scrollRef} contentRef={pageRef} onRefresh={requestRefresh} />
@@ -620,6 +620,28 @@ function MobileTabBar({ tabs, badges, pathname }) {
   const n = tabs.length || 1;
   const [hover, setHover] = useState(null); // Tab unter dem Finger beim Ziehen
 
+  // Beim Tippen außerhalb der Tastatur darf die Leiste nicht vor dem
+  // Loslassen über der soeben angetippten Schaltfläche erscheinen.
+  useEffect(() => {
+    const root = document.documentElement;
+    const release = () => root.removeAttribute('data-dbz-finishing-input');
+    const hold = () => {
+      if (document.activeElement?.matches('input:not([type=checkbox],[type=radio],[type=range],[type=file]),textarea,[contenteditable=true]'))
+        root.setAttribute('data-dbz-finishing-input', '');
+    };
+    document.addEventListener('pointerdown', hold, true);
+    document.addEventListener('pointerup', release, true);
+    document.addEventListener('pointercancel', release, true);
+    window.addEventListener('blur', release);
+    return () => {
+      release();
+      document.removeEventListener('pointerdown', hold, true);
+      document.removeEventListener('pointerup', release, true);
+      document.removeEventListener('pointercancel', release, true);
+      window.removeEventListener('blur', release);
+    };
+  }, []);
+
   // In der iPhone-App: Apples echte Tab-Leiste (Liquid Glass) statt der Web-Leiste.
 
   const badgeKey = tabs.map((t) => (t.to === '/mehr' ? moreBadge : badgeFor(t.to, badges))).join(',');
@@ -637,7 +659,7 @@ function MobileTabBar({ tabs, badges, pathname }) {
     const sync = (force) => {
       // Nur sichtbare Dialoge zählen (z. B. „hidden md:block“ ist auf dem Handy unsichtbar).
       const typing = document.activeElement?.matches('textarea, input:not([type=checkbox],[type=radio],[type=range],[type=file]), [contenteditable=true]');
-      const modal = typing || [...document.querySelectorAll('[aria-modal="true"], [data-dbz-fullscreen]')].some((el) => el.getClientRects().length > 0);
+      const modal = typing || root.hasAttribute('data-dbz-finishing-input') || [...document.querySelectorAll('[aria-modal="true"], [data-dbz-fullscreen]')].some((el) => el.getClientRects().length > 0);
       const dark = root.classList.contains('dark');
       const wide = window.innerWidth >= 768;
       const key = `${modal}|${dark}|${wide}`;
@@ -678,7 +700,7 @@ function MobileTabBar({ tabs, badges, pathname }) {
     // genau dann, wenn die Seite wechselt (fühlte sich beim Tippen „hängend“ an).
     const mo = new MutationObserver(() => { if (!raf) raf = requestAnimationFrame(() => { raf = 0; sync(false); }); });
     mo.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['aria-modal', 'data-dbz-fullscreen'] });
-    mo.observe(root, { attributes: true, attributeFilter: ['class'] });
+    mo.observe(root, { attributes: true, attributeFilter: ['class', 'data-dbz-finishing-input'] });
     window.addEventListener('resize', onResize);
     return () => { invalidate(); document.removeEventListener('focusin', onFocus); document.removeEventListener('focusout', onFocus); mo.disconnect(); cancelAnimationFrame(raf); window.removeEventListener('resize', onResize); };
   }, [native, tabs.map((t) => t.to).join(','), activeIndex, badgeKey]);
