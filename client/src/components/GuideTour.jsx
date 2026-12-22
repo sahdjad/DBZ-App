@@ -8,7 +8,6 @@ import {
 import { api } from '../lib/api.js';
 import { useAuth } from '../lib/AuthContext.jsx';
 import { GUIDE_VERSION, guideFor, guideKeyFor } from '../lib/guide.js';
-import { deviceSetupDone } from './Consent.jsx';
 import { Button } from './ui.jsx';
 
 const ICONS = {
@@ -71,16 +70,10 @@ export function GuideTour({ guideKey, onClose }) {
   );
 }
 
-// Zeigt die Einführung einmal pro Rolle – nach Einwilligung/Geräte-Einrichtung.
+// Zeigt die Einführung einmal pro Rolle – auf der Startseite nach der Einwilligung.
 export function GuideGate() {
   const { user, refresh } = useAuth();
-  const [, force] = useState(0);
   const [closed, setClosed] = useState(false);
-  useEffect(() => {
-    const on = () => force((x) => x + 1);
-    window.addEventListener('dbz:consent-closed', on);
-    return () => window.removeEventListener('dbz:consent-closed', on);
-  }, []);
   if (!user || closed) return null;
   // Sofort lokal merken (sonst startet die Anleitung nach „Gleich dorthin" auf
   // der nächsten Seite erneut, bevor der Server geantwortet hat).
@@ -88,7 +81,7 @@ export function GuideGate() {
   let localSeen = 0;
   try { localSeen = Number(localStorage.getItem(localKey)) || 0; } catch { /* egal */ }
   const seen = Math.max((user.guideSeen || {})[user.role] || 0, localSeen) >= GUIDE_VERSION;
-  if (seen || !user.consentAt || !deviceSetupDone()) return null;
+  if (seen || !user.consentAt) return null;
   const done = () => {
     setClosed(true);
     try { localStorage.setItem(localKey, String(GUIDE_VERSION)); } catch { /* egal */ }

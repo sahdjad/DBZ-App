@@ -33,6 +33,7 @@ function nativeRegister(np) {
 export function initNativePush() {
   const np = nativePush();
   if (!np) return;
+  np.addListener('pushNotificationReceived', () => window.dispatchEvent(new Event('dbz:notifications')));
   np.addListener('pushNotificationActionPerformed', (a) => {
     const data = a?.notification?.data || {};
     const path = typeof data.url === 'string' && data.url.startsWith('/') ? data.url : '/dashboard';
@@ -61,20 +62,29 @@ export function iosNeedsInstall() {
   return isIOS && !standalone && !pushSupported();
 }
 
+export function pushOptedOut() {
+  try { return localStorage.getItem('dbz-push-optout') === '1'; } catch { return false; }
+}
+
 export async function getPushState() {
   const np = nativePush();
   if (np) {
     const permission = nativePermission(await np.checkPermissions().catch(() => null));
-    // Angemeldet = dieses Konto hat ein Gerät beim Server (Token wandert beim Rollen-/
-    // Kontowechsel über enablePush zum aktuellen Konto).
-    const status = await api.get('/push/status').catch(() => null);
-    return { supported: true, subscribed: permission === 'granted' && Boolean(status?.subscribed), permission, native: true };
+    const state = { supported: true, subscribed: false, permission, native: true };
+    if (permission !== 'granted') return state;
+    let token;
+    try { token = localStorage.getItem('dbz-apns-token'); } catch { /* ohne lokalen Speicher */ }
+    if (!token) return state;
+    const status = await api.post('/push/device-status', { token }).catch(() => null);
+    return { ...state, subscribed: Boolean(status?.subscribed), unavailable: !status || !status.enabled };
   }
   if (!pushSupported()) return { supported: false, subscribed: false, permission: 'default' };
   try {
     const reg = await navigator.serviceWorker.ready;
     const sub = await reg.pushManager.getSubscription();
-    return { supported: true, subscribed: !!sub, permission: Notification.permission };
+    const status = sub ? await api.post('/push/device-status', { endpoint: sub.endpoint }).catch(() => null) : null;
+    return { supported: true, subscribed: Boolean(status?.subscribed), permission: Notification.permission,
+      unavailable: Boolean(sub && (!status || !status.enabled)) };
   } catch {
     return { supported: true, subscribed: false, permission: Notification.permission };
   }
@@ -86,6 +96,8 @@ export async function enablePush() {
     let perm = nativePermission(await np.checkPermissions().catch(() => null));
     if (perm !== 'granted') perm = nativePermission(await np.requestPermissions());
     if (perm !== 'granted') throw new Error('Benachrichtigungen wurden nicht erlaubt.');
+    const status = await api.get('/push/status');
+    if (!status.apns) throw new Error('Apple-Mitteilungen sind auf dem Server nicht aktiv.');
     const token = await nativeRegister(np);
     await api.post('/push/apns', { token });
     try { localStorage.setItem('dbz-apns-token', token); } catch { /* egal */ }
@@ -113,7 +125,7 @@ export async function disablePush() {
   if (np) {
     let token = '';
     try { token = localStorage.getItem('dbz-apns-token') || ''; } catch { /* egal */ }
-    if (token) await api.post('/push/apns/remove', { token }).catch(() => {});
+    if (token) await api.post('/push/apns/remove', { token });
     try { localStorage.removeItem('dbz-apns-token'); } catch { /* egal */ }
     await Promise.resolve(np.unregister?.()).catch(() => {});
     return true;
@@ -122,7 +134,7 @@ export async function disablePush() {
   const reg = await navigator.serviceWorker.ready;
   const sub = await reg.pushManager.getSubscription();
   if (sub) {
-    await api.post('/push/unsubscribe', { endpoint: sub.endpoint }).catch(() => {});
+    await api.post('/push/unsubscribe', { endpoint: sub.endpoint });
     await sub.unsubscribe().catch(() => {});
   }
   return true;

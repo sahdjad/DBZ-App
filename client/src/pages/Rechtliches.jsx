@@ -132,7 +132,7 @@ export function Datenschutz() {
       <H3>Kommunikation</H3>
       <UL>
         <li>Nachrichten, Ankündigungen und Benachrichtigungen in der App</li>
-        <li>bei aktivierten Push-Mitteilungen: eine technische Adresse des Push-Dienstes Ihres Geräts</li>
+        <li>Bei aktivierten Push-Mitteilungen speichern wir die technische Push-Adresse oder das Apple-Geräte-Token für die Zustellung. Sie können den Empfang auf diesem Gerät im Konto ausschalten.</li>
       </UL>
       <P>
         Die Nachrichten der App sind kein offener Messenger, sondern ein geschlossener Schul-Chat: Schreiben können
@@ -213,7 +213,8 @@ export function Datenschutz() {
       <P>
         Wir verwenden nur ein technisch notwendiges Cookie für die Anmeldung (gültig bis zu 7 Tage) sowie den
         Speicher Ihres Browsers für Einstellungen wie Sprache, Schriftgröße oder Darstellung und für schnelleres
-        Laden. Das ist für den Betrieb erforderlich (§ 25 Abs. 2 TDDDG); eine Einwilligung ist dafür nicht nötig.
+        Laden. Während einer Prüfung speichert die App den Entwurf pro Konto und Versuch im aktuellen
+        Tab. Nach der Abgabe wird dieser Entwurf entfernt. Das ist für den Betrieb erforderlich (§ 25 Abs. 2 TDDDG); eine Einwilligung ist dafür nicht nötig.
       </P>
 
       <H2>9. Wie lange wir Daten speichern</H2>
@@ -223,7 +224,7 @@ export function Datenschutz() {
         <li>Audioaufnahmen von Hausaufgaben: nach der Bewertung gemäß der vom Verein festgelegten Frist, sofern eine Lehrkraft sie nicht ausdrücklich behält.</li>
         <li>Benachrichtigungen: gelesene nach 90 Tagen, alle nach spätestens einem Jahr.</li>
         <li>Protokoll der Verwaltungsvorgänge: etwa 13 Monate.</li>
-        <li>Datensicherungen: tägliche Sicherungen 30 Tage; gelöschte Dateien bleiben 30 Tage wiederherstellbar.</li>
+        <li>Für die Datenbank behalten wir die letzten 30 täglichen Sicherungen und die letzten 20 anlassbezogenen Sicherungen. Für gelöschte Dateien gibt es einen getrennten Papierkorb.</li>
       </UL>
 
       <H2>10. Ihre Rechte</H2>

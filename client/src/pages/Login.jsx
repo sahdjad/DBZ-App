@@ -1,6 +1,6 @@
 import SimpleModeButton from '../components/SimpleModeButton.jsx';
 import { useState, useEffect } from 'react';
-import { Navigate, Link } from 'react-router-dom';
+import { Navigate, Link, useLocation } from 'react-router-dom';
 import { LogIn, Download } from 'lucide-react';
 import { useAuth } from '../lib/AuthContext.jsx';
 import { api } from '../lib/api.js';
@@ -10,6 +10,7 @@ import LanguageSwitch from '../components/LanguageSwitch.jsx';
 
 export default function Login() {
   const { user, login } = useAuth();
+  const from = useLocation().state?.from;
   const toast = useToast();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -34,7 +35,11 @@ export default function Login() {
     setInstallPrompt(null);
   };
 
-  if (user) return <Navigate to="/dashboard" replace />;
+  if (user) {
+    const target = /^\/[a-z]/i.test(from?.pathname) && from.pathname !== '/login'
+      ? { pathname: from.pathname, search: from.search, hash: from.hash } : '/dashboard';
+    return <Navigate to={target} replace />;
+  }
 
   const submit = async (e, creds) => {
     e?.preventDefault();

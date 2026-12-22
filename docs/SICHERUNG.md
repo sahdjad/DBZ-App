@@ -7,6 +7,12 @@
 - Ablage in der Produktion: eigener privater Supabase-Storage-Bucket `dbz-backups` (änderbar über `SUPABASE_BACKUP_BUCKET`), getrennt von den Uploads der Nutzer, gzip-komprimiert. Lokal: `server/data/backups/`.
 - Nicht gesichert werden: der Demo-Sandkasten, ein leerer Bestand, der Notmodus (Supabase nicht erreichbar) – und **hochgeladene Dateien** (Audio, PDF); die liegen im Bucket `uploads`.
 
+## Zuverlässigkeit prüfen
+
+Die App prüft beim Start und anschließend stündlich, ob für den Berliner Kalendertag bereits eine Sicherung vorliegt. Dazu muss der Server laufen. Der Tagesstand wird beim ersten Prüflauf des Prozesses zurückgelesen und auf enthaltene Konten geprüft. Gleichzeitige Aufrufe innerhalb eines Prozesses teilen sich die Arbeit. Die Komprimierung läuft im Hintergrund. Auch mehrere manuelle Sicherungen innerhalb einer Sekunde erhalten verschiedene Namen.
+
+Unter **Verwaltung → Einstellungen → Datensicherung** die letzte Sicherung über „Prüfen“ kontrollieren. Diese Prüfung setzt keine Daten zurück. Vor einer Wiederherstellung kontrolliert der Server dieselben Mindestanforderungen, darunter die Organisation, ein aktives Administratorkonto mit Passwort und die erwarteten Hauptlisten. Bei einem älteren Format mit fehlenden Listen die Kopie getrennt prüfen und gegebenenfalls migrieren. Die Prüfung kontrolliert keine Dateianhänge. Der verschlüsselte Export mit Anhängen ist separat zu planen.
+
 ## Stand zurückholen
 
 Nur der System-Administrator: **Verwaltung → Einstellungen → Datensicherung → Wiederherstellen**, zur Bestätigung `WIEDERHERSTELLEN` eingeben.

@@ -182,6 +182,15 @@ export function removeApnsToken(token) {
 }
 export const apnsEnabled = () => process.env.PUSH_DISABLED !== '1' && Boolean(apnsConfig());
 
+export function hasDeviceSubscription(userId, { token, endpoint } = {}) {
+  const native = isApnsToken(token);
+  if (!native && (typeof endpoint !== 'string' || !endpoint)) return false;
+  const ids = personIds(userId);
+  return db.all('push_subscriptions').some((s) => ids.has(s.userId) && (native
+    ? s.kind === 'apns' && s.token === token.toLowerCase()
+    : s.kind !== 'apns' && s.endpoint === endpoint));
+}
+
 export function hasSubscription(userId) {
   return db.all('push_subscriptions').some((s) => s.userId === userId);
 }

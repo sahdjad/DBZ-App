@@ -975,6 +975,7 @@ body {
   }
   .dbz-tab-lens { border-radius: 2rem }
   html[data-dbz-finishing-input] .dbz-tabbar,
+  html[data-dbz-typing] .dbz-tabbar { visibility:hidden; pointer-events:none; transition-delay:0s }
   body:has(.mushaf-immersive) .dbz-tabbar,
   body:has([data-dbz-fullscreen]) .dbz-tabbar,
   body:has(input:not([type=checkbox],[type=radio],[type=range],[type=file],[type=button],[type=submit]):focus,textarea:focus,[contenteditable=true]:focus) .dbz-tabbar { visibility:hidden; pointer-events:none; transition-delay:0s }

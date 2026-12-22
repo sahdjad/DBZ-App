@@ -17,14 +17,15 @@ export function AuthProvider({ children }) {
     return () => window.removeEventListener('online', retry);
   }, [user?.id]);
 
+  const revision = useRef(0);
   const refresh = useCallback(async () => {
+    const current = ++revision.current;
     try {
       const { user } = await api.get('/auth/me');
-      setUser(user);
-    } catch {
-      setUser(null);
-    } finally {
-      setLoading(false);
+      if (current === revision.current) setUser(user);
+    } catch (err) {
+      // Ein Netzausfall ist keine Abmeldung.
+      if (current === revision.current && err.status === 401) setUser(null);
     }
   }, []);
 
@@ -56,6 +57,7 @@ export function AuthProvider({ children }) {
 
   const login = async (email, password) => {
     const { user } = await api.post('/auth/login', { email, password });
+    revision.current++;
     startup.current=null;
     setLoading(false);
     setUnreachable(false);
@@ -65,6 +67,7 @@ export function AuthProvider({ children }) {
 
   const register = async (payload) => {
     const { user } = await api.post('/auth/register', payload);
+    revision.current++;
     startup.current=null;
     setLoading(false);
     setUnreachable(false);
@@ -80,7 +83,14 @@ export function AuthProvider({ children }) {
 
   const logout = async () => {
     await api.post('/auth/logout');
+    revision.current++;
     setUser(null);
+  };
+
+  const acceptConsent = async (version) => {
+    const current = revision.current;
+    const { user } = await api.post('/me/consent', { version });
+    if (current === revision.current) setUser(user);
   };
 
   const updateName = async (name) => {
@@ -92,12 +102,13 @@ export function AuthProvider({ children }) {
   // Zu einem verknüpften Konto wechseln (neue Sitzung serverseitig).
   const switchAccount = async (id) => {
     const { user } = await api.post(`/me/switch/${id}`, {});
+    revision.current++;
     setUser(user);
     return user;
   };
 
   return (
-    <AuthContext.Provider value={{ user, loading, unreachable, checkSession, login, register, registerOpen, logout, updateName, refresh, switchAccount }}>
+    <AuthContext.Provider value={{ user, loading, unreachable, checkSession, login, register, registerOpen, logout, acceptConsent, updateName, refresh, switchAccount }}>
       {children}
     </AuthContext.Provider>
   );

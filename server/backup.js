@@ -14,7 +14,12 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import zlib from 'node:zlib';
+import { randomUUID } from 'node:crypto';
+import { promisify } from 'node:util';
 import { db, inSandbox, useSupabase, isSupabaseDegraded } from './store.js';
+
+const gzip = promisify(zlib.gzip);
+const gunzip = promisify(zlib.gunzip);
 
 const SUPABASE_URL = (process.env.SUPABASE_URL || '').replace(/\/+$/, '');
 const SUPABASE_KEY = process.env.SUPABASE_SERVICE_KEY || process.env.SUPABASE_SERVICE_ROLE_KEY || '';
@@ -26,7 +31,7 @@ const NAME_RE = /^(daily|event)-[0-9A-Za-z-]{1,80}\.json\.gz$/;
 const remote = () => useSupabase && !isSupabaseDegraded();
 const headers = (extra = {}) => ({ apikey: SUPABASE_KEY, Authorization: `Bearer ${SUPABASE_KEY}`, ...extra });
 const localDir = () => path.join(db.dir, 'backups');
-const dayKey = (d = new Date()) => d.toISOString().slice(0, 10);
+const dayKey = (d = new Date()) => d.toLocaleDateString('sv-SE', { timeZone: 'Europe/Berlin' });
 const slug = (t) => String(t || '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 30);
 
 let bucketReady = false;
@@ -45,7 +50,11 @@ async function ensureBucket() {
 async function put(name, bytes) {
   if (!remote()) {
     fs.mkdirSync(localDir(), { recursive: true });
-    fs.writeFileSync(path.join(localDir(), name), bytes);
+    const temp = path.join(localDir(), randomUUID() + '.tmp');
+    try {
+      await fs.promises.writeFile(temp, bytes, { mode: 0o600, flag: 'wx' });
+      await fs.promises.rename(temp, path.join(localDir(), name));
+    } finally { await fs.promises.rm(temp, { force: true }); }
     return;
   }
   await ensureBucket();
@@ -63,11 +72,12 @@ async function remove(names) {
     for (const n of names) fs.rmSync(path.join(localDir(), n), { force: true });
     return;
   }
-  await fetch(`${SUPABASE_URL}/storage/v1/object/${BUCKET}`, {
+  const res = await fetch(`${SUPABASE_URL}/storage/v1/object/${BUCKET}`, {
     method: 'DELETE',
     headers: headers({ 'Content-Type': 'application/json' }),
     body: JSON.stringify({ prefixes: names }),
   });
+  if (!res.ok) throw new Error('Alte Sicherungen konnten nicht entfernt werden');
 }
 
 /** Alle Sicherungen, neueste zuerst: [{ name, kind, size, createdAt }]. */
@@ -75,7 +85,7 @@ export async function listBackups() {
   let rows = [];
   if (!remote()) {
     if (fs.existsSync(localDir())) {
-      rows = fs.readdirSync(localDir()).map((name) => {
+      rows = fs.readdirSync(localDir()).filter((name) => NAME_RE.test(name)).map((name) => {
         const st = fs.statSync(path.join(localDir(), name));
         return { name, size: st.size, createdAt: st.mtime.toISOString() };
       });
@@ -104,13 +114,14 @@ export async function loadBackup(name) {
   let bytes = null;
   if (!remote()) {
     const f = path.join(localDir(), name);
-    if (fs.existsSync(f)) bytes = fs.readFileSync(f);
+    if (fs.existsSync(f)) bytes = await fs.promises.readFile(f);
   } else {
     const res = await fetch(`${SUPABASE_URL}/storage/v1/object/${BUCKET}/${encodeURIComponent(name)}`, { headers: headers() });
+    if (!res.ok && res.status !== 404) throw new Error('Sicherung momentan nicht lesbar');
     if (res.ok) bytes = Buffer.from(await res.arrayBuffer());
   }
   if (!bytes) return null;
-  return JSON.parse(zlib.gunzipSync(bytes).toString('utf8'));
+  return JSON.parse((await gunzip(bytes)).toString('utf8'));
 }
 
 async function prune() {
@@ -131,17 +142,18 @@ async function prune() {
 export function backupNow(kind = 'event', label = '') {
   if (inSandbox()) return Promise.resolve({ ok: false, skipped: 'demo' });
   if (useSupabase && isSupabaseDegraded()) return Promise.resolve({ ok: false, skipped: 'notmodus' });
-  let bytes;
+  let snapshot;
   let name;
   try {
     if (!db.all('users').length) return Promise.resolve({ ok: false, skipped: 'leer' });
-    bytes = zlib.gzipSync(Buffer.from(JSON.stringify(db.snapshot())));
-    const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+    snapshot = db.snapshotJSON();
+    const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 23) + '-' + randomUUID().slice(0, 8);
     name = kind === 'daily' ? `daily-${dayKey()}.json.gz` : `event-${stamp}${slug(label) ? `-${slug(label)}` : ''}.json.gz`;
   } catch (err) {
     return Promise.resolve({ ok: false, error: err.message });
   }
-  return put(name, bytes)
+  return gzip(snapshot)
+    .then((bytes) => put(name, bytes))
     .then(() => prune().catch((err) => console.error('[backup] Aufräumen fehlgeschlagen:', err.message)))
     .then(() => ({ ok: true, name }))
     .catch((err) => {
@@ -155,12 +167,28 @@ export function backupNow(kind = 'event', label = '') {
  * startet im kostenlosen Tarif mehrmals täglich neu; die erste Sicherung des
  * Tages bleibt stehen und wird nicht von späteren Ständen überschrieben.
  */
+let dailyInProgress;
+let lastChecked;
 export async function ensureDailyBackup() {
+  if (inSandbox()) return { ok: false, skipped: 'demo' };
+  if (useSupabase && isSupabaseDegraded()) return { ok: false, skipped: 'notmodus' };
+  // Zeitgeber und Start dürfen nicht parallel denselben Tagesstand ersetzen.
+  dailyInProgress ??= dailyBackup().finally(() => { dailyInProgress = undefined; });
+  return dailyInProgress;
+}
+
+async function dailyBackup() {
   try {
     if (inSandbox()) return { ok: false, skipped: 'demo' };
     const today = `daily-${dayKey()}.json.gz`;
-    if ((await listBackups()).some((b) => b.name === today)) return { ok: true, name: today, existed: true };
-    return await backupNow('daily');
+    const existing = (await listBackups()).find((b) => b.name === today);
+    const result = existing ? { ok: true, name: today, existed: true } : await backupNow('daily');
+    if (result.ok && (!existing || lastChecked !== today)) {
+      const check = await loadBackup(result.name);
+      if (!check?.users?.length) throw new Error('Tagesstand konnte nicht zurückgelesen werden');
+      lastChecked = result.name;
+    }
+    return result;
   } catch (err) {
     console.error('[backup] tägliche Sicherung fehlgeschlagen:', err.message);
     return { ok: false, error: err.message };

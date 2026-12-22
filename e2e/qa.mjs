@@ -37,7 +37,7 @@ const run = async (label, fn) => {
     process.exitCode = 1;
   }
 };
-const pageFor = async (role, width = 1260) => {
+const pageFor = async (role, width = 1260, autoDismiss = true) => {
   const ctx = await browser.newContext({ locale: 'de-DE', timezoneId: 'Europe/Berlin', viewport: { width, height: 812 }, serviceWorkers: 'block' });
   await ctx.route('**/*', (route) => route.request().url().startsWith(base + '/') ? route.continue() : route.abort());
   if (role) {
@@ -48,7 +48,7 @@ const pageFor = async (role, width = 1260) => {
   p.setDefaultTimeout(5800);
   p.on('pageerror', (err) => errors.push(err.message));
   p.on('console', (m) => { if (m.type() === 'error' && !/Failed to load resource|ERR_FAILED/.test(m.text())) errors.push(m.text()); });
-  for (const name of ['Später', 'Überspringen', 'Zustimmen']) {
+  for (const name of autoDismiss ? ['Später', 'Überspringen', 'Zustimmen'] : []) {
     const btn = p.getByRole('button', { name, exact: true }).first();
     await p.addLocatorHandler(btn, () => btn.click());
   }
@@ -426,7 +426,7 @@ try {
     ['eltern', 'abwesenheit', 'absence-requests', 'Wartet'],
     ['schueler', 'aufgaben/asg_demo', 'assignments/asg_demo', /Abgeben/],
   ];
-  await Promise.all(retries.map(([role, route, path, restored]) => run('503 und Wiederholung – ' + path, async () => {
+  const retryCheck = ([role, route, path, restored]) => run('503 und Wiederholung – ' + path, async () => {
     const p = await pageFor(role, 393);
     try {
       let failures = 0;
@@ -447,7 +447,124 @@ try {
       assert.equal(await p.getByRole('button', { name: 'Erneut laden' }).count(), 0);
       if (path === 'assignments') await screenshot(p, 'Wieder-verbunden');
     } finally { await p.context().close(); }
-  })));
+  });
+  // Höchstens vier Browserkontexte gleichzeitig auf kleinen CI-Maschinen starten.
+  for (let i = 0; i < retries.length; i += 4) {
+    await Promise.all(retries.slice(i, i + 4).map(retryCheck));
+  }
+  await run('Fehlgeschlagene Zustimmung bleibt offen, erneutes Speichern startet weder Kamera noch Mikrofon', async () => {
+    const p = await pageFor('schueler', 393, false);
+    try {
+      await p.addInitScript(() => {
+        window.mediaRequests = 0;
+        navigator.mediaDevices.getUserMedia = async () => { window.mediaRequests++; throw Error('Test'); };
+      });
+      await p.route('**/api/auth/me', async (route) => {
+        const response = await route.fetch();
+        const data = await response.json();
+        await route.fulfill({ json: { user: { ...data.user, consentAt: null } } });
+      });
+      let attempts = 0;
+      await p.route('**/api/me/consent', (r) => {
+        if (++attempts === 1) return r.fulfill({ status: 503, json: { error: 'Speichern derzeit nicht möglich' } });
+        return r.continue();
+      });
+      await go(p, 'aufgaben');
+      await click(p, 'Zustimmen');
+      await see(p, 'Speichern derzeit nicht möglich');
+      assert.equal(attempts, 1);
+      await screenshot(p, 'Zustimmung');
+      await click(p, 'Zustimmen');
+      await see(p, /QA Aufgabe/);
+      assert.equal(attempts, 2);
+      assert.equal(await p.evaluate(() => window.mediaRequests), 0);
+    } finally { await p.context().close(); }
+  });
+
+  await run('Push-Ziel bleibt nach der Anmeldung mit Antragsnummer erhalten', async () => {
+    const p = await pageFor(null, 393);
+    try {
+      await go(p, 'entschuldigungen?antrag=' + request.id + '&as=user_lehrer');
+      await p.locator('input[type=email]').fill('lehrer@dbz.de');
+      await p.locator('input[type=password]').fill('demo1234');
+      await p.locator('button[type=submit]').first().click();
+      await p.getByRole('dialog').getByText('Testschüler QA', { exact: true }).waitFor();
+      assert.ok(p.url().includes('antrag=' + request.id));
+      assert.ok(!p.url().includes('as='));
+      await screenshot(p, 'Antragslink');
+    } finally { await p.context().close(); }
+  });
+
+  await run('Sitzung nach Verbindungsausfall ohne neue Anmeldung wiederherstellen', async () => {
+    const p = await pageFor('schueler', 375);
+    try {
+      await p.route('**/api/auth/me', (r) => r.fulfill({ status: 503, json: { error: 'Wartung' } }));
+      await go(p, 'dashboard');
+      await see(p, 'Jetzt erneut verbinden', 11500);
+      await screenshot(p, 'Erneut-verbinden');
+      await p.unroute('**/api/auth/me');
+      await p.evaluate(() => window.dispatchEvent(new Event('online')));
+      await see(p, /Anwesenheit/);
+      assert.ok(p.url().endsWith('/dashboard'));
+    } finally { await p.context().close(); }
+  });
+
+  await run('Simuliertes iPhone respektiert ausgeschaltete Mitteilungen und fällt auf die Web-Leiste zurück', async () => {
+    const p = await pageFor('schueler', 393);
+    try {
+      await p.addInitScript(() => {
+        localStorage.setItem('dbz-push-optout', '1');
+        window.registrations = 0;
+        window.Capacitor = {
+          isNativePlatform: () => true, getPlatform: () => 'ios',
+          Plugins: {
+            DBZTabBar: { setTabs: () => new Promise(() => {}), hide: async () => {} },
+            PushNotifications: {
+              addListener() {}, checkPermissions: async () => ({ receive: 'granted' }),
+              register() { window.registrations++; },
+            },
+          },
+        };
+      });
+      await go(p, 'konto');
+      await see(p, 'Auf diesem Gerät aktivieren');
+      const nav = p.locator('.dbz-tabbar');
+      await nav.waitFor();
+      assert.equal(await p.evaluate(() => window.registrations), 0);
+      await nav.locator('a[href$="/mehr"]').click();
+      await p.waitForURL(/\/mehr$/);
+      await nav.locator('a[href$="/dashboard"]').click();
+      await see(p, /Anwesenheit/);
+    } finally { await p.context().close(); }
+  });
+
+  await run('Simulierte Apple-Mitteilung wechselt zur verknüpften Lehrerrolle und öffnet den richtigen Antrag', async () => {
+    const p = await pageFor('amina', 393);
+    try {
+      const result = await a.request.post(base + '/api/admin/link-accounts', { data: { emailA: 'amina@dbz.de', emailB: 'lehrer@dbz.de' } });
+      assert.ok(result.ok());
+      await p.addInitScript(() => {
+        window.Capacitor = {
+          isNativePlatform: () => true, getPlatform: () => 'ios',
+          Plugins: {
+            DBZTabBar: { setTabs: async () => ({ height: 74 }), hide: async () => {} },
+            PushNotifications: {
+              addListener(name, fn) { if (name === 'pushNotificationActionPerformed') window.openAppleNotification = fn; },
+            },
+          },
+        };
+      });
+      await go(p, 'dashboard');
+      await see(p, /Anwesenheit/);
+      await p.evaluate((id) => window.openAppleNotification({ notification: { data: {
+        url: '/entschuldigungen?antrag=' + id, as: 'user_lehrer',
+      } } }), request.id);
+      await p.getByRole('dialog').getByText('Testschüler QA', { exact: true }).waitFor();
+      assert.equal((await get(p, 'auth/me')).user.id, 'user_lehrer');
+      assert.ok(p.url().includes('antrag=' + request.id));
+    } finally { await p.context().close(); }
+  });
+
   await run('Keine unerwarteten Browserfehler', () => assert.deepEqual(errors, []));
   console.log(`${results.filter(Boolean).length}/${results.length} Abläufe bestanden`);
 } finally {

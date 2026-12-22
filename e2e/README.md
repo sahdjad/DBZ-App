@@ -55,6 +55,11 @@ Kurskonflikte und Verwaltung. Acht simulierte Ausfälle mit HTTP 503 prüfen
 die automatischen Wiederholungen und die anschließende Rückkehr zu den Daten
 über „Erneut laden“.
 
+Zusätzlich simuliert der Lauf eine unterbrochene Sitzung, einen Link mit
+Antragsnummer vor der Anmeldung, eine hängende native Tab-Leiste, ausgeschaltete
+Mitteilungen und einen Rollenwechsel aus einer Apple-Mitteilung. Dabei wird
+kein Push an ein echtes Gerät gesendet.
+
 ### Ergänzende Prüfungen
 
 ```bash

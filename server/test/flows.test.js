@@ -204,3 +204,53 @@ test('Schreibaufgaben gehen zur Klassenleitung und werden als Erledigung bestät
   assert.equal((await teacher('POST', path + '/confirm-payment', {})).status, 200);
   assert.ok((await messages(student)).some((n) => n.title === 'Erledigung bestätigt'));
 });
+
+test('Die Push-Anzeige unterscheidet zwei Geräte und getrennte Familienkonten', async () => {
+  const teacher = await user('lehrer');
+  const pupil = await user('schueler');
+  const token = 'b'.repeat(64);
+  const state = (c, value) => c('POST', '/push/device-status', { token: value }).then((r) => r.data.subscribed);
+  assert.equal((await teacher('POST', '/push/apns', { token })).status, 200);
+  assert.equal(await state(teacher, token.toUpperCase()), true);
+  assert.equal(await state(teacher, 'c'.repeat(64)), false);
+  assert.equal(await state(pupil, token), false);
+  assert.equal((await teacher('POST', '/push/apns/remove', { token })).status, 200);
+  assert.equal(await state(teacher, token), false);
+});
+
+test('Gleichzeitige Passwortprüfungen bleiben ihren Anfragen zugeordnet', async () => {
+  const { verifyPassword, hashPassword } = await import('../auth.js');
+  const labels = ['Schule Test Eins', 'Schule Test Zwei'];
+  const hashes = await Promise.all(labels.map(hashPassword));
+  assert.deepEqual(await Promise.all([
+    verifyPassword(labels[0], hashes[0]), verifyPassword(labels[0], hashes[1]),
+    verifyPassword(labels[1], hashes[1]), verifyPassword(null, hashes[1]),
+  ]), [true, false, true, false]);
+});
+
+test('Gleichzeitige Sicherungen behalten den jeweiligen Stand. Unvollständige Kopien ersetzen keine echten Daten', async () => {
+  const { backupNow, loadBackup, ensureDailyBackup } = await import('../backup.js');
+  const { db } = await import('../store.js');
+  const admin = await user('admin');
+  const daily = await Promise.all([ensureDailyBackup(), ensureDailyBackup()]);
+  assert.ok(daily.every((r) => r.ok && r.name === daily[0].name));
+  const before = db.all('users').length;
+  const first = backupNow('event', 'test');
+  db.all('users').push({ id: 'temporary' });
+  const second = backupNow('event', 'test');
+  db.all('users').pop();
+  const [a, b] = await Promise.all([first, second]);
+  assert.ok(a.ok && b.ok);
+  assert.notEqual(a.name, b.name);
+  assert.equal((await loadBackup(a.name)).users.length, before);
+  assert.equal((await loadBackup(b.name)).users.length, before + 1);
+  const invalid = await loadBackup(a.name);
+  invalid.assignments = null;
+  const { gzipSync } = await import('node:zlib');
+  fs.writeFileSync(path.join(TMP, 'backups', a.name), gzipSync(JSON.stringify(invalid)));
+  const url = '/admin/backups/' + a.name;
+  assert.equal((await admin('POST', url + '/verify')).data.ok, false);
+  assert.equal((await admin('POST', url + '/restore', { confirm: 'WIEDERHERSTELLEN' })).status, 400);
+  assert.equal(db.all('users').length, before);
+  assert.ok(Array.isArray(db.all('assignments')));
+});

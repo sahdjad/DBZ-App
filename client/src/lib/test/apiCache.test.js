@@ -107,3 +107,50 @@ test('Sitzungsprüfung nutzt den parallelen Start und bricht bei Zeitüberschrei
   await api.get('/auth/me');
   assert.equal(calls.length,1);
 });
+
+test('Häufige Seiten teilen laufende Abrufe. Detailverläufe und Muṣḥaf-Seiten bleiben nicht im Speicher', async () => {
+  setCacheOwner('u');
+  const pages = ['/assignments', '/sessions/today', '/sessions/abc/attendance', '/calendar?from=2026-03-01'];
+  for (const path of pages) {
+    await Promise.all([api.get(path), api.get(path)]);
+    assert.ok(peek(path));
+  }
+  assert.equal(calls.length, pages.length);
+  for (const path of ['/quran/page/31', '/threads/1', '/admin/backup.json', '/me/pass']) {
+    await api.get(path);
+    assert.equal(peek(path), null);
+  }
+  for (let i = 0; i < 40; i++) await api.get('/calendar?from=' + i);
+  assert.equal(peek('/assignments'), null);
+  assert.ok(peek('/calendar?from=39'));
+});
+
+test('API wiederholt einen abgebrochenen Lesevorgang, aber keine Abgabe', async (t) => {
+  let attempts = 0;
+  const request = t.mock.method(globalThis, 'fetch', async (_url, options) => {
+    if (options.method === 'POST' || ++attempts === 1) throw new TypeError('Netzausfall');
+    return Response.json({ ok: true });
+  });
+  assert.equal((await api.get('/dashboard')).ok, true);
+  assert.equal(request.mock.callCount(), 2);
+  await assert.rejects(api.post('/assignments/x/submit', {}), (e) => e.network === true);
+  assert.equal(request.mock.callCount(), 3);
+});
+
+test('Wiederholung einer alten Anfrage stoppt beim Kontowechsel', async (t) => {
+  setCacheOwner('a');
+  const request = t.mock.method(globalThis, 'fetch', async () => Response.json({}, { status: 503 }));
+  const pendingRequest = api.get('/assignments');
+  setCacheOwner('b');
+  await assert.rejects(pendingRequest, /Konto/);
+  assert.equal(request.mock.callCount(), 1);
+});
+
+test('Ein abgebrochener Seitenabruf beendet die Warteanzeige ohne Wiederholung', async (t) => {
+  const request = t.mock.method(globalThis, 'fetch', async (_, { signal }) => {
+    assert.ok(signal instanceof AbortSignal);
+    throw new DOMException('Zeit', 'AbortError');
+  });
+  await assert.rejects(api.get('/dashboard'), (e) => e.network === true);
+  assert.equal(request.mock.callCount(), 1);
+});

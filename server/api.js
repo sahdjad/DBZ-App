@@ -49,7 +49,7 @@ import { getTajweedSurah } from './providers/tajweedProvider.js';
 import { getChapterAudio, CHAPTER_RECITERS } from './providers/chapterAudioProvider.js';
 import { getAyahAudio, AYAH_RECITERS } from './providers/ayahAudioProvider.js';
 import { legacyPage, surahStartPage } from './mushaf.js';
-import { getPublicKeyB64, pushConfigured, hasSubscription, saveSubscription, removeSubscription, pushToUser, saveApnsToken, removeApnsToken, apnsEnabled } from './webpush.js';
+import { getPublicKeyB64, pushConfigured, hasSubscription, hasDeviceSubscription, saveSubscription, removeSubscription, pushToUser, saveApnsToken, removeApnsToken, apnsEnabled } from './webpush.js';
 import { createLoginThrottle, createRateLimit } from './security.js';
 import { backupNow, listBackups, loadBackup } from './backup.js';
 import { ASR_FILES, ensureAsrFile } from './asr.js';
@@ -7536,6 +7536,12 @@ router.get('/push/status', requireAuth, (req, res) => {
   });
 });
 
+// Die Gerätekennung gehört in den Request-Body, nicht in URLs oder Logs.
+router.post('/push/device-status', requireAuth, (req, res) => {
+  const enabled = req.body?.token ? apnsEnabled() : pushConfigured();
+  res.json({ enabled, subscribed: hasDeviceSubscription(req.user.id, req.body || {}) });
+});
+
 // Gerät für Push anmelden (Browser-Subscription speichern).
 router.post('/push/subscribe', requireAuth, (req, res) => {
   const rec = saveSubscription(req.user.id, req.body?.subscription);
@@ -8580,7 +8586,8 @@ router.get('/admin/backup.json', requireAuth, requireRole(ROLES.SUPER_ADMIN), (r
 
 router.get('/admin/backups', requireAuth, requireRole(ROLES.SUPER_ADMIN), async (_req, res) => {
   if (inSandbox()) return res.json({ backups: [] });
-  res.json({ backups: await listBackups() });
+  try { res.json({ backups: await listBackups() }); }
+  catch { res.status(503).json({ error: 'Sicherungen momentan nicht erreichbar' }); }
 });
 
 router.post('/admin/backups', requireAuth, requireRole(ROLES.SUPER_ADMIN), async (req, res) => {
@@ -8595,15 +8602,34 @@ router.post('/admin/backups', requireAuth, requireRole(ROLES.SUPER_ADMIN), async
 // Sicherung prüfen, OHNE wiederherzustellen: lässt sie sich öffnen, ist sie
 // vollständig, und wie viel steckt darin (im Vergleich zum heutigen Stand)?
 const VERIFY_COLLECTIONS = ['users', 'classes', 'sessions', 'attendance', 'assignments', 'submissions', 'messages', 'enrollments'];
+function collectionCount(data, key) {
+  if (key === 'messages' && Array.isArray(data.threads)) {
+    return data.threads.reduce((n, t) => n + (Array.isArray(t?.messages) ? t.messages.length : 0), 0);
+  }
+  return Array.isArray(data[key]) ? data[key].length : 0;
+}
+
+// Dieselben Mindestanforderungen bei Prüfung und tatsächlicher Wiederherstellung.
+function backupProblems(data) {
+  const issues = [];
+  if (!Array.isArray(data?.users) || !data.users.length) issues.push('Keine Nutzer enthalten');
+  else if (!data.users.some((u) => u?.role === ROLES.SUPER_ADMIN && u.status === 'active' && u.passwordHash))
+    issues.push('Kein aktives Administrator-Konto mit Passwort enthalten');
+  if (!Array.isArray(data?.organizations) || !data.organizations.length) issues.push('Keine Organisation enthalten');
+  for (const key of ['classes', 'sessions', 'attendance', 'assignments', 'submissions', 'threads']) {
+    if (!Array.isArray(data?.[key])) issues.push('Fehlende oder beschädigte Liste · ' + key);
+  }
+  return issues;
+}
+
 router.post('/admin/backups/:name/verify', requireAuth, requireRole(ROLES.SUPER_ADMIN), async (req, res) => {
   let data;
   try { data = await loadBackup(req.params.name); } catch (err) { return res.json({ ok: false, problem: `Lässt sich nicht öffnen: ${err.message}` }); }
   if (!data) return res.status(404).json({ error: 'Sicherung nicht gefunden' });
-  const problems = [];
-  if (!Array.isArray(data.users) || !data.users.length) problems.push('Keine Nutzer enthalten');
-  if (!data.users?.some((u) => u.role === ROLES.SUPER_ADMIN)) problems.push('Kein Administrator-Konto enthalten');
-  if (!Array.isArray(data.organizations) || !data.organizations.length) problems.push('Keine Organisation enthalten');
-  const counts = VERIFY_COLLECTIONS.map((k) => ({ key: k, backup: Array.isArray(data[k]) ? data[k].length : 0, now: db.all(k).length }));
+  const problems = backupProblems(data);
+  const counts = VERIFY_COLLECTIONS.map((k) => ({
+    key: k, backup: collectionCount(data, k), now: collectionCount({ [k]: db.all(k), threads: db.all('threads') }, k),
+  }));
   audit(req.user.id, 'backup.verify', 'organization', org()?.id, null, { name: req.params.name, ok: !problems.length });
   res.json({ ok: !problems.length, problems, counts });
 });
@@ -8611,8 +8637,12 @@ router.post('/admin/backups/:name/verify', requireAuth, requireRole(ROLES.SUPER_
 router.post('/admin/backups/:name/restore', requireAuth, requireRole(ROLES.SUPER_ADMIN), async (req, res) => {
   if (inSandbox()) return res.status(403).json({ error: 'Im Demo-Modus nicht möglich' });
   if (req.body?.confirm !== 'WIEDERHERSTELLEN') return res.status(400).json({ error: 'Zur Bestätigung bitte WIEDERHERSTELLEN eingeben' });
-  const data = await loadBackup(req.params.name);
+  let data;
+  try { data = await loadBackup(req.params.name); }
+  catch { return res.status(503).json({ error: 'Sicherung konnte nicht gelesen werden. Der aktuelle Stand bleibt erhalten.' }); }
   if (!data) return res.status(404).json({ error: 'Sicherung nicht gefunden' });
+  const problems = backupProblems(data);
+  if (problems.length) return res.status(400).json({ error: problems.join(' · ') });
   if (!(await safeguard('vor-wiederherstellung'))) return res.status(503).json({ error: BACKUP_FAILED });
   const actor = req.user.id;
   try { db.restore(data); } catch (err) { return res.status(400).json({ error: err.message }); }

@@ -501,6 +501,8 @@ export const db = {
     const data = load();
     return Object.keys(data).filter((k) => Array.isArray(data[k]));
   },
+  // Unveränderlicher Stand für die asynchrone Komprimierung, ohne zweite Objektkopie.
+  snapshotJSON() { return JSON.stringify(load()); },
   /** Vollständige Kopie des Datenbestands (für Backups/Export). */
   snapshot() {
     return JSON.parse(JSON.stringify(load()));

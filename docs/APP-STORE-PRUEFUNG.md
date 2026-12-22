@@ -4,6 +4,24 @@
 
 Die iOS-App in `mobile/ios/App` lädt die Web-Oberfläche über HTTPS. Das Xcode-Projekt nennt iOS 15.0 als Mindestversion. Das ist keine Aussage zur tatsächlichen Leistung auf einzelnen Geräten. Die Mikrofon-, Kamera- und Fotohinweise stehen in `App/Info.plist`. Der Abschnitt vom November ist ein historischer Prüfstand vor der nativen App.
 
+### Lokale Prüfung des iOS-Projekts
+
+Im Wurzelverzeichnis mit Python 3 ausführen. Für den zweiten Aufruf das auf dem Mac erzeugte App-Bundle angeben.
+
+```sh
+python3 scripts/check-ios-release.py
+python3 scripts/check-ios-release.py --app /Pfad/zum/DBZ.xcarchive/Products/Applications/App.app
+```
+
+Der erste Lauf prüft die Projektkonfiguration, darunter die Berechtigungstexte, HTTPS, die zugehörige Domain, die Bundle-ID, APNs und das Icon. Der zweite Lauf liest auch die gebaute Info.plist und sucht nach Datenschutzmanifesten im Paket. Ein lesbares Manifest belegt allein weder die inhaltliche Richtigkeit noch die Vollständigkeit der Angaben für alle SDKs.
+
+### Änderungen im Ablauf
+
+- Die allgemeine Zustimmung für den Schulbetrieb löst keine Kamera- oder Mikrofonabfrage aus. Den ersten Zugriff beim QR-Check-in und beim Starten einer Aufnahme prüfen. Auch nach einer Ablehnung müssen die anderen Bereiche erreichbar bleiben.
+- Jede Rolle kann Mitteilungen am Gerät ausschalten. Nach einem Neustart im Konto prüfen, ob diese Entscheidung erhalten bleibt. Auf einem zweiten Gerät denselben Account verwenden und den Status beider Geräte getrennt kontrollieren.
+- Eine Push-Nachricht für ein verknüpftes Lehrkonto öffnen, während das Schülerkonto aktiv ist. Die App muss in die richtige Rolle wechseln und denselben Antrag anzeigen. Auch nach einer erneuten Anmeldung prüfen. Erst ein empfangener Hinweis am gesperrten Gerät bestätigt die Zustellung.
+- Bei alten Konten ohne Zustimmung muss ein abgebrochener Speichervorgang eine erneute Bestätigung ermöglichen. Bei einer Abmeldung aus dieser Ansicht muss die Anmeldung erscheinen.
+
 ### Lokale Vorprüfung mit WebKit
 
 Auf einer isolierten Demo mit gebautem Client und Python Playwright die Portnummer anpassen.

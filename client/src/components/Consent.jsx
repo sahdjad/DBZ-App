@@ -1,23 +1,18 @@
-// Eine einzige Einwilligung für alles (Datenschutz, Mikrofon, Kamera,
-// Benachrichtigungen) -- einmal bei der Registrierung bestätigt, danach keine
-// Einzel-Abfragen mehr in der App. Die Berechtigungen des Handys selbst
-// (Mikrofon/Kamera/Mitteilungen) kann nur das Betriebssystem vergeben: sie
-// werden deshalb in EINEM Schritt pro Gerät angefragt.
+// Die Zustimmung zum Schulbetrieb und die Berechtigungen einzelner
+// Gerätefunktionen sind getrennt. Sensoren erst bei tatsächlicher Nutzung anfragen.
 import { useState } from 'react';
 import { ShieldCheck } from 'lucide-react';
-import { api } from '../lib/api.js';
-import { pushSupported, enablePush } from '../lib/push.js';
+import { useAuth } from '../lib/AuthContext.jsx';
 import { Button } from './ui.jsx';
 
 export const CONSENT_VERSION = 1;
-const DEVICE_KEY = 'dbz-device-permissions-v1';
 
 export function ConsentText({ className = '' }) {
   return (
     <span className={`text-caption leading-snug text-sage-muted ${className}`}>
-      Ich stimme zu, dass das DBZ meine Angaben für den Schulbetrieb speichert (Anwesenheit, Aufgaben, Nachrichten, Leistungen) und
-      dass die App <b>Mikrofon</b> (Sprachnachrichten, Hifz-Erkennung – die Stimme wird nur auf dem Gerät ausgewertet und nicht gespeichert),
-      <b> Kamera</b> (QR-Check-in, Fotos von Hausaufgaben) und <b>Benachrichtigungen</b> nutzt. Details regelt die <a href="#/datenschutz" target="_blank" rel="noopener noreferrer" className="underline">Datenschutzerklärung</a> des DBZ; ein Widerruf ist jederzeit über die DBZ-Leitung möglich.
+      Ich stimme zu, dass das DBZ meine Angaben für den Schulbetrieb speichert (Anwesenheit, Aufgaben, Nachrichten und Leistungen).
+      {' '}Die App fragt nach Mikrofon und Kamera, wenn ich die jeweilige Funktion nutze. Mitteilungen kann ich im Konto ein- und ausschalten.
+      {' '}Details stehen in der <a href="#/datenschutz" target="_blank" rel="noopener noreferrer" className="underline">Datenschutzerklärung</a> des DBZ. Ich kann meine Einwilligung über die DBZ-Leitung widerrufen.
       <span> Die Nachrichten sind ein geschlossener Schul-Chat: Blockieren ist nicht möglich, und Schüler und Eltern können Nachrichten nicht löschen.</span>
     </span>
   );
@@ -56,66 +51,32 @@ export function ConsentCheckbox({ checked, onChange }) {
   );
 }
 
-export function deviceSetupDone() {
-  try { return localStorage.getItem(DEVICE_KEY) === '1'; } catch { return true; }
-}
-function markDeviceSetup() {
-  try { localStorage.setItem(DEVICE_KEY, '1'); } catch { /* egal */ }
-}
-
-// Alle Geräte-Berechtigungen in EINEM Tipp anfragen. Muss direkt im
-// Klick-Handler starten (Browser verlangen eine Nutzeraktion).
-export function requestDevicePermissions({ wantsPush }) {
-  const jobs = [];
-  // In der iPhone-App gibt es kein „Notification“ (Apple-Push über das Plugin) – dort
-  // direkt anmelden; enablePush fragt selbst nach der Erlaubnis.
-  const perm = typeof Notification !== 'undefined' ? Notification.permission : 'default';
-  if (wantsPush && pushSupported() && (perm === 'default' || perm === 'granted')) jobs.push(enablePush().catch(() => {}));
-  if (navigator.mediaDevices?.getUserMedia) {
-    jobs.push(
-      navigator.mediaDevices.getUserMedia({ audio: true, video: true })
-        .catch(() => navigator.mediaDevices.getUserMedia({ audio: true }))
-        .then((stream) => stream?.getTracks().forEach((t) => t.stop()))
-        .catch(() => {}),
-    );
-  }
-  markDeviceSetup();
-  return Promise.all(jobs);
-}
-
-
-// Einmaliger Hinweis nach dem Anmelden: ohne gespeicherte Einwilligung
-// (ältere Konten) als Pflicht-Kasten; mit Einwilligung, aber auf diesem Gerät
-// noch nicht eingerichtet, als kleiner, überspringbarer Hinweis.
-export function ConsentGate({ user, onDone }) {
+// Ältere Konten erst nach erfolgreicher Speicherung weiterleiten.
+export function ConsentGate() {
+  const { acceptConsent, logout } = useAuth();
   const [busy, setBusy] = useState(false);
-  const [hidden, setHidden] = useState(false);
-  const needsConsent = !user.consentAt;
-  if (hidden || (!needsConsent && deviceSetupDone())) return null;
-
-  const agree = () => {
+  const [error, setError] = useState('');
+  async function submit(action) {
+    if (busy) return;
     setBusy(true);
-    // Push für ALLE Rollen (Lehrkräfte brauchen Entschuldigungen/Nachrichten genauso).
-    const perms = requestDevicePermissions({ wantsPush: true });
-    const save = needsConsent ? api.post('/me/consent', { version: CONSENT_VERSION }) : Promise.resolve();
-    Promise.allSettled([perms, save]).then(() => { setHidden(true); onDone?.(); window.dispatchEvent(new Event('dbz:consent-closed')); });
-  };
-
+    setError('');
+    try { await action(); }
+    catch (err) { setError(err.message || 'Bitte erneut versuchen.'); }
+    finally { setBusy(false); }
+  }
   return (
-    <div role="dialog" aria-modal="true" className="fixed inset-0 z-[70] flex items-end sm:items-center justify-center p-3 bg-black/50 backdrop-blur-sm">
-      <div className="w-full max-w-md rounded-2xl bg-card dark:bg-elevated border border-line/70 shadow-float p-4 animate-[dbz-rise_.35s_ease-out]">
-        <div className="flex items-center gap-2 mb-2 text-ivory">
-          <ShieldCheck size={18} className="text-mint" />
-          <span className="font-medium">{needsConsent ? 'Einmal bestätigen – dann bist du startklar' : 'Dieses Gerät einrichten'}</span>
+    <main className="min-h-svh bg-bg grid place-items-center px-4 py-12">
+      <section className="w-full max-w-md rounded-2xl bg-card border border-line p-5 space-y-4">
+        <h1 className="flex items-center gap-2 font-semibold text-ivory">
+          <ShieldCheck size={18} className="text-mint" /> Einwilligung zum Schulbetrieb
+        </h1>
+        <ConsentText />
+        {error && <p role="alert" className="text-status-absent text-sm">{error}</p>}
+        <div className="flex gap-2 flex-wrap">
+          <Button className="flex-1" onClick={() => submit(() => acceptConsent(CONSENT_VERSION))} disabled={busy}>Zustimmen</Button>
+          <Button variant="ghost" onClick={() => submit(logout)} disabled={busy}>Abmelden</Button>
         </div>
-        {needsConsent ? <ConsentText /> : (
-          <p className="text-xs text-sage-muted">Einmal tippen: Mikrofon, Kamera und Benachrichtigungen für die App erlauben. Dein Handy fragt dafür einmal kurz nach.</p>
-        )}
-        <div className="mt-3 flex gap-2">
-          <Button className="flex-1" onClick={agree} loading={busy}>{needsConsent ? 'Zustimmen' : 'Erlauben'}</Button>
-          {!needsConsent && <Button variant="ghost" onClick={() => { markDeviceSetup(); setHidden(true); window.dispatchEvent(new Event('dbz:consent-closed')); }}>Später</Button>}
-        </div>
-      </div>
-    </div>
+      </section>
+    </main>
   );
 }

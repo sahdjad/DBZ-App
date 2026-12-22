@@ -1,10 +1,11 @@
-import { Suspense, lazy, useEffect, useState } from 'react';
+import { Suspense, lazy, useEffect, useRef, useState } from 'react';
 import { useRefreshVersion } from './lib/refresh.js';
 import { Routes, Route, Navigate, useLocation, Link } from 'react-router-dom';
 import { useAuth } from './lib/AuthContext.jsx';
-import { api } from './lib/api.js';
+import { api, peek } from './lib/api.js';
 import { calendarUrl, monthGrid } from './lib/calendarRange.js';
 import { Spinner } from './components/ui.jsx';
+import { ConsentGate } from './components/Consent.jsx';
 
 // Login bleibt eager geladen (erste, unangemeldete Ansicht -> schnellster Start).
 import Login from './pages/Login.jsx';
@@ -81,6 +82,21 @@ function expiredSubstitute(user) {
     user.validUntil < new Date().toLocaleDateString('sv-SE', { timeZone: 'Europe/Berlin' });
 }
 
+// Erst die Zielrolle laden, dann deren Seite öffnen. So kann weder die falsche
+// Klasse kurz angezeigt werden noch ein Parameter wie ?antrag=… verloren gehen.
+function SwitchForNotification({ account }) {
+  const { switchAccount } = useAuth();
+  const task = useRef(null);
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    let active = true;
+    task.current ??= switchAccount(account);
+    task.current.catch(() => { if (active) setFailed(true); });
+    return () => { active = false; };
+  }, [account]);
+  return failed ? <Navigate to="/benachrichtigungen" replace /> : <Splash />;
+}
+
 function Protected({ children, roles }) {
   const { user, loading, unreachable, checkSession } = useAuth();
   const location = useLocation();
@@ -92,6 +108,14 @@ function Protected({ children, roles }) {
     <button type="button" className="mt-4 min-h-12 text-mint-light font-semibold" onClick={checkSession}>Jetzt erneut verbinden</button>
   </main>;
   if (!user) return <Navigate to="/login" state={{ from: location }} replace />;
+  if (!user.consentAt) return <ConsentGate />;
+  const params = new URLSearchParams(location.search);
+  const account = params.get('as');
+  if (account && account !== user.id) return <SwitchForNotification key={account} account={account} />;
+  if (params.has('as')) {
+    params.delete('as');
+    return <Navigate to={{ pathname: location.pathname, search: params.toString(), hash: location.hash }} replace />;
+  }
   if (expiredSubstitute(user) && !['/konto', '/mehr', '/benachrichtigungen'].includes(location.pathname)) {
     return <main className="min-h-svh grid place-content-center px-6 text-center bg-bg">
       <h1 className="text-title2 font-semibold">Vertretung abgelaufen</h1>
@@ -114,21 +138,19 @@ function PageFallback() {
   );
 }
 
-// Häufig genutzte Seiten nach dem Start im Leerlauf vorladen: der erste
-// Wechsel dorthin braucht dann auf dem Handy keinen Ladebildschirm mehr.
-const skipWarmup=()=>document.hidden || navigator.connection?.saveData ||
-  ['slow-2g','2g'].includes(navigator.connection?.effectiveType);
-if (typeof window !== 'undefined') {
-  const preload = () => [
-    // Startseite zuerst: wird direkt nach dem Anmelden gebraucht (lädt, während man das Passwort tippt).
-    () => import('./pages/Dashboard.jsx'), () => import('./pages/Mehr.jsx'),
-    () => import('./pages/Nachrichten.jsx'), () => import('./pages/Aufgaben.jsx'), () => import('./pages/Kalender.jsx'),
-    () => import('./pages/Benachrichtigungen.jsx'), () => import('./pages/Ankuendigungen.jsx'), () => import('./pages/Materialien.jsx'),
-    () => import('./pages/Unterricht.jsx'), () => import('./pages/Klassenliste.jsx'), () => import('./pages/AufgabeDetail.jsx'),
-    () => import('./pages/QuranReader.jsx'),
-  ].forEach((load, i) => setTimeout(() => { if (!skipWarmup()) load().catch(() => {}); }, 350 * i));
-  const idle = window.requestIdleCallback || ((fn) => setTimeout(fn, 2500));
-  window.addEventListener('load', () => idle(preload), { once: true });
+// Nur die häufigsten Ziele der aktiven Rolle im Leerlauf vorladen.
+// Auf dem Anmeldebildschirm bleibt es beim Dashboard.
+const skipWarmup = () => document.hidden || !navigator.onLine || navigator.connection?.saveData ||
+  ['slow-2g', '2g'].includes(navigator.connection?.effectiveType) ||
+  document.documentElement.classList.contains('dbz-simple-ios') ||
+  (navigator.deviceMemory && navigator.deviceMemory <= 2);
+
+function warmPages(role) {
+  if (!role) return [() => import('./pages/Dashboard.jsx')];
+  const pages = [() => import('./pages/Mehr.jsx'), () => import('./pages/Nachrichten.jsx')];
+  if (['schueler', 'klassensprecher'].includes(role)) pages.push(() => import('./pages/Aufgaben.jsx'));
+  if (['klassenlehrer', 'vertretung'].includes(role)) pages.push(() => import('./pages/Unterricht.jsx'));
+  return pages;
 }
 
 // Daten der Haupt-Reiter (untere Leiste) nach dem Start im Leerlauf holen --
@@ -147,23 +169,26 @@ const WARM = {
 };
 function useWarmTabs(user) {
   useEffect(() => {
-    if (!user || expiredSubstitute(user)) return undefined;
+    if ((user && (!user.consentAt || expiredSubstitute(user))) || skipWarmup()) return undefined;
     const idle = window.requestIdleCallback || ((fn) => setTimeout(fn, 1500));
     const cancel = window.cancelIdleCallback || clearTimeout;
     let n = 0;
     const timers=[];
     let cancelled=false;
     const id = idle(() => {
-      (WARM[user.role] || []).map((p) => (p === CAL ? calendarUrl(monthGrid(new Date())) : p)).forEach((p) => timers.push(setTimeout(() => {
-        if (cancelled || skipWarmup()) return;
+      warmPages(user?.role).forEach((load, index) => timers.push(setTimeout(() => {
+        if (!cancelled && !skipWarmup()) load().catch(() => {});
+      }, 400 * index)));
+      (WARM[user?.role] || []).map((p) => (p === CAL ? calendarUrl(monthGrid(new Date())) : p)).forEach((p) => timers.push(setTimeout(() => {
+        if (cancelled || skipWarmup() || peek(p)) return;
         api.get(p).then((d) => {
           // Unterricht: auch die Anwesenheit der ersten Sitzung, damit die Seite komplett sofort steht.
-          if (!cancelled && p === '/sessions/today' && d?.sessions?.[0]) api.get(`/sessions/${d.sessions[0].id}/attendance`).catch(() => {});
+          if (!cancelled && !skipWarmup() && p === '/sessions/today' && d?.sessions?.[0]) api.get(`/sessions/${d.sessions[0].id}/attendance`).catch(() => {});
         }).catch(() => {});
       }, 350 * n++)));
     }, { timeout: 1500 });
     return () => { cancelled=true; cancel(id); timers.forEach(clearTimeout); };
-  }, [user?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [user?.id, user?.consentAt]); // eslint-disable-line react-hooks/exhaustive-deps
 }
 
 export default function App() {

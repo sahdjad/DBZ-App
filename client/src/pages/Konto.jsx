@@ -10,7 +10,7 @@ import LanguageSwitch from '../components/LanguageSwitch.jsx';
 import { getLang } from '../i18n/index.js';
 import { getThemePref, setThemePref } from '../lib/theme.js';
 import { hapticsEnabled, setHapticsEnabled, haptic } from '../lib/haptics.js';
-import { getPushState, enablePush, disablePush, iosNeedsInstall } from '../lib/push.js';
+import { pushOptedOut, getPushState, enablePush, disablePush, iosNeedsInstall } from '../lib/push.js';
 import { BUILD, buildLabel, fetchLatestBuild, applyUpdate } from '../lib/update.js';
 
 const LINKABLE = ['schueler', 'klassensprecher'];
@@ -71,7 +71,6 @@ export default function Konto() {
 
         <LanguageCard />
         <ThemeCard />
-        {/* Für Schüler/Eltern ohne "Aus"-Knopf (Pflicht), aber mit Test. */}
         <NotificationsCard />
         <AppVersionCard />
 
@@ -273,15 +272,9 @@ function ThemeCard() {
   );
 }
 
-// Rollen, die Benachrichtigungen selbst ausschalten dürfen. Für Schüler/Eltern
-// sind Benachrichtigungen verpflichtend aktiv und können nicht deaktiviert werden.
-const CAN_DISABLE_PUSH = ['klassenlehrer', 'vertretung', 'leitung', 'super_admin'];
-
 // Push-Benachrichtigungen für dieses Gerät.
 function NotificationsCard() {
   const toast = useToast();
-  const { user } = useAuth();
-  const canDisable = CAN_DISABLE_PUSH.includes(user?.role);
   const [state, setState] = useState(null); // { supported, subscribed, permission }
   const [busy, setBusy] = useState(false);
   const iosHint = iosNeedsInstall();
@@ -292,7 +285,7 @@ function NotificationsCard() {
       let s = await getPushState().catch(() => ({ supported: false }));
       // Standard: Benachrichtigungen AN. Ist die Erlaubnis bereits erteilt, aber
       // noch kein Abo aktiv, wird still automatisch angemeldet.
-      if (s.supported && s.permission === 'granted' && !s.subscribed) {
+      if (alive && !pushOptedOut() && s.supported && !s.unavailable && s.permission === 'granted' && !s.subscribed) {
         try { await enablePush(); s = await getPushState(); } catch { /* egal */ }
       }
       if (alive) setState(s);
@@ -312,7 +305,7 @@ function NotificationsCard() {
     setBusy(true);
     try {
       const r = await api.post('/push/test', {});
-      toast.push(r.ok > 0 ? `Test gesendet an ${r.ok} Gerät(e) – gleich sollte sie auf dem Sperrbildschirm erscheinen.` : 'Kein Gerät erreichbar. Bitte Benachrichtigungen aus- und wieder einschalten.', r.ok > 0 ? 'success' : 'error');
+      toast.push(r.ok > 0 ? `Push-Dienst hat die Testmeldung für ${r.ok} Gerät(e) angenommen. Bitte den Eingang am Gerät prüfen.` : 'Kein Gerät erreichbar. Bitte Benachrichtigungen aus- und wieder einschalten.', r.ok > 0 ? 'success' : 'error');
     } catch (err) { toast.push(err.message, 'error'); } finally { setBusy(false); }
   };
   const disable = async () => {
@@ -338,19 +331,19 @@ function NotificationsCard() {
           </p>
         ) : state.permission === 'denied' ? (
           <p className="text-sm text-status-absent">
-            Benachrichtigungen sind im Browser blockiert. Bitte in den Website-Einstellungen des Browsers wieder erlauben – sie sind für dein Konto vorgesehen.
+            {state.native ? 'Öffne Einstellungen → Mitteilungen → DBZ und aktiviere „Mitteilungen erlauben“.' : 'Benachrichtigungen sind im Browser blockiert. Bitte in den Website-Einstellungen wieder erlauben.'}
           </p>
+        ) : state.unavailable && !state.subscribed ? (
+          <p role="status" className="text-sm text-sage-muted">Die Anmeldung dieses Geräts konnte nicht geprüft werden. Bitte versuche es später erneut.</p>
         ) : state.subscribed ? (
-          <div className="flex items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
-              <div className="text-ivory text-sm">Aktiviert auf diesem Gerät</div>
-              <div className="text-xs text-sage-muted">{canDisable ? 'Auch wenn die App geschlossen ist.' : 'Für dein Konto verpflichtend – auch bei geschlossener App.'}</div>
+              <div className="text-ivory text-sm">{state.unavailable ? 'Gerät registriert · Versand derzeit nicht verfügbar' : 'Aktiviert auf diesem Gerät'}</div>
+              <div className="text-xs text-sage-muted">Mitteilungen lassen sich hier jederzeit ausschalten.</div>
             </div>
             <div className="flex gap-2 flex-wrap justify-end">
               <Button size="sm" variant="outline" onClick={sendTest} disabled={busy}><Bell size={16} /> Test</Button>
-              {canDisable && (
-                <Button size="sm" variant="outline" onClick={disable} disabled={busy}><BellOff size={16} /> Aus</Button>
-              )}
+              <Button size="sm" variant="outline" onClick={disable} disabled={busy}><BellOff size={16} /> Aus</Button>
             </div>
           </div>
         ) : (

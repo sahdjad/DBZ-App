@@ -1135,7 +1135,11 @@ function BackupsCard() {
   const toast = useToast();
   const [list, setList] = useState(null);
   const [busy, setBusy] = useState(false);
-  const load = () => api.get('/admin/backups').then((d) => setList(d.backups)).catch((err) => { setList([]); toast.push(err.message, 'error'); });
+  const [unavailable, setUnavailable] = useState(false);
+  const load = () => {
+    setUnavailable(false);
+    return api.get('/admin/backups').then((d) => setList(d.backups)).catch(() => setUnavailable(true));
+  };
   useEffect(() => { load(); }, []);
   const create = async () => {
     setBusy(true);
@@ -1179,12 +1183,17 @@ function BackupsCard() {
         <Button type="button" onClick={create} disabled={busy}>Jetzt sichern</Button>
         <Button as="a" href="/api/admin/backup.json" variant="outline" type="button"><Download size={18} /> Abzug herunterladen</Button>
       </div>
-      {!list ? <Spinner /> : !list.length ? (
+      {unavailable ? (
+        <div role="alert" className="space-y-2 text-sm">
+          <p>Die Sicherungsliste konnte nicht geladen werden.</p>
+          <Button type="button" size="sm" onClick={load}>Erneut laden</Button>
+        </div>
+      ) : !list ? <Spinner /> : !list.length ? (
         <p className="text-sm text-sage-muted">Noch keine Sicherung vorhanden.</p>
       ) : (
         <ul className="divide-y divide-line text-sm max-h-80 overflow-y-auto">
           {list.map((b) => (
-            <li key={b.name} className="flex items-center justify-between gap-3 py-2">
+            <li key={b.name} className="flex flex-wrap items-center justify-between gap-3 py-2">
               <span className="min-w-0">
                 <span className="block truncate">{backupLabel(b)}</span>
                 <span className="block text-xs text-sage-muted">{b.kind === 'daily' ? 'Täglich' : 'Vor einer Änderung'}{b.size ? ` · ${Math.max(1, Math.round(b.size / 1024))} KB` : ''}</span>
@@ -1197,7 +1206,7 @@ function BackupsCard() {
           ))}
         </ul>
       )}
-      <p className="text-xs text-sage-muted mt-3">Der heruntergeladene Abzug enthält keine Passwörter und Zugangsschlüssel.</p>
+      <p className="text-xs text-sage-muted mt-3">Der Abzug enthält keine Passwörter oder Zugangsschlüssel. Die tägliche Sicherung umfasst die Datenbank. Hochgeladene Dateien müssen separat gesichert werden.</p>
     </Card>
   );
 }

@@ -27,14 +27,27 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 // Person gebunden (Wechsel/Abmelden leert ihn sofort), Anmelde-Daten werden nie
 // gespeichert. Jede Änderung (POST/PATCH/DELETE) leert ihn ebenfalls -- danach
 // sieht man nie einen veralteten Stand der eigenen Aktion.
-const MAX_CACHED = 150;
+// Nur überschaubare Übersichten im RAM behalten, keine Detailverläufe,
+// Einzeldateien, großen Muṣḥaf-Seiten oder kompletten Nachrichten.
+const MAX_CACHED = 32;
+const overview = new Set([
+  '/dashboard', '/quran/surahs', '/quran/me', '/threads', '/assignments', '/classes',
+  '/sessions/today', '/school-days', '/school/today', '/leadership/overview',
+  '/announcements', '/exams', '/me/attendance', '/org', '/rules', '/broadcasts',
+  '/activities', '/notifications', '/surahs', '/protocols', '/review-queue',
+  '/absence-requests', '/subjects', '/materials',
+]);
+function reusable(path) {
+  return overview.has(path) || path.startsWith('/calendar?') ||
+    /^\/(sessions\/[^/]+\/attendance|classes\/[^/]+\/sessions)$/.test(path);
+}
 const getCache = new Map();
 const reads = new Map();
 let epoch = 0;
 // Nur gleichzeitig laufende, rein lesende Anfragen derselben Sitzung teilen.
-const shareable = new Set(['/dashboard', '/quran/surahs', '/quran/me', '/me/linked-accounts', '/threads', '/badges']);
+const shareable = new Set(['/me/linked-accounts', '/badges', '/push/status']);
 function get(path) {
-  if (!cacheOwner || !shareable.has(path)) return request('GET', path);
+  if (!cacheOwner || (!shareable.has(path) && !reusable(path))) return request('GET', path);
   if (reads.has(path)) return reads.get(path);
   const task = request('GET', path).finally(() => {
     if (reads.get(path) === task) reads.delete(path);
@@ -63,7 +76,7 @@ function remember(method, path, data, owner) {
   }
   // Nur speichern, wenn die Anfrage noch von derselben Person stammt (eine
   // späte Antwort nach einem Kontowechsel wird verworfen).
-  if (!owner || owner !== cacheOwner || path.startsWith('/auth') || data == null) return;
+  if (!owner || owner !== cacheOwner || !reusable(path) || data == null) return;
   getCache.delete(path);
   getCache.set(path, { owner: cacheOwner, data });
   if (getCache.size > MAX_CACHED) getCache.delete(getCache.keys().next().value);
@@ -77,7 +90,11 @@ const settle = () => { if (inflight === 0) { idleWaiters.forEach((fn) => fn()); 
 /** Wartet, bis keine Lese-Anfrage mehr läuft (höchstens `maxMs`). */
 export function whenIdle(maxMs = 15000) {
   if (inflight === 0) return Promise.resolve();
-  return new Promise((resolve) => { idleWaiters.add(resolve); setTimeout(resolve, maxMs); });
+  return new Promise((resolve) => {
+    const done = () => { clearTimeout(timer); idleWaiters.delete(done); resolve(); };
+    const timer = setTimeout(done, maxMs);
+    idleWaiters.add(done);
+  });
 }
 /** Kurzzeit-Speicher leeren (z. B. vor dem Neuladen einer Seite). */
 export function clearCache() { epoch++; reads.clear(); getCache.clear(); }
@@ -91,14 +108,23 @@ async function request(method, path, body, isForm = false) {
   }
 }
 
-// Kurze Aussetzer beim Sitzungscheck schnell überbrücken. Keine zweite
-// verschachtelte Wiederholungsschleife beim App-Start.
-const startupDelays=[500,1500,3000];
-async function readSession(opts) {
-  const controller=new AbortController();
-  const timer=setTimeout(()=>controller.abort(),15000);
-  try { return await fetch('/api/auth/me',{...opts,signal:controller.signal,cache:'no-store'}); }
-  finally {clearTimeout(timer);}
+// Auch ein abgebrochener Download nach Empfang der Kopfzeilen muss enden.
+// Formulare und Uploads werden bei unklarem Ausgang niemals erneut versendet.
+async function readAttempt(path, opts, session) {
+  const early = session && globalThis.dbzStartup;
+  if (early) delete globalThis.dbzStartup;
+  const controller = new AbortController();
+  const limit = session ? 15000 : path === '/auth/login' ? 30000 : 20000;
+  const timer = setTimeout(() => controller.abort(), limit);
+  try {
+    const res = (early && await early) || await fetch('/api' + path, {
+      ...opts, signal: controller.signal, cache: 'no-store',
+    });
+    if (res?.timedOut) throw new DOMException('Zeitüberschreitung', 'AbortError');
+    const json = res.headers.get('content-type')?.includes('application/json');
+    const data = json ? await res.json() : null;
+    return { res, data };
+  } finally { clearTimeout(timer); }
 }
 
 async function doRequest(method, path, body, isForm = false) {
@@ -117,39 +143,35 @@ async function doRequest(method, path, body, isForm = false) {
   }
   let marked = false;
   const slowTimer = setTimeout(() => { if (!marked) { marked = true; setSlow(1); } }, 4000);
-  let res;
+  let res, data;
+  const read = method === 'GET';
+  const session = read && path === '/auth/me';
+  const delays = [500, 1500, 3000];
   try {
-    const session=method==='GET' && path==='/auth/me';
-    const retries = method === 'GET' ? (session?startupDelays.length:3) : 0;
     for (let attempt = 0; ; attempt++) {
+      const retry = read && attempt < delays.length;
       try {
-        const early = method === 'GET' && path === '/auth/me' && globalThis.dbzStartup;
-        if (early) delete globalThis.dbzStartup;
-        res = (early && await early) || await (session ? readSession(opts) : fetch(`/api${path}`, opts));
-        if (session && res?.timedOut) throw new DOMException('Zeitüberschreitung','AbortError');
-        // 502/503/504 = Server wird gerade gestartet/neu ausgerollt
-        if (method === 'GET' && [502, 503, 504].includes(res.status) && attempt < retries) {
-          if (!marked) { marked = true; setSlow(1); }
-          await sleep(session?startupDelays[attempt]:2500 * (attempt + 1));
-          continue;
+        if (read || path === '/auth/login' || path === '/push/device-status') {
+          ({ res, data } = await readAttempt(path, opts, session));
+        } else {
+          res = await fetch('/api' + path, opts);
+          data = res.headers.get('content-type')?.includes('application/json') ? await res.json() : null;
         }
-        break;
+        if (!retry || ![502, 503, 504].includes(res.status)) break;
       } catch (err) {
-        if ((session && err?.name==='AbortError') || attempt >= retries || (typeof navigator !== 'undefined' && navigator.onLine === false)) {
+        if (!retry || err?.name === 'AbortError' || globalThis.navigator?.onLine === false) {
           const e = new Error(globalThis.navigator?.onLine === false ? 'Keine Internetverbindung' : 'Server nicht erreichbar – bitte gleich nochmal versuchen');
           e.network = true;
           throw e;
         }
-        if (!marked) { marked = true; setSlow(1); }
-        await sleep(session?startupDelays[attempt]:2000 * (attempt + 1));
       }
+      await sleep(delays[attempt]);
+      if (cacheOwner !== owner) throw new Error('Das Konto wurde gewechselt.');
     }
   } finally {
     clearTimeout(slowTimer);
     if (marked) setSlow(-1);
   }
-  const isJson = res.headers.get('content-type')?.includes('application/json');
-  const data = isJson ? await res.json() : null;
   if (!res.ok) {
     const e = new Error(data?.error || `Fehler ${res.status}`);
     e.status = res.status;

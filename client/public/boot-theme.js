@@ -7,6 +7,13 @@ if (window.fetch && window.AbortController) {
     var controller = new AbortController();
     var timer = setTimeout(function () { controller.abort(); }, 15000);
     return fetch('/api/auth/me', { credentials: 'include', cache: 'no-store', signal: controller.signal })
+      .then(function (response) {
+        // Auch beim vorgezogenen Abruf die Frist bis zum letzten Byte halten.
+        if (!response.ok) return response;
+        return response.json().then(function (data) {
+          return { ok: true, status: response.status, headers: response.headers, json: function () { return data; } };
+        });
+      })
       .catch(function () { return controller.signal.aborted ? { status: 504, timedOut: true } : null; }).finally(function () { clearTimeout(timer); });
   })();
 }

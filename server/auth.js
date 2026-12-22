@@ -17,9 +17,7 @@ export async function hashPassword(plain) {
   return bcrypt.hash(plain, 10);
 }
 
-export async function verifyPassword(plain, hash) {
-  return bcrypt.compare(plain, hash);
-}
+export { verifyPassword } from './passwordCheck.js';
 
 export function issueToken(res, user, extra = {}) {
   // extra.sb: Demo-Sandkasten-Sitzung (siehe api.js) -- nur Demo-Daten.

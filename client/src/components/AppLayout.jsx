@@ -3,7 +3,7 @@ import { useState, useEffect, useRef, createContext, useContext } from 'react';
 import { NavLink, useNavigate, useLocation } from 'react-router-dom';
 import { startUpdateWatcher, applyUpdate } from '../lib/update.js';
 import { attachScrollFeel } from '../lib/scroll.js';
-import { getPushState, enablePush, iosNeedsInstall } from '../lib/push.js';
+import { pushOptedOut, getPushState, enablePush, iosNeedsInstall } from '../lib/push.js';
 import {
   House,
   CircleEllipsis,
@@ -56,7 +56,6 @@ import { requestRefresh } from '../lib/refresh.js';
 import { springStep, springAtRest, project, clampRubber, stretch, nearestIndex } from '../lib/liquid.js';
 import { haptic } from '../lib/haptics.js';
 import { isNativeShell, nativeTabsPayload, setNativeTabs, hideNativeTabs, activeTabIndex } from '../lib/nativeTabBar.js';
-import { ConsentGate } from './Consent.jsx';
 import { GuideGate } from './GuideTour.jsx';
 
 // Rollen-abhängige Navigation (docs/INFORMATION_ARCHITECTURE.md).
@@ -316,7 +315,7 @@ function setAppBadge(n) {
 const readSideMode = () => { try { return localStorage.getItem('dbz-sidebar-mode') === 'pinned' ? 'pinned' : 'auto'; } catch { return 'auto'; } };
 
 export default function AppLayout({ children, title, back, actions, wide = false }) {
-  const { user, logout, refresh } = useAuth();
+  const { user, logout } = useAuth();
   const navigate = useNavigate();
   const { pathname } = useLocation();
   const [accountOpen, setAccountOpen] = useState(false);
@@ -549,9 +548,7 @@ export default function AppLayout({ children, title, back, actions, wide = false
           </div>
         </header>
 
-        <RoleFromLink user={user} />
-        {user && <ConsentGate user={user} onDone={refresh} />}
-        <GuideGate />
+        {pathname === '/dashboard' && <GuideGate />}
         {/* Eigener Scroll-Container: scrollt unabhängig von der Navigation und
             beginnt unter der schwebenden Kopfzeile (--dbz-header-h). */}
         <main ref={scrollRef} className="dbz-scroll relative flex-1 overflow-y-auto overscroll-contain" style={{ paddingTop: 'var(--dbz-header-h, 0px)', scrollPaddingTop: 'var(--dbz-header-h, 0px)' }}>
@@ -625,6 +622,17 @@ function MobileTabBar({ tabs, badges, pathname }) {
   useEffect(() => {
     const root = document.documentElement;
     const release = () => root.removeAttribute('data-dbz-finishing-input');
+    // iOS 15.0–15.3 unterstützt :has() noch nicht. Auch nach Rückkehr
+    // aus dem Hintergrund den Zustand anhand des aktuellen Fokus bestimmen.
+    const focus = () => root.toggleAttribute('data-dbz-typing', !!document.activeElement?.matches(
+      'textarea,input:not([type=checkbox],[type=radio],[type=range],[type=file],[type=button],[type=submit]),[contenteditable=true]'
+    ));
+    const resume = () => { release(); focus(); };
+    focus();
+    document.addEventListener('focusin', focus);
+    document.addEventListener('focusout', focus);
+    document.addEventListener('visibilitychange', resume);
+    window.addEventListener('pageshow', resume);
     const hold = () => {
       if (document.activeElement?.matches('input:not([type=checkbox],[type=radio],[type=range],[type=file]),textarea,[contenteditable=true]'))
         root.setAttribute('data-dbz-finishing-input', '');
@@ -635,6 +643,11 @@ function MobileTabBar({ tabs, badges, pathname }) {
     window.addEventListener('blur', release);
     return () => {
       release();
+      root.removeAttribute('data-dbz-typing');
+      document.removeEventListener('focusin', focus);
+      document.removeEventListener('focusout', focus);
+      document.removeEventListener('visibilitychange', resume);
+      window.removeEventListener('pageshow', resume);
       document.removeEventListener('pointerdown', hold, true);
       document.removeEventListener('pointerup', release, true);
       document.removeEventListener('pointercancel', release, true);
@@ -708,10 +721,14 @@ function MobileTabBar({ tabs, badges, pathname }) {
   useEffect(() => (native ? () => { hideNativeTabs().catch(() => {}); document.documentElement.style.setProperty('--dbz-tabbar-h', '0px'); } : undefined), [native]);
   useEffect(() => {
     if (!native) return undefined;
-    const onSelect = (e) => { if (typeof e.path === 'string') navigate(e.path); };
+    const onSelect = (e) => {
+      // Bei WebKit kann Event.path eine Liste von DOM-Knoten sein.
+      const path = typeof e.path === 'string' ? e.path : e.detail?.path;
+      if (tabs.some((tab) => tab.to === path)) navigate(path);
+    };
     window.addEventListener('dbzTabSelect', onSelect);
     return () => window.removeEventListener('dbzTabSelect', onSelect);
-  }, [native]);
+  }, [native, navigate, tabs.map((t) => t.to).join(',')]);
 
   // --- Liquid Touch: Linse folgt dem Finger, dehnt sich wie ein Tropfen, hebt
   // sich beim Drücken an und schnappt federnd in den nächsten Tab (lib/liquid.js).
@@ -986,13 +1003,8 @@ function AccountSwitcher({ open, onClose, currentUser, onLogout, collapsed, from
   );
 }
 
-// Pflicht-Benachrichtigungen: Schüler, Klassensprecher und Eltern sollen neue
-// Aufgaben, Materialien, Termine und Nachrichten sofort als Push sehen. Solange
-// Push auf diesem Gerät nicht aktiv ist, erscheint dieser Hinweis (er lässt
-// sich nicht dauerhaft wegklicken). Lehrkräfte/Leitung sehen ihn nicht.
-const PUSH_REQUIRED = ['schueler', 'klassensprecher', 'eltern'];
-// Mitarbeitende brauchen Push genauso (Entschuldigungen, Nachrichten) -- für sie
-// ist der Hinweis aber abschaltbar (Konto -> Benachrichtigungen -> Aus).
+// Push ist eine Geräteeinstellung. Das Postfach funktioniert unabhängig davon.
+const FAMILY_ROLES = ['schueler', 'klassensprecher', 'eltern'];
 // Anleitung passend zum Gerät: am Computer gibt es keine "Handy-Einstellungen".
 function blockedHint() {
   const ua = navigator.userAgent || '';
@@ -1001,9 +1013,8 @@ function blockedHint() {
   if (/Android/i.test(ua)) return 'Benachrichtigungen sind blockiert. Auf dem Handy: Einstellungen → Apps → DBZ (bzw. Chrome) → Benachrichtigungen erlauben.';
   return 'Benachrichtigungen sind in diesem Browser blockiert. Links neben der Adresse auf das Schloss-/Einstellungs-Symbol klicken, „Benachrichtigungen“ erlauben und die Seite neu laden.';
 }
-const pushOptedOut = () => { try { return localStorage.getItem('dbz-push-optout') === '1'; } catch { return false; } };
 function PushNudge({ user }) {
-  const required = PUSH_REQUIRED.includes(user.role);
+  const family = FAMILY_ROLES.includes(user.role);
   const [state, setState] = useState(null);
   const [busy, setBusy] = useState(false);
   // „Später“ gilt für die ganze Sitzung (nicht nur bis zum nächsten Seitenwechsel).
@@ -1011,19 +1022,19 @@ function PushNudge({ user }) {
   const setHidden = (v) => { setHiddenState(v); try { sessionStorage.setItem('dbz-push-later', v ? '1' : '0'); } catch { /* egal */ } };
   const [more, setMore] = useState(false);
   useEffect(() => {
-    if (!required && pushOptedOut()) return undefined;
+    if (pushOptedOut()) return undefined;
     let alive = true;
     (async () => {
       let s = await getPushState().catch(() => ({ supported: false }));
       // Erlaubnis schon erteilt, aber (noch) kein Abo -> still anmelden.
-      if (s.supported && s.permission === 'granted' && !s.subscribed) {
+      if (alive && !pushOptedOut() && s.supported && !s.unavailable && s.permission === 'granted' && !s.subscribed) {
         try { await enablePush(); s = await getPushState(); } catch { /* egal */ }
       }
       if (alive) setState(s);
     })();
     return () => { alive = false; };
   }, [user.role]);
-  if ((!required && pushOptedOut()) || !state || hidden || state.subscribed) return null;
+  if ((pushOptedOut()) || !state || state.unavailable || hidden || state.subscribed) return null;
   const ios = iosNeedsInstall();
   if (!state.supported && !ios) return null;
   const enable = async () => {
@@ -1038,7 +1049,7 @@ function PushNudge({ user }) {
   const long = ios
     ? 'Für Benachrichtigungen auf dem iPhone bitte „Teilen" → „Zum Home-Bildschirm" wählen und die App von dort öffnen.'
     : denied ? blockedHint()
-      : required
+      : family
         ? 'Bitte Benachrichtigungen einschalten, damit du neue Aufgaben, Termine und Nachrichten sofort bekommst.'
         : 'Bitte Benachrichtigungen einschalten, damit du Entschuldigungen und Nachrichten sofort auf dem Sperrbildschirm siehst.';
   return (
@@ -1083,24 +1094,4 @@ function UpdateBanner() {
       <button onClick={() => applyUpdate(latest, true)} className="rounded-full bg-white/20 px-3.5 py-1.5 text-footnote font-semibold">Aktualisieren</button>
     </div>
   );
-}
-
-// Push-Meldung für eine andere Rolle derselben Person (z. B. an die Lehrer-
-// Rolle, während man gerade als Schüler drin ist): Link enthält ?as=<Konto>,
-// die App wechselt dann automatisch in diese Rolle.
-function RoleFromLink({ user }) {
-  const location = useLocation();
-  const navigate = useNavigate();
-  const { switchAccount } = useAuth();
-  useEffect(() => {
-    const as = new URLSearchParams(location.search).get('as');
-    if (!as || !user) return;
-    const clean = location.pathname;
-    if (as === user.id) { navigate(clean, { replace: true }); return; }
-    switchAccount(as)
-      .then(() => navigate(clean, { replace: true }))
-      .catch(() => navigate(clean, { replace: true }));
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [location.search, user?.id]);
-  return null;
 }
