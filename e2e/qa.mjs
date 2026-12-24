@@ -454,6 +454,7 @@ try {
     ['lehrer', 'unterricht', 'sessions/*/attendance', /Check-in-Code/],
     ['lehrer', 'korrektur', 'review-queue', /Nichts zu bewerten/],
     ['schueler', 'nachrichten', 'threads', /Noch keine Nachrichten/],
+    ['schueler', 'benachrichtigungen', 'notifications', 'Alle als gelesen'],
     ['schueler', 'pruefung/exam_demo', 'exams/exam_demo', /Wie viele Kategorien/],
     ['eltern', 'abwesenheit', 'absence-requests', 'Wartet'],
     ['schueler', 'aufgaben/asg_demo', 'assignments/asg_demo', /Abgeben/],
@@ -594,6 +595,93 @@ try {
       await p.getByRole('dialog').getByText('Testschüler QA', { exact: true }).waitFor();
       assert.equal((await get(p, 'auth/me')).user.id, 'user_lehrer');
       assert.ok(p.url().includes('antrag=' + request.id));
+    } finally { await p.context().close(); }
+  });
+
+  await run('Familienwoche auf dem Handy, beide Geschwister und Wechsel des Zeitraums', async () => {
+    const p = await pageFor('eltern', 390);
+    try {
+      const dueAt = new Date(Date.now() + 1800000).toISOString();
+      const task = await a.request.post(base + '/api/assignments', { data: {
+        classId: 'class_3', type: 'text', title: 'Arabisch · Lesetagebuch', dueAt,
+      } });
+      assert.ok(task.ok());
+      await go(p, 'dashboard');
+      await see(p, 'Wochenübersicht');
+      await tab(p, 'Vorwoche');
+      await tab(p, 'Nächste');
+      await tab(p, 'Aktuell');
+      for (const name of ['Yusuf','Amina']) await p.getByRole('heading', {name, exact:true}).waitFor();
+      await p.getByRole('heading', {name:'Amina',exact:true}).evaluate(el => el.scrollIntoView({block:'center',behavior:'instant'}));
+      assert.ok(await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+      await screenshot(p, 'Familienwoche');
+      await p.route('**/api/dashboard', async route => {
+        const response = await route.fetch();
+        const json = await response.json();
+        json.children.find(c => c.id === 'user_amina').reminders.absences = ['2026-03-24'];
+        await route.fulfill({ response, json });
+      });
+      await p.reload();
+      await p.getByRole('link',{name:/Fehlzeit prüfen.*24/}).click();
+      await p.locator('main form select option[value="user_amina"]').waitFor({state:'attached'});
+      assert.equal(await p.locator('main form select').first().inputValue(),'user_amina');
+      assert.equal(await p.locator('input[type=date]').inputValue(),'2026-03-24');
+    } finally { await p.context().close(); }
+  });
+
+  await run('Mitteilungen filtern und als Schüler ohne Löschfunktion bearbeiten', async () => {
+    const p = await pageFor('schueler', 375);
+    try {
+      await go(p, 'benachrichtigungen');
+      const filter = button(p, /^Ungelesen \(/);
+      await filter.click();
+      assert.equal(await filter.getAttribute('aria-pressed'),'true');
+      await screenshot(p, 'Mitteilungen');
+      await filter.click();
+      await click(p, 'Auswählen');
+      assert.equal(await button(p,'Löschen').count(), 0);
+    } finally { await p.context().close(); }
+  });
+
+  await run('Datenkopie aus der aktiven Schülerrolle als JSON herunterladen', async () => {
+    const p = await pageFor('schueler', 390);
+    try {
+      await go(p,'konto');
+      await p.getByLabel('Passwort für den Export').fill('demo1234');
+      const item = await save(p, '/me/export', () => click(p, 'Datei vorbereiten'));
+      assert.equal(item.account.role,'schueler');
+      await see(p, /Für zwei Minuten bereit/);
+      await button(p,'Herunterladen').evaluate(el => el.scrollIntoView({block:'center',behavior:'instant'}));
+      await screenshot(p,'Datenkopie');
+      const [download] = await Promise.all([p.waitForEvent('download'),click(p,'Herunterladen')]);
+      assert.equal(download.suggestedFilename(), 'Meine-DBZ-Daten.json');
+      await download.delete();
+    } finally { await p.context().close(); }
+  });
+
+  await run('CSV in der Vorschau prüfen, importieren und den Betriebsstatus öffnen', async () => {
+    const p = await pageFor('admin', 390);
+    try {
+      await go(p, 'admin');
+      await p.getByText('Schülerliste importieren',{exact:true}).click();
+      await p.getByRole('combobox',{name:'Stammklasse',exact:true}).selectOption('class_3');
+      const file = p.getByLabel('CSV-Datei',{exact:true});
+      const upload = content => file.setInputFiles({ name:'klasse.csv',mimeType:'text/csv',buffer:Buffer.from(content) });
+      await upload('Name;E-Mail\nEmir;emir@example.org\nEmir;emir@example.org');
+      await see(p,/kommt doppelt/);
+      await upload('Name;E-Mail\nEmir;emir@example.org\nAsma;asma@example.org');
+      await see(p, /Vorschau · 2/);
+      await p.getByText(/Vorschau · 2/).evaluate(el => el.scrollIntoView({block:'center',behavior:'instant'}));
+      await screenshot(p,'Import');
+      const { count } = await save(p, '/admin/student-import', () => click(p, 'Konten anlegen'));
+      assert.equal(count,2);
+      const imported = (await get(p,'admin/users')).users.filter(u => ['emir@example.org','asma@example.org'].includes(u.email));
+      assert.equal(imported.length,2);
+      await tab(p,'Einstellungen');
+      await see(p, 'Betriebsstatus');
+      await p.getByText(/Schülerkonten angelegt/).waitFor({state:'hidden',timeout:8500});
+      await p.getByText('Vereinsregister',{exact:true}).first().evaluate(el => el.scrollIntoView({block:'center',behavior:'instant'}));
+      await screenshot(p, 'Betriebsstatus');
     } finally { await p.context().close(); }
   });
 

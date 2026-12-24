@@ -2357,6 +2357,10 @@ test('Push: iPhone-App meldet Apple-Token an, Meldungen gehen über Apple, ungü
     assert.equal((await p('POST', '/push/apns', { token: good })).status, 200);
     assert.equal((await p('POST', '/push/apns', { token: old })).status, 200);
     assert.equal((await p('GET', '/push/status')).data.apns, true);
+    const probe = await p('POST', '/push/test', { token: good.toUpperCase() });
+    assert.equal(probe.data.sent, 1);
+    assert.deepEqual(sent.map(s => s.token), [good]);
+    sent.length = 0;
     const r = await pushToUser(u.id, { title: 'Neue Nachricht', body: 'Hallo', url: '/nachrichten' });
     assert.equal(r.sent, 2);
     assert.equal(r.ok, 1);

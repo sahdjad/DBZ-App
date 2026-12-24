@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useSearchParams, useNavigate } from 'react-router-dom';
 import { Users2, School, Settings, ScrollText, Plus, Download, Mail, Copy, KeyRound, CheckCircle2, ShieldCheck, XCircle, Link2, UserCheck, RotateCcw, Search, ChevronRight, Check, Database, CalendarClock } from 'lucide-react';
+import StudentImport from '../components/StudentImport.jsx';
 import AppLayout from '../components/AppLayout.jsx';
 import { api } from '../lib/api.js';
 import { useAuth } from '../lib/AuthContext.jsx';
@@ -447,6 +448,7 @@ function UsersTab() {
         <Button variant={selecting ? 'outline' : 'ghost'} onClick={() => (selecting ? endSelection() : setSelecting(true))}>{selecting ? 'Fertig' : 'Auswählen'}</Button>
         <Button onClick={() => setShow((s) => !s)}><Plus size={18} /> Nutzer anlegen</Button>
       </div>
+      {me.role === 'super_admin' && !selecting && !show && <StudentImport users={users} classes={classes} reload={load} />}
       {selecting && (
         <div className="sticky top-2 z-10 shadow-card rounded-xl border border-line/70 bg-card px-3 py-2.5 space-y-2.5" role="group" aria-label="Auswahl bearbeiten">
           {selected.length === 0 ? (
@@ -1130,7 +1132,43 @@ function LegalCard() {
   );
 }
 
+function ServiceStatus() {
+  const [status, setStatus] = useState(null);
+  const load = () => {
+    setStatus(null);
+    return api.get('/admin/services').then(setStatus).catch(() => setStatus({ failed: true }));
+  };
+  useEffect(() => { load(); }, []);
+  if (status?.demo) return null;
+  return (
+    <Card className="p-4 sm:p-5">
+      <CardHeader title="Betriebsstatus" icon={ShieldCheck} />
+      {!status ? <Spinner /> : status.failed ? (
+        <div role="alert">Status nicht verfügbar. <Button type="button" size="sm" onClick={load}>Erneut laden</Button></div>
+      ) : (
+        <>
+          <dl className="divide-y divide-line/70 text-sm">
+            {[
+              ['Passwort per E-Mail', status.mail ? status.sender ? 'Versand eingerichtet' : 'Absender prüfen' : 'Versand fehlt'],
+              ['Apple Push', status.apple ? 'Eingerichtet' : 'Inaktiv'],
+              ['Dateispeicher', status.uploads],
+              ['Kontakt im Impressum', status.contact ? 'Eingetragen' : 'E-Mail fehlt'],
+              ['Vereinsregister', status.register ? 'Eingetragen' : 'Angabe prüfen'],
+            ].map(([label, value]) => (
+              <div key={label} className="flex flex-wrap justify-between gap-x-3 py-2.5">
+                <dt className="text-sage">{label}</dt><dd className="font-medium text-ivory">{value}</dd>
+              </div>
+            ))}
+          </dl>
+          <p className="mt-2 text-caption text-sage-muted">Die Anzeige prüft die Einstellungen. Bitte den Empfang von E-Mails und Push-Mitteilungen am Gerät testen.</p>
+        </>
+      )}
+    </Card>
+  );
+}
+
 function BackupsCard() {
+  const [day, setDay] = useState(null);
   const [checked, setChecked] = useState(null);
   const toast = useToast();
   const [list, setList] = useState(null);
@@ -1138,7 +1176,7 @@ function BackupsCard() {
   const [unavailable, setUnavailable] = useState(false);
   const load = () => {
     setUnavailable(false);
-    return api.get('/admin/backups').then((d) => setList(d.backups)).catch(() => setUnavailable(true));
+    return api.get('/admin/backups').then((d) => { setList(d.backups); setDay(d.day); }).catch(() => setUnavailable(true));
   };
   useEffect(() => { load(); }, []);
   const create = async () => {
@@ -1167,6 +1205,10 @@ function BackupsCard() {
   return (
     <Card className="p-4 sm:p-5">
       <CardHeader title="Datensicherung" subtitle="Täglich automatisch, zusätzlich vor jeder Massenlöschung" icon={RotateCcw} />
+      {day && list && !unavailable && <p className="mb-3 text-sm text-sage" role="status">
+        {list.some(b => b.name === 'daily-' + day + '.json.gz') ? 'Heutige Tagessicherung vorhanden.' : 'Für heute liegt noch keine Tagessicherung vor.'}
+        {' '}Externe verschlüsselte Kopien separat prüfen.
+      </p>}
       {checked && (
         <div className={`mb-3 rounded-xl px-3 py-2.5 text-sm ${checked.ok ? 'bg-status-present/10' : 'bg-status-absent/10'}`} role="status">
           <div className="font-medium text-ivory">{checked.ok ? 'Sicherung ist in Ordnung' : 'Sicherung ist unvollständig'} <span className="font-normal text-sage-muted">({backupLabel({ name: checked.name })})</span></div>
@@ -1285,6 +1327,7 @@ function SettingsTab() {
         </form>
       </Card>
 
+      {isSuperAdmin && <ServiceStatus />}
       {isSuperAdmin && <BackupsCard />}
       {isSuperAdmin && <StorageCard />}
       {isSuperAdmin && <LegalCard />}
@@ -1408,6 +1451,7 @@ const AUDIT_ACTION_LABELS = {
   'invite.create': 'Einladung erstellt',
   'invite.revoke': 'Einladung widerrufen',
   'export.attendance': 'Anwesenheit exportiert',
+  'user.import': 'Schülerliste importiert',
   'export.roster': 'Klassenliste exportiert',
   'rules.catalog.school': 'Strafenkatalog (Schule) geändert',
   'rules.catalog.class': 'Strafenkatalog (Klasse) geändert',

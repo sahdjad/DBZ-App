@@ -1,9 +1,10 @@
 // Ein Modell pro Worker. Jede Mikrofonaufnahme bekommt einen frischen Zustand.
 // Die laufende Lauterkennung verarbeitet jedes Sample genau einmal.
-import { fetchWordVerifier, MODEL_REGISTRY, verifierKey } from '@tilawa/core';
+import { fetchWordVerifier, MODEL_REGISTRY, REFERENCES, verifierKey } from '@tilawa/core';
 import { createTilawa } from '@tilawa/core/web';
 import { storage, policy, practicePolicy } from './liveModel.js';
 
+import { optionalVerifier, savedReference } from './startup.js';
 import { createWordBook, verifiedTake } from './wordVerifier.js';
 
 let engine, take, runId, book;
@@ -17,11 +18,17 @@ function sendEvents() {
 
 async function init() {
   const progress = { model: 0, reference: 0 };
-  const total = 24869045 + 8517268;
+  let lastUpdate = -Infinity;
+  const tier = MODEL_REGISTRY.tiers.find(t => t.tier === 'lite');
+  const spec = REFERENCES[tier.manifest.inventory];
+  const modelKey = tier.id + '@' + tier.version + '/' + tier.manifest.file;
+  const total = tier.bytes + spec.bytes;
+  // Modell aus dem Gerätespeicher bereits während der Referenzprüfung lesen.
+  let savedModel = storage.get(modelKey);
   // Die schon vom SDK geprüfte Referenz auch ohne Cache API verwenden.
   let referenceBytes;
   const keepReference = (key,bytes) => {
-    if (key === 'reference/ref-v3.json') referenceBytes = bytes;
+    if (key === spec.path) referenceBytes = bytes;
     return bytes;
   };
   // Der SDK-Standard lädt den Lautprüfer erst nach dem WASM-Warmup.
@@ -32,17 +39,23 @@ async function init() {
   const extra = fetchWordVerifier({
     storage, verifier, fetch: path => fetch(new URL(path,assetBase)),
   }).catch(() => null);
+  const reference = await savedReference(storage, spec);
+  if (reference) progress.reference = spec.bytes;
   engine = await createTilawa({
+    reference: reference ?? undefined,
     models: 'v3', tier: 'lite', providers: ['wasm'], threads: 1,
     telemetry: false, recordEvidence: true,
     storage: {
       ...storage,
       async get(key) {
-        if (key !== verifierId) return keepReference(key,await storage.get(key));
-        const result = await extra;
-        // Der optionale Prüfer darf den normalen Wortvergleich nicht blockieren.
-        if (!result) throw new Error('Lautprüfung nicht verfügbar');
-        return result.bytes;
+        if (key === verifierId) return optionalVerifier(extra);
+        if (key === spec.path) return null; // fehlte oder war unvollständig
+        if (key === modelKey && savedModel) {
+          const pendingModel = savedModel;
+          savedModel = null;
+          return pendingModel;
+        }
+        return storage.get(key);
       },
       async put(key,bytes) { await storage.put(key,keepReference(key,bytes)); },
     },
@@ -50,11 +63,15 @@ async function init() {
     wasmPaths: { wasm: self.location.origin + '/ort/ort-wasm-simd-threaded.wasm' },
     onProgress({ stage, loaded }) {
       if (stage in progress) progress[stage] = loaded;
-      postMessage({ type: 'progress', loaded: progress.model + progress.reference,
-        total, phase: stage === 'warmup' || progress.model + progress.reference === total ? 'init' : undefined });
+      const done = progress.model + progress.reference;
+      const init = stage === 'warmup' || done === total;
+      const now = performance.now();
+      if (!init && now - lastUpdate < 100) return;
+      lastUpdate = now;
+      postMessage({ type: 'progress', loaded: done, total, phase: init ? 'init' : undefined });
     },
   });
-  book = createWordBook(JSON.parse(new TextDecoder().decode(referenceBytes)));
+  book = createWordBook(reference ?? JSON.parse(new TextDecoder().decode(referenceBytes)));
   referenceBytes = null;
   postMessage({ type: 'ready', hasVerifier: !!engine.model.wordVerifier });
   // Beim Vorladen den Suchindex außerhalb des ersten Audioblocks bauen.

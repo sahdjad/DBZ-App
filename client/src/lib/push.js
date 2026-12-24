@@ -66,10 +66,36 @@ export function pushOptedOut() {
   try { return localStorage.getItem('dbz-push-optout') === '1'; } catch { return false; }
 }
 
+// Große Verzögerungen in der iOS-Schnittstelle oder im Service Worker
+// dürfen die Kontoseite nicht dauerhaft im Ladezustand lassen.
+async function deviceReply(task) {
+  let timer;
+  try {
+    return await Promise.race([task, new Promise((_, reject) => {
+      timer = setTimeout(() => reject(new Error('Gerät antwortet nicht. Bitte erneut versuchen.')), 5000);
+    })]);
+  } finally { clearTimeout(timer); }
+}
+
+export async function testCurrentDevice() {
+  let device;
+  if (nativePush()) {
+    const token = localStorage.getItem('dbz-apns-token');
+    if (token) device = { token };
+  } else if (pushSupported()) {
+    const sub = await deviceReply(navigator.serviceWorker.ready.then(reg => reg.pushManager.getSubscription()));
+    if (sub?.endpoint) device = { endpoint: sub.endpoint };
+  }
+  if (!device) throw new Error('Aktiviere Mitteilungen zuerst auf diesem Gerät.');
+  return api.post('/push/test', device);
+}
+
 export async function getPushState() {
   const np = nativePush();
   if (np) {
-    const permission = nativePermission(await np.checkPermissions().catch(() => null));
+    const result = await deviceReply(Promise.resolve().then(() => np.checkPermissions())).catch(() => null);
+    if (!result) return { supported: true, subscribed: false, unavailable: true, native: true };
+    const permission = nativePermission(result);
     const state = { supported: true, subscribed: false, permission, native: true };
     if (permission !== 'granted') return state;
     let token;
@@ -80,13 +106,12 @@ export async function getPushState() {
   }
   if (!pushSupported()) return { supported: false, subscribed: false, permission: 'default' };
   try {
-    const reg = await navigator.serviceWorker.ready;
-    const sub = await reg.pushManager.getSubscription();
+    const sub = await deviceReply(navigator.serviceWorker.ready.then(reg => reg.pushManager.getSubscription()));
     const status = sub ? await api.post('/push/device-status', { endpoint: sub.endpoint }).catch(() => null) : null;
     return { supported: true, subscribed: Boolean(status?.subscribed), permission: Notification.permission,
       unavailable: Boolean(sub && (!status || !status.enabled)) };
   } catch {
-    return { supported: true, subscribed: false, permission: Notification.permission };
+    return { supported: true, subscribed: false, permission: Notification.permission, unavailable: true };
   }
 }
 

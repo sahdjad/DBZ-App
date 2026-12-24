@@ -27,7 +27,7 @@ import {
 import AppLayout from '../components/AppLayout.jsx';
 import { api, peek } from '../lib/api.js';
 import { useAuth } from '../lib/AuthContext.jsx';
-import { Card, Button, Badge, StatusBadge, Spinner, Ring, Section, ListGroup, ListRow, Stat, EmptyState, CountBadge, useToast } from '../components/ui.jsx';
+import { Card, Segmented, Button, Badge, StatusBadge, Spinner, Ring, Section, ListGroup, ListRow, Stat, EmptyState, CountBadge, useToast } from '../components/ui.jsx';
 import { openNotification } from '../lib/notify.js';
 import DayHero from '../components/DayCard.jsx';
 
@@ -112,6 +112,7 @@ function StudentHome({ d, rep = false }) {
         <ChevronRight size={20} className="opacity-70 shrink-0" />
       </Link>
 
+      <Reminders data={d.reminders} />
       <Section title="Offene Aufgaben" className="mt-7" action={<Link to="/aufgaben" className="text-subhead text-mint-light dark:text-mint font-medium">Alle</Link>}>
         {open.length === 0 ? (
           <Card><EmptyState icon={CheckCircle2} title="Alles erledigt" text="Keine offenen Aufgaben – bāraka llāhu fīk!" /></Card>
@@ -259,8 +260,63 @@ function TeacherHome({ d }) {
 }
 
 // --- Eltern ---------------------------------------------------------------------
+const schoolDay = iso => new Date(iso).toLocaleDateString(document.documentElement.lang || 'de-DE', { timeZone: 'Europe/Berlin', day: 'numeric', month: 'short' });
+function Reminders({ data, studentId }) {
+  if (!data || !(data.today || data.tomorrow || data.absences.length)) return null;
+  return (
+    <div className="mt-3 text-sm text-mint-light dark:text-mint">
+      {(data.today > 0 || data.tomorrow > 0) && <Link to="/aufgaben" className="flex items-center gap-2 min-h-11">
+        <Clock size={17} aria-hidden="true" /> <span>Fällige Aufgaben</span>
+        <span>{data.today > 0 && <>{data.today} heute</>}{data.today > 0 && data.tomorrow > 0 && ' · '}{data.tomorrow > 0 && <>{data.tomorrow} morgen</>}</span>
+        <ChevronRight className="ml-auto" size={16} aria-hidden="true" />
+      </Link>}
+      {data.absences.map(day => <Link key={day} to="/abwesenheit" state={{ studentId, day }} className="flex items-center gap-2 min-h-11">
+        <CalendarX size={17} className="shrink-0" aria-hidden="true" /> <span>Fehlzeit prüfen</span> · {schoolDay(day)}
+        <ChevronRight className="ml-auto shrink-0" size={16} aria-hidden="true" />
+      </Link>)}
+    </div>
+  );
+}
+
+function FamilyWeek({ students }) {
+  const [offset, setOffset] = useState(1);
+  const range = students[0]?.weeks?.[offset];
+  if (!range) return null;
+  return (
+    <Section title="Wochenübersicht" className="mt-7" action={<Link to="/aufgaben" className="text-sm text-mint-light dark:text-mint">Aufgaben</Link>}>
+      <Segmented className="w-full" options={[[0,'Vorwoche'],[1,'Aktuell'],[2,'Nächste']]} value={offset} onChange={setOffset} />
+      <p className="my-3 text-footnote text-sage-muted" aria-live="polite">{schoolDay(range.from)} – {schoolDay(range.to)}</p>
+      <div className="space-y-3">
+        {students.map(child => {
+          const week = child.weeks?.[offset];
+          if (!week) return null;
+          const a = week.attendance;
+          const summary = [[a.present,'anwesend'],[a.late,'verspätet'],[a.left_early,'früher gegangen'],
+            [a.excused,'entschuldigt'],[a.unexcused,'unentschuldigt']].filter(([n]) => n);
+          return (
+            <Card key={child.id} className="px-4 py-3">
+              <h3 className="font-semibold text-ivory break-words" data-noi18n>{child.name}</h3>
+              {offset !== 2 && <p className="mt-1 text-sm text-sage">{summary.length ? summary.map(([n, label], index) => <span key={label}>{index > 0 && ' · '}{n} <span>{label}</span></span>) : 'Keine Anwesenheit erfasst'}</p>}
+              {week.assignments.length ? <ul className="mt-2 divide-y divide-line/70">
+                {week.assignments.map(task => <li key={task.id} className="flex flex-wrap gap-2 items-center justify-between py-2">
+                  <div className="flex-1 min-w-[8rem]">
+                    <div className="text-sm font-medium text-ivory break-words" data-noi18n>{task.title}</div>
+                    <time className="text-caption text-sage-muted" dateTime={task.dueAt}>{schoolDay(task.dueAt)} · {new Date(task.dueAt).toLocaleTimeString('de-DE',{ timeZone:'Europe/Berlin', hour:'2-digit', minute:'2-digit' })}</time>
+                  </div>
+                  <StatusBadge status={task.studentStatus} />
+                </li>)}
+              </ul> : <p className="mt-2 text-sm text-sage-muted">Keine Abgabefrist in dieser Woche.</p>}
+            </Card>
+          );
+        })}
+      </div>
+    </Section>
+  );
+}
+
 function ParentHome({ d }) {
   return (
+    <>
     <Section title="Meine Kinder" className="mt-0">
       {d.children.length === 0 ? (
         <Card><EmptyState icon={Users2} title="Keine verknüpften Kinder" text="Die DBZ-Leitung verknüpft dein Konto mit deinen Kindern." /></Card>
@@ -272,7 +328,8 @@ function ParentHome({ d }) {
             const a = c.attendance;
             const rate = a.sessions ? Math.round(((a.present + a.late) / a.sessions) * 100) : 0;
             return (
-              <Link key={c.id} to={`/profil/${c.id}`} className="block active:scale-[0.99] transition-transform">
+              <div key={c.id}>
+              <Link to={`/profil/${c.id}`} className="block active:scale-[0.99] transition-transform">
                 <Card className="p-4 flex items-center gap-4">
                   <Ring value={rate} size={64} stroke={6} label={`${rate}%`} />
                   <div className="min-w-0 flex-1">
@@ -282,11 +339,15 @@ function ParentHome({ d }) {
                   <ChevronRight size={18} className="text-sage-muted/60 shrink-0" />
                 </Card>
               </Link>
+              <Reminders data={c.reminders} studentId={c.id} />
+              </div>
             );
           })}
         </div>
       )}
     </Section>
+    <FamilyWeek students={d.children} />
+    </>
   );
 }
 

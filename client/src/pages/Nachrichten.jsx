@@ -137,7 +137,7 @@ export default function Nachrichten() {
                 )}
                 <div className="flex items-center gap-2">
                   <span className={`text-subhead truncate flex-1 ${t.unread > 0 ? 'text-sage' : 'text-sage-muted'}`} data-noi18n>{t.lastBody}</span>
-                  {t.unread > 0 && <span className="min-w-[1.25rem] h-5 px-1.5 grid place-items-center rounded-full bg-mint text-onaccent text-caption font-semibold font-mono shrink-0">{t.unread}</span>}
+                  {t.unread > 0 && <span className="min-w-[1.25rem] h-5 px-1.5 grid place-items-center rounded-full bg-mint text-onaccent text-caption font-semibold font-mono shrink-0">{t.unread}<span className="sr-only"> ungelesen</span></span>}
                 </div>
               </div>
             </ThreadRow>
@@ -308,12 +308,12 @@ function Composer({ onSend, autoFocus }) {
         <div className="flex items-end gap-2">
           <input ref={fileInput} type="file" accept="image/*,audio/*,application/pdf" className="hidden"
             onChange={(e) => { const f = e.target.files?.[0]; if (f) setFile(f); e.target.value = ''; }} />
-          <button className="p-2 text-sage hover:text-ivory" onClick={() => fileInput.current?.click()} aria-label="Datei anhängen" title="Bild/Datei anhängen"><Paperclip size={20} /></button>
-          <button className="p-2 text-sage hover:text-ivory" onClick={rec.start} aria-label="Sprachnachricht aufnehmen" title="Sprachnachricht"><Mic size={20} /></button>
-          <textarea className="input chat-input flex-1 resize-none" rows={1} placeholder="Nachricht …" value={body} autoFocus={autoFocus}
+          <button className="p-2 min-w-11 min-h-11 grid place-items-center text-sage hover:text-ivory" onClick={() => fileInput.current?.click()} aria-label="Datei anhängen" title="Bild/Datei anhängen"><Paperclip size={20} /></button>
+          <button className="p-2 min-w-11 min-h-11 grid place-items-center text-sage hover:text-ivory" onClick={rec.start} aria-label="Sprachnachricht aufnehmen" title="Sprachnachricht"><Mic size={20} /></button>
+          <textarea aria-label="Nachricht" className="input chat-input min-w-0 flex-1 resize-none" rows={1} placeholder="Nachricht …" value={body} autoFocus={autoFocus}
             onChange={(e) => setBody(e.target.value)}
             onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); submit(); } }} />
-          <Button onClick={submit} disabled={busy || (!body.trim() && !file)} aria-label="Nachricht senden" title="Senden" className="!rounded-full !px-0 !min-h-0 h-10 w-10 shrink-0"><Send size={18} /></Button>
+          <Button onClick={submit} disabled={busy || (!body.trim() && !file)} aria-label="Nachricht senden" title="Senden" className="!rounded-full !px-0 !min-h-0 h-11 w-11 shrink-0"><Send size={18} /></Button>
         </div>
       )}
     </div>

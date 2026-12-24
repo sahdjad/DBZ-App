@@ -214,6 +214,10 @@ test('Die Push-Anzeige unterscheidet zwei Geräte und getrennte Familienkonten',
   assert.equal(await state(teacher, token.toUpperCase()), true);
   assert.equal(await state(teacher, 'c'.repeat(64)), false);
   assert.equal(await state(pupil, token), false);
+  await pupil('POST', '/push/apns/remove', { token });
+  assert.equal(await state(teacher, token), true);
+  assert.equal((await pupil('POST', '/push/test', { token })).status, 404);
+  assert.equal((await teacher('POST', '/push/test', { token, endpoint: 'bad' })).status, 404);
   assert.equal((await teacher('POST', '/push/apns/remove', { token })).status, 200);
   assert.equal(await state(teacher, token), false);
 });
@@ -253,4 +257,127 @@ test('Gleichzeitige Sicherungen behalten den jeweiligen Stand. Unvollständige K
   assert.equal((await admin('POST', url + '/restore', { confirm: 'WIEDERHERSTELLEN' })).status, 400);
   assert.equal(db.all('users').length, before);
   assert.ok(Array.isArray(db.all('assignments')));
+});
+
+test('Betriebsstatus nur für Super-Admin und Passwortlink über lokalen Testdienst', async () => {
+  const { createServer } = await import('node:http');
+  const admin = await user('admin');
+  const pupil = await user('schueler');
+  assert.equal((await pupil('GET', '/admin/services')).status, 403);
+  let received;
+  const local = createServer(async (req, res) => {
+    let payload = '';
+    for await (const chunk of req) payload += chunk;
+    received = JSON.parse(payload);
+    res.end('{}');
+  });
+  const config = ['EMAIL_API_URL', 'EMAIL_FROM', 'EMAIL_API_KEY', 'EXPOSE_RESET_LINK'];
+  const old = config.map(k => process.env[k]);
+  try {
+    await new Promise(resolve => local.listen(0, '127.0.0.1', resolve));
+    process.env.EMAIL_API_URL = 'http://127.0.0.1:' + local.address().port;
+    process.env.EMAIL_FROM = 'test@example.org';
+    process.env.EMAIL_API_KEY = 'synthetic';
+    delete process.env.EXPOSE_RESET_LINK;
+    const { data } = await admin('GET', '/admin/services');
+    assert.equal(data.mail && data.sender, true);
+    assert.deepEqual(Object.keys(data).sort(), ['apple','contact','mail','register','sender','uploads']);
+    const email = 'mailtest@example.org';
+    const created = await admin('POST', '/admin/users', { email, role: 'schueler', password: 'demo1234', classIds: ['class_3'], name: 'Mail Test' });
+    assert.ok(created.data.user);
+    const auth = client();
+    const forgot = await auth('POST', '/auth/forgot-password', { email });
+    assert.deepEqual(forgot.data, { ok: true });
+    assert.equal(received.to, email);
+    const token = received.text.match(/passwort-neu\?token=([\w-]+)/)[1];
+    const change = () => auth('POST','/auth/reset-password', { token, newPassword: 'new-test-1234' });
+    assert.equal((await change()).status, 200);
+    assert.equal((await change()).status, 400);
+    assert.equal((await auth('POST','/auth/login', { email, password: 'new-test-1234' })).status, 200);
+  } finally {
+    local.close();
+    config.forEach((k,i) => { if (old[i] === undefined) delete process.env[k]; else process.env[k] = old[i]; });
+  }
+});
+
+test('Familienwoche berücksichtigt individuelle Fristen, eingereichte und archivierte Aufgaben und weitere Kinder', async () => {
+  const { db } = await import('../store.js');
+  const [parent, pupil] = await Promise.all(['eltern','schueler'].map(user));
+  const deadline = new Date();
+  deadline.setDate(deadline.getDate()+1);
+  deadline.setHours(16, 0, 0, 0);
+  const dueAt = deadline.toISOString();
+  const item = { id: 'my-week', classId:'class_3', title:'Einzelaufgabe', targetType:'students', targetStudentIds:['user_yusuf'], dueAt };
+  db.all('assignments').push(
+    {...item, dueAt:'2000-01-01T12:00:00Z'},
+    {...item, id:'foreign', targetStudentIds:['user_amina'], title:'Privat Amina'},
+    {...item, id:'old', archived:true, title:'Archiv'},
+    {...item, id:'done', title:'Erledigt'});
+  db.all('extensions').push({studentId:'user_yusuf', assignmentId:item.id, newDueAt:dueAt});
+  db.all('submissions').push({studentId:'user_yusuf', assignmentId:'done', status:'submitted', submittedAt:new Date().toISOString()});
+  const data = (await parent('GET','/dashboard')).data;
+  assert.equal(data.children.length, 1);
+  const [child] = data.children;
+  assert.equal(child.weeks.length, 3);
+  assert.ok(child.reminders.tomorrow > 0);
+  const tasks = child.weeks.flatMap(w => w.assignments);
+  assert.equal(tasks.find(x => x.id === 'my-week').dueAt, dueAt);
+  assert.equal(tasks.find(x => x.id === 'done').studentStatus,'submitted');
+  assert.ok(!tasks.some(a => ['old','foreign'].includes(a.id)));
+  const home = (await pupil('GET','/dashboard')).data;
+  assert.deepEqual(home.reminders, child.reminders);
+  assert.ok(!home.openAssignments.some(a => ['done','old','foreign'].includes(a.id)));
+  assert.ok(!home.upcoming.some(a => ['Privat Amina','Archiv','Erledigt'].includes(a.title)));
+  assert.ok(!home.children);
+});
+
+test('Wochenwechsel mit Zeitumstellung, Wiederabgabe und bereits gemeldeten Fehlzeiten', async () => {
+  const { learningWeek, workFor } = await import('../learningWeek.js');
+  const dueAt = '2026-03-29T22:15:00Z';
+  const work = workFor({id:'s'}, [{id:'a',dueAt}], [{studentId:'s',assignmentId:'a',status:'revision_required'}], [], Date.parse('2026-03-29T10:00:00Z'));
+  const missed = day => ({ day, classId:'c', status:'unexcused' });
+  const result = learningWeek(work, ['2026-03-20','2026-03-27','2026-03-28'].map(missed),
+    [{classId:'c',sessionDate:'2026-03-27',status:'pending',requestType:'absent'}], '2026-03-29');
+  assert.equal(result.weeks[1].attendance.unexcused, 2);
+  assert.equal(result.weeks[2].from, '2026-03-30');
+  assert.equal(result.weeks[2].assignments[0].studentStatus, 'revision_required');
+  assert.deepEqual(result.reminders, {today:0,tomorrow:1,absences:['2026-03-28']});
+});
+
+test('Datenkopie verlangt Passwort und enthält nur die eigene Rolle ohne Schlüssel oder fremde Inhalte', async () => {
+  const pupil = await user('schueler');
+  assert.equal((await pupil('POST','/me/export',{ password:'falsch' })).status,400);
+  const {data} = await pupil('POST','/me/export',{password:'demo1234', userId:'user_amina'});
+  assert.equal(data.account.email, 'schueler@dbz.de');
+  assert.ok(Array.isArray(data.submissions));
+  assert.doesNotMatch(JSON.stringify(data), /Amina|password|token|familyCode|userId|sessionId|emailDigest|\.mp3|note"/i);
+});
+
+test('Schülerimport ist Super-Admin vorbehalten, atomar und lässt nur Schüler ohne Startpasswort anlegen', async () => {
+  const [admin, lead] = await Promise.all(['admin','leitung'].map(user));
+  const rows = [{name:'Erste Person',email:'one@example.org',role:'leitung',password:'demo1234'},{name:'Zweite Person',email:'two@example.org'}];
+  const submit = (as, list, classId='class_3') => as('POST','/admin/student-import',{rows:list, classId});
+  assert.equal((await submit(lead, rows)).status,403);
+  assert.equal((await submit(admin, rows, 'fremd')).status,400);
+  assert.equal((await submit(admin, [...rows,{...rows[1],email:'ONE@example.org'}])).status,409);
+  assert.equal((await submit(admin, [...rows, {name:'=A2', email:'x@example.org'}])).status,400);
+  assert.equal((await submit(admin, rows)).data.count,2);
+  assert.equal((await submit(admin, rows)).status,409);
+  const person = (await admin('GET','/admin/users')).data.users.find(u => u.email === rows[0].email);
+  assert.equal(person.role,'schueler');
+  assert.deepEqual(person.classIds,['class_3']);
+  assert.equal((await client()('POST','/auth/login',rows[0])).status,401);
+  assert.equal((await admin('POST','/admin/users/'+person.id+'/reset-password',{newPassword:'Einzeln-Test-1234'})).status,200);
+  assert.equal((await client()('POST','/auth/login',{email:rows[0].email,password:'Einzeln-Test-1234'})).status,200);
+});
+
+test('Auch ältere ungelesene Mitteilungen werden im Filter gefunden', async () => {
+  const { db } = await import('../store.js');
+  const pupil = await user('schueler');
+  const notifications = db.all('notifications');
+  for(let n=0;n<205;n++) notifications.push({id:'older'+n, userId:'user_yusuf', title:'Mitteilung', read:n!==0, createdAt:new Date(100000+n).toISOString()});
+  const {data} = await pupil('GET','/notifications?unread=1');
+  assert.ok(data.items.every(n => !n.read && n.userId === 'user_yusuf'));
+  assert.ok(data.items.some(n => n.id==='older0'));
+  assert.equal(data.total, data.unread);
 });

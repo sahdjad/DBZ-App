@@ -43,6 +43,15 @@ Grundlagen von Apple sind die [App-Datenschutzangaben einschließlich Webviews](
 - Eine Push-Nachricht für ein verknüpftes Lehrkonto öffnen, während das Schülerkonto aktiv ist. Die App muss in die richtige Rolle wechseln und denselben Antrag anzeigen. Auch nach einer erneuten Anmeldung prüfen. Erst ein empfangener Hinweis am gesperrten Gerät bestätigt die Zustellung.
 - Bei alten Konten ohne Zustimmung muss ein abgebrochener Speichervorgang eine erneute Bestätigung ermöglichen. Bei einer Abmeldung aus dieser Ansicht muss die Anmeldung erscheinen.
 
+### Freigabe mit Testkonten prüfen
+
+1. Als Systemadministrator unter **Verwaltung → Einstellungen → Betriebsstatus** die Angaben mit der Zielumgebung vergleichen. In der abgeschotteten Demo bleibt dieser Bereich verborgen. Die lokale Testumgebung zeigt nur ihre eigenen Einstellungen. Eine vorhandene Tagessicherung belegt weder die Wiederherstellbarkeit noch die Ausführung der externen Archivierung. Die [Anleitung zur Sicherung](SICHERUNG.md) beschreibt den getrennten Prozess.
+2. Zwei Geräte mit demselben Testkonto anmelden. Unter **Konto → Benachrichtigungen → Test** muss nur das ausgewählte Gerät angesprochen werden. Auf beiden Geräten einzeln testen. Bei einer deaktivierten Registrierung den Status erneut prüfen. Eine Erfolgsmeldung bedeutet nur, dass der Versanddienst die Nachricht angenommen hat. Ältere Clients mit leerer Testanfrage sprechen weiterhin alle eigenen Geräte an.
+3. Über **Passwort vergessen** den Empfang an einem kontrollierten Testpostfach, die Anmeldung mit neuem Passwort und die Ablehnung eines erneut benutzten Links prüfen. Der automatische Test verwendet einen lokalen HTTP-Dienst.
+4. Eine UTF-8-CSV aus Numbers oder Excel mit den Spalten „Name“ und „E-Mail“ und höchstens 100 Testpersonen in einer isolierten Datenbank verwenden. In der Verwaltung die Vorschau, die Zurückweisung einer doppelten E-Mail und die Zuordnung zur Stammklasse prüfen. Nur der Systemadministrator kann die Liste anlegen. Dabei werden keine E-Mails verschickt. Für den ersten Zugang ein eigenes Passwort über die Verwaltung oder die Passwortwiederherstellung vergeben.
+5. Als Elternteil die Wochenansicht für zwei verknüpfte Kinder prüfen. Eine fehlende Entschuldigung antippen und Kind sowie Datum kontrollieren. Die Hinweise erscheinen beim Laden der Startseite. Es gibt keinen zeitgesteuerten Hintergrundversand.
+6. Unter **Konto → Meine Daten** mit dem aktuellen Passwort einen JSON-Auszug für die aktive Rolle erzeugen. Das Speichern über das Teilen-Menü auf iOS und das Verwerfen testen. Die Datei enthält Kontodaten, Anwesenheit, Abgabestatus und gespeicherte Tartil-Übungen. Nachrichten, Anhänge und die Daten anderer Rollen bleiben außen vor. Für umfassende Auskunftsersuchen ist eine gesonderte Prüfung nötig.
+
 ### Lokale Vorprüfung mit WebKit
 
 Auf einer isolierten Demo mit gebautem Client und Python Playwright die Portnummer anpassen.

@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { useLocation } from 'react-router-dom';
 import { CalendarX, Send, MessageCircle } from 'lucide-react';
 import { reasonLabel, meaningfulContentWords, ABSENCE_REASON_MIN_WORDS as MIN_WORDS } from '../../../server/absence.js';
 import LoadError from '../components/LoadError.jsx';
@@ -69,7 +70,12 @@ export default function Abwesenheit() {
   const [reasons, setReasons] = useState([]);
   const [children, setChildren] = useState([]);
   const [requests, setRequests] = useState(null);
-  const [form, setForm] = useState({ studentId: '', requestType: 'absent', reasonCategory: 'krankheit', comment: '', sessionDate: '' });
+  const { state } = useLocation();
+  const [form, setForm] = useState(() => ({
+    studentId: user.role === 'eltern' ? state?.studentId || '' : '',
+    requestType: 'absent', reasonCategory: 'krankheit', comment: '',
+    sessionDate: /^\d{4}-\d{2}-\d{2}$/.test(state?.day) ? state.day : '',
+  }));
 
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(null);
@@ -86,7 +92,11 @@ export default function Abwesenheit() {
       if (dashboard) {
         const kids = dashboard.children || [];
         setChildren(kids);
-        setForm((f) => kids.some((c) => c.id === f.studentId) ? f : { ...f, studentId: kids[0]?.id || '' });
+        setForm(f => {
+          if (kids.some(c => c.id === f.studentId)) return f;
+          if (f.studentId) return { ...f, studentId: '', sessionDate: '', comment: '' };
+          return { ...f, studentId: kids[0]?.id || '' };
+        });
       }
     } catch (err) { setError(err); }
   };
@@ -127,6 +137,7 @@ export default function Abwesenheit() {
               <label className="block">
                 <span className="text-sm text-sage">Kind</span>
                 <select className="input mt-1" value={form.studentId} onChange={(e) => setForm({ ...form, studentId: e.target.value })} required>
+                  {!form.studentId && <option value="">Kind wählen</option>}
                   {children.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
                 </select>
               </label>

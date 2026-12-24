@@ -216,3 +216,11 @@ Unter **Training → Dein Übungsschwerpunkt** stehen Wortwahl, Auslassungen und
 Bei vorbereitetem Modell liest der Worker den Suchindex vor dem ersten Audioblock ein. Die Mikrofonfreigabe bleibt an den Startknopf gebunden. Für einen Vergleich der Blockgrößen kann man den Skripten `BLOCK_MS=100` voranstellen. Eine dauerhaft auf 50 ms verkürzte Verarbeitung führte im Versuch zu zusätzlichen Fehlern in 2:136 und 2:120 und wurde verworfen.
 
 Im lokalen Vergleich mit drei Rezitatoren in je drei Geschwindigkeiten erkannte der Test zu 2:120 alle 31 Wörter. Die erste Bestätigung kam bei vier Proben 50 ms früher und bei fünf Proben zur selben Audioposition. Das misst die verarbeitete Tonlänge. Download, Systemfreigabe, Gerätegeschwindigkeit und reale Wartezeit müssen separat gemessen werden. Ein einzelner früherer Fehlalarm bei 2:102 Wort 15 ließ sich nicht verlässlich reproduzieren.
+
+## Start mit gespeicherter Referenz
+
+Die App liest Modell und Referenz parallel aus dem Gerätespeicher. Bei einer passenden Prüfsumme teilen sich das SDK und der Wortvergleich die eingelesene Referenz. Bei einer beschädigten Kopie holt das SDK die Referenz erneut. Während des Ladens aktualisiert der Worker die Fortschrittsanzeige höchstens zehnmal pro Sekunde, ausgenommen Start- und Abschlussmeldungen.
+
+Die zusätzliche Lautprüfung lädt parallel zum Hauptmodell. Das SDK wartet bei der Abfrage des optionalen Prüfers noch höchstens 3,5 Sekunden auf dessen Daten. Danach bleibt der Wortvergleich verfügbar. Der Hinweis auf die fehlende Lautprüfung bleibt sichtbar. Ein späterer Download kann beim nächsten Start verwendet werden. Die 3,5 Sekunden sind keine Obergrenze für den gesamten Start. Nach 45 Sekunden ohne jede Fortschrittsmeldung bei der Vorbereitung wird der Worker freigegeben, damit die Vorbereitung erneut gestartet werden kann. Für eine laufende Mikrofonaufnahme gelten weiterhin die Grenzen des Tonpuffers.
+
+Bei Zeitmessungen den ersten Download, einen neuen Worker mit gespeicherten Modellen und den Start einer weiteren Aufnahme im bereits vorbereiteten Worker getrennt prüfen. Die Zeit bis zur ersten sicheren Versposition hängt zusätzlich von Sprechtempo und ähnlichen Stellen ab. Die Laut- und Vokalhinweise sind Übungshilfen. Eine verlässliche fachliche Bewertung von Tadschwīd oder Taschkīl ist damit nicht belegt.

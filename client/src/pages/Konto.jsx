@@ -1,8 +1,9 @@
 import SimpleModeButton from '../components/SimpleModeButton.jsx';
 import { setTabFallback, useTabFallback } from '../lib/simpleMode.js';
 import { useEffect, useState } from 'react';
-import { UserCog, Save, KeyRound, Users, Link2, Unlink, RefreshCw, Copy, Monitor, Sun, Moon, Bell, BellOff, Trash2, Languages, Contact as IdCard } from 'lucide-react';
+import { Download, UserCog, Save, KeyRound, Users, Link2, Unlink, RefreshCw, Copy, Monitor, Sun, Moon, Bell, BellOff, Trash2, Languages, Contact as IdCard } from 'lucide-react';
 import AppLayout from '../components/AppLayout.jsx';
+import { canShareFile, shareFile, downloadFile, downloadIsSafe } from '../lib/pdf.js';
 import { api } from '../lib/api.js';
 import { Card, CardHeader, Button, Avatar, Spinner, Segmented, Switch, useToast } from '../components/ui.jsx';
 import { TEXT_SIZES, FONTS, getTextSize, getFont, setTextSize, setFont } from '../lib/display.js';
@@ -11,7 +12,7 @@ import LanguageSwitch from '../components/LanguageSwitch.jsx';
 import { getLang } from '../i18n/index.js';
 import { getThemePref, setThemePref } from '../lib/theme.js';
 import { hapticsEnabled, setHapticsEnabled, haptic } from '../lib/haptics.js';
-import { pushOptedOut, getPushState, enablePush, disablePush, iosNeedsInstall } from '../lib/push.js';
+import { pushOptedOut, getPushState, testCurrentDevice, enablePush, disablePush, iosNeedsInstall } from '../lib/push.js';
 import { BUILD, buildLabel, fetchLatestBuild, applyUpdate } from '../lib/update.js';
 
 const LINKABLE = ['schueler', 'klassensprecher'];
@@ -80,9 +81,59 @@ export default function Konto() {
 
         <LinkedAccountsCard />
         <PasswordCard />
+        <DataCopy key={user.id} />
         {!user.isDemo && !user.demo && <DeleteAccountCard />}
       </div>
     </AppLayout>
+  );
+}
+
+function DataCopy() {
+  const [file, setFile] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const toast = useToast();
+  // Für das iOS-Teilen-Menü braucht es nach dem Abruf eine eigene Tipp-Geste.
+  useEffect(() => {
+    if (!file) return undefined;
+    const timer = setTimeout(() => setFile(null), 120000);
+    return () => clearTimeout(timer);
+  }, [file]);
+  const prepare = async e => {
+    e.preventDefault();
+    const form = e.currentTarget;
+    const password = new FormData(form).get('password');
+    form.reset();
+    setBusy(true);
+    try {
+      const result = await api.post('/me/export', { password });
+      setFile(new File([JSON.stringify(result, null, 2)], 'Meine-DBZ-Daten.json', { type:'application/json' }));
+    } catch (err) { toast.push(err.message, 'error'); }
+    finally { setBusy(false); }
+  };
+  const save = async () => {
+    try {
+      if (downloadIsSafe()) downloadFile(file);
+      else if (!await shareFile(file)) throw Error('Bitte im Browser herunterladen.');
+      setFile(null);
+    } catch (err) { toast.push(err.message, 'error'); }
+  };
+  return (
+    <Card className="p-4 sm:p-5">
+      <CardHeader title="Meine Daten" icon={Download} />
+      <p className="text-sm text-sage mb-3">Die JSON-Datei enthält Kontodaten, Anwesenheit, Abgabestatus und Tartil-Übungen deiner aktuellen Rolle. Nachrichten und Anhänge sind ausgenommen.</p>
+      {!file ? <form onSubmit={prepare} className="space-y-3">
+        <label className="block text-sm text-sage">Passwort für den Export
+          <input className="input mt-1" name="password" type="password" autoComplete="current-password" required />
+        </label>
+        <Button type="submit" disabled={busy}>Datei vorbereiten</Button>
+      </form> : <div className="space-y-2">
+        <p role="status" className="text-sm text-sage">Für zwei Minuten bereit. Bewahre die Datei geschützt auf.</p>
+        {downloadIsSafe() || canShareFile(file)
+          ? <Button onClick={save}>{downloadIsSafe() ? 'Herunterladen' : 'In Dateien sichern'}</Button>
+          : <p className="text-sm text-sage">Das Teilen-Menü ist hier nicht verfügbar. Öffne dein Konto in Safari oder am Computer.</p>}
+        <Button variant="ghost" onClick={() => setFile(null)}>Verwerfen</Button>
+      </div>}
+    </Card>
   );
 }
 
@@ -300,13 +351,11 @@ function NotificationsCard() {
     catch (err) { toast.push(err.message, 'error'); }
     finally { setBusy(false); }
   };
-  // Probe-Benachrichtigung an alle Geräte der Person -- zeigt sofort, ob Push
-  // bis auf den Sperrbildschirm durchkommt.
   const sendTest = async () => {
     setBusy(true);
     try {
-      const r = await api.post('/push/test', {});
-      toast.push(r.ok > 0 ? `Push-Dienst hat die Testmeldung für ${r.ok} Gerät(e) angenommen. Bitte den Eingang am Gerät prüfen.` : 'Kein Gerät erreichbar. Bitte Benachrichtigungen aus- und wieder einschalten.', r.ok > 0 ? 'success' : 'error');
+      const r = await testCurrentDevice();
+      toast.push(r.ok > 0 ? 'Der Dienst hat den Test für dieses Gerät angenommen. Prüfe, ob die Mitteilung angekommen ist.' : 'Test fehlgeschlagen. Prüfe die Mitteilungen auf diesem Gerät.', r.ok > 0 ? 'success' : 'error');
     } catch (err) { toast.push(err.message, 'error'); } finally { setBusy(false); }
   };
   const disable = async () => {
@@ -335,7 +384,11 @@ function NotificationsCard() {
             {state.native ? 'Öffne Einstellungen → Mitteilungen → DBZ und aktiviere „Mitteilungen erlauben“.' : 'Benachrichtigungen sind im Browser blockiert. Bitte in den Website-Einstellungen wieder erlauben.'}
           </p>
         ) : state.unavailable && !state.subscribed ? (
-          <p role="status" className="text-sm text-sage-muted">Die Anmeldung dieses Geräts konnte nicht geprüft werden. Bitte versuche es später erneut.</p>
+          <p role="status" className="text-sm text-sage-muted">Die Anmeldung dieses Geräts konnte nicht geprüft werden.
+            <button type="button" className="block min-h-11 font-medium text-mint-light" disabled={busy} onClick={async () => {
+              setBusy(true);
+              try { setState(await getPushState()); } finally { setBusy(false); }
+            }}>Erneut prüfen</button></p>
         ) : state.subscribed ? (
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
@@ -343,7 +396,7 @@ function NotificationsCard() {
               <div className="text-xs text-sage-muted">Mitteilungen lassen sich hier jederzeit ausschalten.</div>
             </div>
             <div className="flex gap-2 flex-wrap justify-end">
-              <Button size="sm" variant="outline" onClick={sendTest} disabled={busy}><Bell size={16} /> Test</Button>
+              <Button size="sm" variant="outline" onClick={sendTest} disabled={busy || state.unavailable}><Bell size={16} /> Test</Button>
               <Button size="sm" variant="outline" onClick={disable} disabled={busy}><BellOff size={16} /> Aus</Button>
             </div>
           </div>

@@ -283,3 +283,51 @@ test('Audioblöcke nach vier Sekunden umstellen, ohne Samples zu verlieren',asyn
   n.queue=[new Float32Array(800),new Float32Array(1600)];
   assert.equal(n.backlog,.15);
 });
+
+test('Tartil liest nur die unveränderte gespeicherte Referenz und verwirft beschädigte Kopien', async () => {
+  const { savedReference } = await import('../asr/startup.js');
+  const { createHash, webcrypto } = await import('node:crypto');
+  if (!globalThis.crypto) globalThis.crypto = webcrypto;
+  const bytes = new TextEncoder().encode('{"ayahs":[1]}');
+  const ref = { path: 'ref', bytes: bytes.length, sha256: createHash('sha256').update(bytes).digest('hex') };
+  let deleted = 0;
+  const storage = { get: async () => bytes, delete: async path => { assert.equal(path, 'ref'); deleted++; } };
+  assert.deepEqual(await savedReference(storage, ref), { ayahs: [1] });
+  assert.equal(deleted, 0);
+  bytes[10] ^= 1;
+  assert.equal(await savedReference(storage, ref), null);
+  assert.equal(deleted, 1);
+});
+
+test('Stockende zusätzliche Lautprüfung blockiert den Wortvergleich nicht', async () => {
+  const { optionalVerifier } = await import('../asr/startup.js');
+  assert.equal(await optionalVerifier(Promise.resolve({bytes: 'ready'})), 'ready');
+  await assert.rejects(optionalVerifier(new Promise(() => {}), 10), /nicht verfügbar/);
+  await assert.rejects(optionalVerifier(Promise.resolve(null)), /nicht verfügbar/);
+});
+
+test('Vorbereitung kann nach blockiertem Worker, Initialisierungsfehler und Stillstand neu starten', async () => {
+  const previous = globalThis.Worker;
+  const nativeTimeout = globalThis.setTimeout;
+  let timeout;
+  try {
+    globalThis.setTimeout = cb => { timeout = cb; return 0; };
+    const n = new LiveSpeech();
+    globalThis.Worker = class { constructor() { throw Error('blockiert'); } };
+    await assert.rejects(n.preload(), /blockiert/);
+    globalThis.Worker = class { postMessage() { throw Error('init'); } terminate() {} };
+    await assert.rejects(n.preload(), /init/);
+    globalThis.Worker = class { postMessage() {} terminate() {} };
+    const stalled = n.preload();
+    const old = n.worker;
+    timeout();
+    await assert.rejects(stalled, /antwortet nicht/);
+    const retry = n.preload();
+    old.onmessage({data:{type:'ready'}});
+    assert.equal(n.ready,false);
+    n.worker.onmessage({data:{type:'ready', hasVerifier:true}});
+    await retry;
+    assert.equal(n.ready,true);
+    n.dispose();
+  } finally { globalThis.setTimeout = nativeTimeout; globalThis.Worker = previous; }
+});

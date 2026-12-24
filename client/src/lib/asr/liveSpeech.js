@@ -64,10 +64,26 @@ export class LiveSpeech {
     if (!this.audio && typeof window!=='undefined') {
       fetch(WORKLET_URL,{cache:'force-cache'}).then(r=>r.arrayBuffer()).catch(()=>{});
     }
-    this.readyPromise = new Promise((resolve, reject) => {
-      this.cancelLoad = reject;
-      const worker = new Worker(new URL('./asrWorker.js', import.meta.url), { type: 'module' });
-      this.worker = worker;
+    let worker;
+    try {
+      worker = new Worker(new URL('./asrWorker.js', import.meta.url), { type: 'module' });
+    } catch (error) { return Promise.reject(error); }
+    this.worker = worker;
+    let timer;
+    const pending = new Promise((resolve, reject) => {
+      const fail = error => {
+        if (worker !== this.worker) return;
+        clearTimeout(timer);
+        this.worker = this.readyPromise = this.cancelLoad = null;
+        worker.terminate();
+        reject(error);
+      };
+      // Nur Stillstand begrenzen. Auch langsame Downloads dürfen fortfahren.
+      const watch = () => {
+        clearTimeout(timer);
+        timer = setTimeout(() => fail(new Error('Die Vorbereitung antwortet nicht. Bitte erneut versuchen.')), 45000);
+      };
+      this.cancelLoad = fail;
       worker.onmessage = (e) => {
         if (worker !== this.worker) return;
         const m = e.data || {};
@@ -80,8 +96,9 @@ export class LiveSpeech {
           return;
         }
         if (m.type === 'flushed') { this.endFlush?.(); return; }
-        if (m.type === 'progress') this.onProgress(m);
+        if (m.type === 'progress') { if (!this.ready) watch(); this.onProgress(m); }
         else if (m.type === 'ready') {
+          clearTimeout(timer);
           this.hasVerifier = m.hasVerifier;
           this.queueLimit = Math.max(LIVE_LIMIT, this.backlog + LIVE_LIMIT / 2);
           this.ready = true; this.cancelLoad = null; resolve();
@@ -97,7 +114,7 @@ export class LiveSpeech {
           }
         }
         else if (m.type === 'error') {
-          if (!this.ready) { this.readyPromise = null; this.worker = null; worker.terminate(); reject(new Error(m.message)); }
+          if (!this.ready) fail(new Error(m.message));
           else { this.dispose(); this.onState('error', m.message); }
         }
       };
@@ -105,11 +122,14 @@ export class LiveSpeech {
         e.preventDefault?.();
         if (worker !== this.worker) return;
         if (this.ready) { this.dispose(); this.onState('error', 'model'); return; }
-        if (!this.ready) { this.readyPromise = null; this.worker = null; worker.terminate(); reject(new Error(e.message || 'Die Spracherkennung konnte nicht gestartet werden.')); }
+        fail(new Error(e.message || 'Die Spracherkennung konnte nicht gestartet werden.'));
       };
-      worker.postMessage({ type: 'init' });
+      watch();
     });
-    return this.readyPromise;
+    this.readyPromise = pending;
+    try { worker.postMessage({ type: 'init' }); }
+    catch (error) { this.cancelLoad?.(error); }
+    return pending;
   }
 
   // Während WASM rechnet, das neue Audio sammeln. Nach der Bestätigung

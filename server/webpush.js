@@ -153,9 +153,10 @@ export function saveSubscription(userId, subscription) {
   db.insert('push_subscriptions', rec);
   return rec;
 }
-export function removeSubscription(endpoint) {
+export function removeSubscription(userId, endpoint) {
+  const ids = personIds(userId);
   const arr = db.all('push_subscriptions');
-  const i = arr.findIndex((s) => s.endpoint === endpoint);
+  const i = arr.findIndex((s) => ids.has(s.userId) && s.endpoint === endpoint);
   if (i >= 0) { arr.splice(i, 1); db.commit(); return true; }
   return false;
 }
@@ -176,9 +177,9 @@ export function saveApnsToken(userId, token) {
   db.insert('push_subscriptions', rec);
   return rec;
 }
-export function removeApnsToken(token) {
+export function removeApnsToken(userId, token) {
   if (!isApnsToken(token)) return false;
-  return removeSubscription(`apns:${token.toLowerCase()}`);
+  return removeSubscription(userId, `apns:${token.toLowerCase()}`);
 }
 export const apnsEnabled = () => process.env.PUSH_DISABLED !== '1' && Boolean(apnsConfig());
 
@@ -212,12 +213,16 @@ function personIds(userId) {
 // Gerät gerade angemeldet ist (sonst kamen Meldungen an die Lehrer-Rolle nie
 // an, wenn das Handy zuletzt als Schüler Push eingeschaltet hatte). Nie werfen;
 // abgelaufene Abos (404/410) werden entfernt. Rückgabe: { sent, ok, failed }.
-export async function pushToUser(userId, payload) {
-  if (!pushConfigured()) return { sent: 0, ok: 0, failed: [] };
+export async function pushToUser(userId, payload, device = null) {
+  if (process.env.PUSH_DISABLED === '1') return { sent: 0, ok: 0, failed: [] };
   const ids = personIds(userId);
   // Auch früher gespeicherte Abos mit unzulässiger Adresse werden nie angesprochen.
-  const subs = db.all('push_subscriptions').filter((s) => ids.has(s.userId) && s.kind !== 'apns' && isAllowedPushEndpoint(s.endpoint));
-  const apnsSubs = db.all('push_subscriptions').filter((s) => ids.has(s.userId) && s.kind === 'apns' && isApnsToken(s.token));
+  const targets = db.all('push_subscriptions').filter(s => ids.has(s.userId) && (!device ||
+    (s.kind === 'apns' ? isApnsToken(device.token) && s.token === device.token.toLowerCase()
+      : !device.token && s.endpoint === device.endpoint)));
+  const web = targets.filter(s => s.kind !== 'apns' && isAllowedPushEndpoint(s.endpoint));
+  const subs = web.length && pushConfigured() ? web : [];
+  const apnsSubs = targets.filter(s => s.kind === 'apns' && isApnsToken(s.token));
   const cfg = apnsSubs.length ? apnsConfig() : null;
   if (!subs.length && !(cfg && apnsSubs.length)) return { sent: 0, ok: 0, failed: [] };
   const target = db.all('users').find((u) => u.id === userId);

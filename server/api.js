@@ -1,3 +1,4 @@
+import { assignmentStatus, learningWeek, workFor } from './learningWeek.js';
 import { meaningfulContentWords, ABSENCE_REASON_MIN_WORDS } from './absence.js';
 // REST-API der DBZ-App. Alle Routen hängen unter /api.
 //
@@ -12,7 +13,7 @@ import fs from 'fs';
 import crypto from 'node:crypto';
 import { db, newId, UPLOAD_DIR, isLiveDeployment, runInSandbox, inSandbox, resetSandbox, isSupabaseDegraded, lastPersistError } from './store.js';
 import { seedDemoData } from './seed.js';
-import { persistUpload, readFile, deleteFile, discardFile } from './files.js';
+import { useSupabaseFiles, persistUpload, readFile, deleteFile, discardFile } from './files.js';
 import { migrationStatus, startMigration } from './fileMigration.js';
 import { useR2 } from './providers/r2.js';
 import { hashPassword, verifyPassword, issueToken, clearToken, readToken, sessionValid } from './auth.js';
@@ -66,6 +67,7 @@ const limits = {
   registerIp: createRateLimit({ max: 10, windowMs: 60 * MIN }),
   forgotIp: createRateLimit({ max: 10, windowMs: 15 * MIN }),
   forgotEmail: createRateLimit({ max: 3, windowMs: 60 * MIN }),
+  exportUser: createRateLimit({ max: 6, windowMs: 15 * MIN }),
   resetIp: createRateLimit({ max: 15, windowMs: 15 * MIN }),
   familyUser: createLoginThrottle({ max: 5, windowMs: 15 * MIN }),
 };
@@ -812,6 +814,29 @@ router.post('/me/consent', requireAuth, (req, res) => {
   db.commit();
   audit(req.user.id, 'user.consent', 'user', req.user.id, null, { version });
   res.json({ user: publicUser(req.user) });
+});
+
+// Bewusst auf die aktive Rolle beschränkt. Keine fremden Personen, Inhalte
+// von Nachrichten, Lehrkraftnotizen, Zugriffsschlüssel oder Dateilinks.
+router.post('/me/export', requireAuth, async (req, res) => {
+  res.set('Cache-Control', 'private, no-store');
+  const user = req.user;
+  if (limited(res, limits.exportUser, user.id)) return;
+  const login = user.email ? user : personAccounts(user).find(a => a.email);
+  if (!login?.passwordHash || !(await verifyPassword(req.body?.password, login.passwordHash)))
+    return res.status(400).json({ error: 'Aktuelles Passwort ist falsch' });
+  const { name, email, role, studentNumber, createdAt } = user;
+  const dates = new Map(db.all('sessions').map(s => [s.id, s.date]));
+  const titles = new Map(db.all('assignments').map(a => [a.id, a.title]));
+  const own = table => db.all(table).filter(row => row.studentId === user.id);
+  res.json({
+    exportedAt: new Date().toISOString(),
+    account: { name, email, role, studentNumber, createdAt },
+    attendance: own('attendance').map(a => ({ date: dates.get(a.sessionId), status: a.status, minutesLate: a.minutesLate })),
+    submissions: own('submissions').map(s => ({ title: titles.get(s.assignmentId), status: s.status, submittedAt: s.submittedAt })),
+    practice: db.all('recitation_sessions').filter(r => r.userId === user.id)
+      .map(r => cleanRecitationSession(r)).filter(Boolean),
+  });
 });
 
 router.patch('/me/password', requireAuth, async (req, res) => {
@@ -2483,7 +2508,7 @@ router.get('/calendar', requireAuth, (req, res) => {
     });
   };
   if (STUDENT_ROLES.includes(req.user.role)) {
-    db.all('assignments').filter((a) => targetsFor(a).includes(req.user.id)).forEach((a) => add(a, effectiveDue(a, req.user.id)));
+    db.all('assignments').filter((a) => assignedTo(a, req.user)).forEach((a) => add(a, effectiveDue(a, req.user.id)));
   } else if (req.user.role === ROLES.ELTERN) {
     (req.user.childIds || []).forEach((cid) => {
       const child = findUserById(cid);
@@ -3230,6 +3255,11 @@ router.post('/assignments/bulk', requireAuth, requireRole(CLASS_MANAGERS), (req,
 });
 
 /** IDs der Schüler, für die eine Aufgabe gilt. */
+function assignedTo(a, student) {
+  if (!STUDENT_ROLES.includes(student?.role)) return false;
+  return a.targetType === 'students' ? a.targetStudentIds?.includes(student.id) : student.classIds?.includes(a.classId);
+}
+
 function targetsFor(a) {
   if (a.targetType === 'students') return a.targetStudentIds;
   return db
@@ -3330,7 +3360,7 @@ router.patch('/classes/:id/homework-rules', requireAuth, requireRole(CLASS_MANAG
 
 router.get('/assignments', requireAuth, (req, res) => {
   if (STUDENT_ROLES.includes(req.user.role)) {
-    const list = thisYearFor(req.user, db.all('assignments').filter((a) => targetsFor(a).includes(req.user.id)), (a) => a.dueAt || a.createdAt)
+    const list = thisYearFor(req.user, db.all('assignments').filter((a) => assignedTo(a, req.user)), (a) => a.dueAt || a.createdAt)
       .map((a) => decorateForStudent(a, req.user.id));
     return res.json({ assignments: list.sort(byDueThenNew) });
   }
@@ -3338,7 +3368,7 @@ router.get('/assignments', requireAuth, (req, res) => {
     const list = (req.user.childIds || []).flatMap((childId) => {
       const child = findUserById(childId);
       if (!child) return [];
-      const assigned = db.all('assignments').filter((a) => targetsFor(a).includes(childId));
+      const assigned = db.all('assignments').filter((a) => assignedTo(a, child));
       return thisYearFor(req.user, assigned, (a) => a.dueAt || a.createdAt).map((a) => {
         const { id, title, subjectName, dueAt, studentStatus } = decorateForStudent(a, childId);
         return { id, title, subjectName, dueAt, studentStatus, childId, childName: child.name, readOnly: true };
@@ -3393,17 +3423,7 @@ function decorateForStudent(a, studentId) {
   const othersFor = (kind) => (todayKinds.has(kind) ? [] : otherHomeworkOn(studentId, a.id, today, kind).map((x) => x.title));
   const otherToday = othersFor('audio');
   const otherWrittenToday = othersFor('schrift');
-  let studentStatus = 'not_opened';
-  if (sub) {
-    studentStatus =
-      sub.status === 'passed'
-        ? 'passed'
-        : sub.status === 'revision_required'
-          ? 'revision_required'
-          : 'submitted';
-  } else if (isOverdue) {
-    studentStatus = 'missed';
-  }
+  const studentStatus = assignmentStatus(sub, isOverdue);
   return {
     id: a.id,
     classId: a.classId,
@@ -7469,7 +7489,9 @@ router.get('/notifications', requireAuth, (req, res) => {
     .filter((n) => n.userId === req.user.id)
     .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   // Höchstens die 200 neuesten ausliefern (die Zahl der ungelesenen bleibt vollständig).
-  res.json({ items: items.slice(0, 200), unread: items.filter((n) => !n.read).length });
+  const unread = items.filter(n => !n.read);
+  const visible = req.query.unread === '1' ? unread : items;
+  res.json({ items: visible.slice(0, 200), unread: unread.length, total: visible.length });
 });
 
 router.post('/notifications/read', requireAuth, (req, res) => {
@@ -7556,23 +7578,29 @@ router.post('/push/apns', requireAuth, (req, res) => {
   res.json({ ok: true, apns: apnsEnabled() });
 });
 router.post('/push/apns/remove', requireAuth, (req, res) => {
-  removeApnsToken(req.body?.token);
+  removeApnsToken(req.user.id, req.body?.token);
   res.json({ ok: true });
 });
 
-// Probe-Benachrichtigung an alle Geräte der Person (Diagnose: kommt Push an?).
+// Der aktuelle Client übergibt das konkrete Gerät. Leere Anfragen älterer
+// Clients behalten die bisherige Funktion für alle eigenen Geräte.
 router.post('/push/test', requireAuth, async (req, res) => {
+  const device = Object.keys(req.body || {}).length ? req.body : null;
+  if (device && (!hasDeviceSubscription(req.user.id, device) || (device.token && device.endpoint))) {
+    return res.status(404).json({ error: 'Dieses Gerät ist für dein Konto nicht angemeldet.' });
+  }
   const r = await pushToUser(req.user.id, {
     title: 'DBZ – Test ✅',
     body: 'Benachrichtigungen funktionieren. So siehst du neue Nachrichten auch auf dem Sperrbildschirm.',
     url: '/benachrichtigungen', tag: 'test',
-  });
+  }, device);
   res.json(r);
 });
 
 // Gerät abmelden.
 router.post('/push/unsubscribe', requireAuth, (req, res) => {
-  removeSubscription(req.body?.endpoint);
+  if (typeof req.body?.endpoint === 'string' && !req.body.endpoint.startsWith('apns:'))
+    removeSubscription(req.user.id, req.body.endpoint);
   res.json({ ok: true });
 });
 
@@ -7581,7 +7609,25 @@ router.post('/push/unsubscribe', requireAuth, (req, res) => {
 // =============================================================================
 
 // Anstehende Termine (Unterricht + Fristen) für die nächsten Tage.
-function upcomingFor(user, days = 14, limit = 5) {
+function learningFor(user) {
+  const parent = user.role === ROLES.ELTERN;
+  const learners = parent ? [...new Set(user.childIds || [])].map(findUserById) : [user];
+  const students = learners.filter(s => STUDENT_ROLES.includes(s?.role));
+  if (!students.length) return [];
+  const dates = new Map(db.all('sessions').map(s => [s.id, s.date]));
+  const today = schoolDate.format(new Date());
+  return students.map(student => {
+    const assignments = db.all('assignments').filter(a => !a.archived && assignedTo(a, student));
+    const work = thisYearFor(user, workFor(student, assignments, db.all('submissions'), db.all('extensions')),
+      a => a.day || a.createdAt).sort(byDueThenNew);
+    const records = db.all('attendance').filter(a => a.studentId === student.id && countsForGrade(a.classId))
+      .map(a => ({ classId: a.classId, status: a.status, day: dates.get(a.sessionId) || String(a.checkInAt || a.updatedAt || '').slice(0,10) }));
+    const requests = db.all('absence_requests').filter(r => r.studentId === student.id);
+    return { student, work, ...learningWeek(work, records, requests, today) };
+  });
+}
+
+function upcomingFor(user, learners, days = 14, limit = 5) {
   const today = new Date(`${todayKey()}T00:00:00`);
   const end = new Date(today);
   end.setDate(end.getDate() + days);
@@ -7599,9 +7645,10 @@ function upcomingFor(user, days = 14, limit = 5) {
     if (dd < today || dd > end) return;
     events.push({ date: schoolDate.format(dd), type: 'deadline', title: who ? `${a.title} · ${who}` : a.title, time: schoolTime.format(dd) });
   };
-  if (STUDENT_ROLES.includes(user.role)) db.all('assignments').filter((a) => targetsFor(a).includes(user.id)).forEach((a) => addDue(a, effectiveDue(a, user.id)));
-  else if (user.role === ROLES.ELTERN) (user.childIds || []).forEach((cid) => { const ch = findUserById(cid); db.all('assignments').filter((a) => targetsFor(a).includes(cid)).forEach((a) => addDue(a, effectiveDue(a, cid), ch?.name)); });
-  else if (isClassManager(user)) db.all('assignments').filter((a) => canManageClass(user, a.classId)).forEach((a) => addDue(a, a.dueAt));
+  for (const { student, work } of learners) {
+    for (const a of work) if (a.open) addDue(a, a.dueAt, user.role === ROLES.ELTERN ? student.name : null);
+  }
+  if (isClassManager(user)) db.all('assignments').filter((a) => !a.archived && canManageClass(user, a.classId)).forEach((a) => addDue(a, a.dueAt));
   for (const ev of db.all('events')) {
     if ((ev.status && ev.status !== 'approved') || !canSeeSharedEvent(user, ev)) continue;
     for (const date of expandEvent(ev, today, end)) {
@@ -7613,38 +7660,49 @@ function upcomingFor(user, days = 14, limit = 5) {
 }
 
 function unreadMessagesFor(userId) {
-  return db.all('threads').filter((t) => t.participantIds.includes(userId)).reduce((s, t) => {
+  let total = 0;
+  for (const t of db.all('threads')) {
+    if (!t.participantIds.includes(userId)) continue;
     const readAt = t.reads?.[userId] || '';
-    return s + visibleMessages(t, userId).filter((m) => m.senderId !== userId && m.createdAt > readAt).length;
-  }, 0);
+    const cleared = clearedAt(t, userId);
+    const after = readAt > cleared ? readAt : cleared;
+    for (const m of t.messages) if (m.senderId !== userId && m.createdAt > after) total++;
+  }
+  return total;
 }
 
 router.get('/dashboard', requireAuth, (req, res) => {
   const user = publicUser(req.user);
-  const notifications = db
-    .all('notifications')
-    .filter((n) => n.userId === req.user.id)
-    .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
-    .slice(0, 6);
-  const unread = db.all('notifications').filter((n) => n.userId === req.user.id && !n.read).length;
+  const notifications = [];
+  let unread = 0;
+  for (const n of db.all('notifications')) {
+    if (n.userId !== req.user.id) continue;
+    if (!n.read) unread++;
+    // Nur die sechs aktuellsten Einträge für die Startseite vorhalten.
+    if (notifications.length === 6 && notifications[5].createdAt >= n.createdAt) continue;
+    const index = notifications.findIndex(item => item.createdAt < n.createdAt);
+    notifications.splice(index < 0 ? notifications.length : index, 0, n);
+    if (notifications.length > 6) notifications.pop();
+  }
   const announcements = db
     .all('announcements')
     .filter((a) => canSeeAnnouncement(req.user, a))
     .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
     .slice(0, 3)
     .map((a) => announcementView(a, req.user));
-  const upcoming = upcomingFor(req.user);
+  const learners = learningFor(req.user);
+  const upcoming = upcomingFor(req.user, learners);
   const unreadMessages = unreadMessagesFor(req.user.id);
 
   const base = { user, notifications, unread, announcements, upcoming, unreadMessages, org: publicOrg() };
   if (isAdmin(req.user) && !inSandbox() && lastPersistError) base.storageWarning = true;
 
   if (STUDENT_ROLES.includes(req.user.role)) {
-    const assignments = db
-      .all('assignments')
-      .filter((a) => targetsFor(a).includes(req.user.id))
-      .map((a) => decorateForStudent(a, req.user.id));
-    const open = assignments.filter((a) => ['not_opened', 'submitted', 'revision_required'].includes(a.studentStatus));
+    const [{ work, reminders }] = learners;
+    const open = work.filter(a => a.open).slice(0, 5).map(a => ({
+      id: a.id, title: a.title, dueAt: a.dueAt, studentStatus: a.studentStatus,
+      subjectName: findSubject(a.subjectId)?.name || null,
+    }));
     return res.json({
       ...base,
       // Klassensprecher bleibt Schüler seiner Klasse (gleiche Felder), bekommt
@@ -7652,7 +7710,7 @@ router.get('/dashboard', requireAuth, (req, res) => {
       // Klassensprecher-Karte (Protokoll) zeigen kann.
       role: req.user.role === ROLES.KLASSENSPRECHER ? 'klassensprecher' : 'schueler',
       attendance: attendanceStats(req.user.id),
-      openAssignments: open.sort(byDueThenNew).slice(0, 5),
+      openAssignments: open, reminders,
       nextSession: nextSessionFor(req.user),
     });
   }
@@ -7686,10 +7744,10 @@ router.get('/dashboard', requireAuth, (req, res) => {
   }
 
   if (req.user.role === ROLES.ELTERN) {
-    const children = (req.user.childIds || []).map((cid) => {
-      const child = findUserById(cid);
-      return child ? { id: child.id, name: child.name, hasClass: !!homeClassId(child), attendance: attendanceStats(child.id) } : null;
-    }).filter(Boolean);
+    const children = learners.map(({ student, weeks, reminders }) => ({
+      id: student.id, name: student.name, hasClass: !!homeClassId(student), attendance: attendanceStats(student.id),
+      weeks, reminders,
+    }));
     return res.json({ ...base, role: 'eltern', children });
   }
 
@@ -8120,6 +8178,32 @@ router.get('/admin/users/:id', requireAuth, requireRole(ROLES.SUPER_ADMIN, ROLES
         : [],
     },
   });
+});
+
+// Eine Klasse pro Import. Kein gemeinsames Passwort, kein automatischer
+// Versand. Erst nach individueller Passwortvergabe ist eine Anmeldung möglich.
+router.post('/admin/student-import', requireAuth, requireRole(ROLES.SUPER_ADMIN), (req, res) => {
+  const { rows, classId } = req.body || {};
+  if (!findClass(classId) || isExtraClass(classId)) return res.status(400).json({ error: 'Bitte eine Stammklasse wählen.' });
+  if (!Array.isArray(rows) || !rows.length || rows.length > 100)
+    return res.status(400).json({ error: 'Bitte 1 bis 100 Schüler auswählen.' });
+  const existing = new Set(db.all('users').map(u => u.email?.trim().toLowerCase()));
+  const users = [];
+  for (const row of rows) {
+    const name = typeof row?.name === 'string' ? row.name.trim() : '';
+    const email = typeof row?.email === 'string' ? row.email.trim().toLowerCase() : '';
+    if (!name || name.length > 120 || /^[=+@-]|[\r\n]/.test(name) || email.length > 254 || !/^[^\s@=+-][^\s@]*@[^\s@]+\.[^\s@]+$/.test(email))
+      return res.status(400).json({ error: 'Name oder E-Mail in Zeile ' + (users.length + 2) + ' prüfen.' });
+    if (existing.has(email) || DEMO_ACCOUNT_EMAILS.has(email))
+      return res.status(409).json({ error: 'E-Mail in Zeile ' + (users.length + 2) + ' ist bereits vergeben. Kein Konto angelegt.' });
+    existing.add(email);
+    users.push({ id: newId('user'), name, email, passwordHash: null, role: ROLES.SCHUELER,
+      classIds: [classId], childIds: [], status: 'active', isDemo: Boolean(req.user.isDemo), createdAt: new Date().toISOString() });
+  }
+  db.all('users').push(...users);
+  db.commit();
+  audit(req.user.id, 'user.import', 'class', classId, null, { count: users.length });
+  res.json({ count: users.length });
 });
 
 router.post('/admin/users', requireAuth, requireRole(ROLES.SUPER_ADMIN, ROLES.LEITUNG), async (req, res) => {
@@ -8584,9 +8668,21 @@ router.get('/admin/backup.json', requireAuth, requireRole(ROLES.SUPER_ADMIN), (r
   res.send(JSON.stringify(withoutSecrets(db.snapshot()), null, 2));
 });
 
+// Nur Konfigurationsmerkmale. Keine Schlüssel, URLs oder Adressen an den Client.
+router.get('/admin/services', requireAuth, requireRole(ROLES.SUPER_ADMIN), (_req, res) => {
+  if (inSandbox()) return res.json({ demo: true });
+  const mail = emailMode() === 'http';
+  const legal = legalInfo();
+  res.json({
+    mail, sender: mail && !!process.env.EMAIL_FROM?.trim(),
+    apple: apnsEnabled(), uploads: useR2() ? 'R2' : useSupabaseFiles ? 'Supabase' : 'Lokal',
+    contact: !!legal.email?.trim(), register: !!legal.register?.trim(),
+  });
+});
+
 router.get('/admin/backups', requireAuth, requireRole(ROLES.SUPER_ADMIN), async (_req, res) => {
   if (inSandbox()) return res.json({ backups: [] });
-  try { res.json({ backups: await listBackups() }); }
+  try { res.json({ backups: await listBackups(), day: schoolDate.format(new Date()) }); }
   catch { res.status(503).json({ error: 'Sicherungen momentan nicht erreichbar' }); }
 });
 
