@@ -15,9 +15,9 @@ name: iOS-App
 on:
   push:
     branches: [main]
-    paths: ['mobile/**', '.github/workflows/ios.yml']
+    paths: ['mobile/**', 'scripts/check-ios-release.py', '.github/workflows/ios.yml']
   pull_request:
-    paths: ['mobile/**', '.github/workflows/ios.yml']
+    paths: ['mobile/**', 'scripts/check-ios-release.py', '.github/workflows/ios.yml']
   workflow_dispatch:
     inputs:
       testflight:
@@ -59,6 +59,8 @@ jobs:
         run: |
           npm ci
           npx cap sync ios
+      - name: Datenschutzmanifest und iOS-Projekt prüfen
+        run: python3 scripts/check-ios-release.py
       - name: Für den Simulator bauen
         working-directory: mobile/ios/App
         run: |
@@ -71,6 +73,7 @@ jobs:
           xcodebuild -project App.xcodeproj -scheme App -configuration Release \
             -sdk iphoneos -destination 'generic/platform=iOS' \
             -derivedDataPath build-device CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" build | tail -20
+          python3 "$GITHUB_WORKSPACE/scripts/check-ios-release.py" --app build-device/Build/Products/Release-iphoneos/App.app
           mkdir -p Payload
           cp -R build-device/Build/Products/Release-iphoneos/App.app Payload/
           zip -qry "$GITHUB_WORKSPACE/DBZ.ipa" Payload
@@ -135,6 +138,7 @@ jobs:
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
         run: |
           APP="$RUNNER_TEMP/DBZ.xcarchive/Products/Applications/App.app"
+          python3 scripts/check-ios-release.py --app "$APP"
           ENT="$GITHUB_WORKSPACE/mobile/ios/App/App/App.entitlements"
           # Team-Präfix wie im App-Store-Profil, damit der Export die Berechtigungen übernimmt.
           /usr/libexec/PlistBuddy -c "Add :application-identifier string $APPLE_TEAM_ID.org.deenbildungszentrum.dbz" -c "Add :com.apple.developer.team-identifier string $APPLE_TEAM_ID" "$ENT" || true

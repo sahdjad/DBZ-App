@@ -133,7 +133,7 @@ html {
 /* Kopfzeile als grünes Glas: gleiche Farbe, aber durchscheinend -- der Inhalt
    gleitet darunter durch. Lichtkante unten statt harter Linie. */
 .nav-glass {
-  background-color: rgb(var(--header-bg) / 0.86);
+  background-color: rgb(var(--header-bg) / 0.95);
   -webkit-backdrop-filter: blur(20px) saturate(170%);
   backdrop-filter: blur(20px) saturate(170%);
   box-shadow: inset 0 -0.5px 0 rgb(255 255 255 / 0.14), 0 6px 18px rgb(7 56 46 / 0.10);
@@ -891,13 +891,12 @@ body {
    (hell: fast weiß, feine Linie oben; dunkel: tiefes Grün). Die aktive Linse
    ist eine dezente Tönung; Bewegung macht die Federphysik (lib/liquid.js). */
 .dbz-tabbar {
-  background-color: rgb(250 250 247 / 0.84);
+  background-color: rgb(var(--tabbar-bg) / 0.95);
   -webkit-backdrop-filter: blur(20px) saturate(180%);
   backdrop-filter: blur(20px) saturate(180%);
   border-top: 0.5px solid rgb(0 0 0 / 0.14);
 }
 .dark .dbz-tabbar {
-  background-color: rgb(17 26 22 / 0.84);
   border-top-color: rgb(255 255 255 / 0.09);
 }
 .dbz-tab-lens {
@@ -1163,6 +1162,18 @@ body {
   text-shadow: none;
 }
 
+/* Eine ausgefallene iOS-Leiste und der manuelle Modus brauchen lesbare
+   Flächen auch dann, wenn WebKit keine Unschärfe zeichnet. */
+html:is(.dbz-simple-ios,[data-dbz-tab-fallback]) .nav-glass {
+  background-color: rgb(var(--header-bg));
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+html:is(.dbz-simple-ios,[data-dbz-tab-fallback]) .dbz-tabbar {
+  background-color: rgb(var(--tabbar-bg));
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
 /* Nur auf Wunsch in der iOS-App. Übergangsereignisse bleiben erhalten. */
 html.dbz-simple-ios *, html.dbz-simple-ios *::before, html.dbz-simple-ios *::after {
   -webkit-backdrop-filter: none !important;

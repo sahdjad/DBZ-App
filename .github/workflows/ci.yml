@@ -28,6 +28,10 @@ jobs:
         run: npm run lint
       - name: Tests
         run: npm test
+      - name: iOS-Projekt und Prüfmuster für das App-Paket
+        run: |
+          python3 scripts/check-ios-release.py
+          python3 scripts/test-ios-release.py
       - name: Build
         run: npm --prefix client run build
       - name: Bekannte Sicherheitslücken (Server und Werkzeuge, ab Stufe „hoch“)

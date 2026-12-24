@@ -1,4 +1,4 @@
-import { useSimpleMode } from '../lib/simpleMode.js';
+import { useSimpleMode, useTabFallback, setTabFallback, usingWebTabs } from '../lib/simpleMode.js';
 import { useState, useEffect, useRef, createContext, useContext } from 'react';
 import { NavLink, useNavigate, useLocation } from 'react-router-dom';
 import { startUpdateWatcher, applyUpdate } from '../lib/update.js';
@@ -582,13 +582,12 @@ export default function AppLayout({ children, title, back, actions, wide = false
 // Untere Leiste – nur auf dem Handy. Fest am unteren Rand (wie WhatsApp),
 // mattes Glas, Inhalt scrollt darunter durch; eine Linse gleitet weich zum
 // aktiven Bereich (Liquid Touch). Symbole geben beim Drücken sofort nach.
-let nativeTabsUnavailable = false; // Nach Ausfall bis zum nächsten App-Start die Web-Leiste behalten.
 function MobileTabBar({ tabs, badges, pathname }) {
   // Platz, den die Leiste unten belegt (inkl. Abstand zum Rand), als CSS-Variable
   // -- darauf sitzen z. B. die Seitenleiste im Qur'an, die Auswahlleiste und der
   // Aufnahme-Balken. Ab iPad ist die Leiste ausgeblendet (0).
   const simple = useSimpleMode();
-  const [fallback, setFallback] = useState(nativeTabsUnavailable);
+  const fallback = useTabFallback();
   const native = isNativeShell() && !fallback && !simple;
   const navRef = useRef(null);
   const innerRef = useRef(null);
@@ -692,12 +691,15 @@ function MobileTabBar({ tabs, badges, pathname }) {
       const fail = () => {
         if (request !== id) return;
         invalidate();
-        nativeTabsUnavailable = true;
-        setFallback(true);
+        setTabFallback(true);
       };
       timer = setTimeout(fail, 1800);
       setNativeTabs(payload).then((r) => {
-        if (request !== id) return;
+        if (request !== id) {
+          // Ein verspäteter iOS-Aufruf kann die Leiste über der Ersatzleiste einblenden.
+          if (usingWebTabs()) hideNativeTabs().catch(() => {});
+          return;
+        }
         clearTimeout(timer);
         const height = Math.ceil(Number(r?.height));
         if (!(height > 0 && height < window.innerHeight / 2)) { fail(); return; }

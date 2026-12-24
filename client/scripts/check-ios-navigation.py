@@ -22,6 +22,7 @@ def check(browser, base, mode):
               getPlatform: () => 'ios',
               nativePromise: async (plugin, method) => {
                 if (method === 'hide') return;
+                if (window.recovered) return {height:80};
                 if ('MODE' === 'reject') throw Error('unavailable');
                 if ('MODE' === 'hang') return new Promise(() => {});
                 return {height:80};
@@ -61,6 +62,21 @@ def check(browser, base, mode):
             nav.wait_for(state="hidden")
             toggle.tap()
             nav.wait_for(state="visible")
+        if mode in ("reject", "hang"):
+            page.goto(base + "/#/konto")
+            retry = page.get_by_role("button", name="iOS-Leiste erneut versuchen")
+            retry.wait_for()
+            assert page.locator("html").get_attribute("data-dbz-tab-fallback") is not None
+            for selector in ("header.nav-glass", ".dbz-tabbar"):
+                color = page.locator(selector).first.evaluate("e => getComputedStyle(e).backgroundColor")
+                assert color.startswith("rgb("), color
+            page.evaluate("window.recovered = true")
+            retry.tap()
+            assert page.locator("html").get_attribute("data-dbz-tab-fallback") is None
+            nav.wait_for(state="hidden")
+            page.wait_for_function("document.documentElement.style.getPropertyValue('--dbz-tabbar-h') === '80px'")
+            page.evaluate("""window.dispatchEvent(new CustomEvent('dbzTabSelect', {detail:{path:'/mehr'}}))""")
+            page.wait_for_url(base + "/#/mehr")
         print(mode, "OK")
     finally:
         context.close()

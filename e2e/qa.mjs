@@ -50,7 +50,14 @@ const pageFor = async (role, width = 1260, autoDismiss = true) => {
   p.on('console', (m) => { if (m.type() === 'error' && !/Failed to load resource|ERR_FAILED/.test(m.text())) errors.push(m.text()); });
   for (const name of autoDismiss ? ['Später', 'Überspringen', 'Zustimmen'] : []) {
     const btn = p.getByRole('button', { name, exact: true }).first();
-    await p.addLocatorHandler(btn, () => btn.click());
+    await p.addLocatorHandler(btn, async () => {
+      // Beim Seitenwechsel kann die Einführung schon vor dem Klick verschwinden.
+      // Ein weiterhin sichtbarer, blockierter Knopf bleibt ein Testfehler.
+      try { await btn.click({ timeout: 1800 }); }
+      catch (error) {
+        if (error.name !== 'TimeoutError' || await btn.isVisible()) throw error;
+      }
+    });
   }
   return p;
 };

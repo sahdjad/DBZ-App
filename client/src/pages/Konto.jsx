@@ -1,4 +1,5 @@
 import SimpleModeButton from '../components/SimpleModeButton.jsx';
+import { setTabFallback, useTabFallback } from '../lib/simpleMode.js';
 import { useEffect, useState } from 'react';
 import { UserCog, Save, KeyRound, Users, Link2, Unlink, RefreshCw, Copy, Monitor, Sun, Moon, Bell, BellOff, Trash2, Languages, Contact as IdCard } from 'lucide-react';
 import AppLayout from '../components/AppLayout.jsx';
@@ -324,7 +325,7 @@ function NotificationsCard() {
         ) : !state.supported ? (
           <p className="text-sm text-sage-muted">
             {window.Capacitor?.isNativePlatform?.()
-              ? 'In der iPhone-App kommen Benachrichtigungen mit einem der nächsten Updates.'
+              ? 'Diese App-Version kann iOS-Mitteilungen gerade nicht aktivieren. Prüfe, ob in TestFlight ein Update verfügbar ist.'
               : iosHint
               ? 'Auf iPhone/iPad: Öffne die App über „Teilen → Zum Home-Bildschirm", dann sind Benachrichtigungen möglich.'
               : 'Dieses Gerät bzw. dieser Browser unterstützt keine Push-Benachrichtigungen.'}
@@ -604,6 +605,7 @@ function DeleteAccountCard() {
 // beim Öffnen automatisch).
 function AppVersionCard() {
   const toast = useToast();
+  const fallback = useTabFallback();
   const [busy, setBusy] = useState(false);
   const check = async () => {
     setBusy(true);
@@ -619,6 +621,12 @@ function AppVersionCard() {
         <div className="text-sm text-sage">Stand: <span className="text-ivory">{buildLabel()}</span></div>
         <Button size="sm" variant="outline" onClick={check} loading={busy}><RefreshCw size={16} /> Nach Updates suchen</Button>
       </div>
+      {fallback && (
+        <div className="mt-3 border-t border-line pt-3">
+          <p role="status" className="mb-2 text-sm text-sage">Die iOS-Leiste hat nicht reagiert. Du kannst mit der Web-Leiste weiterarbeiten.</p>
+          <Button size="sm" variant="outline" onClick={() => setTabFallback(false)}>iOS-Leiste erneut versuchen</Button>
+        </div>
+      )}
       <SimpleModeButton />
       <p className="mt-3 flex flex-wrap gap-x-4 gap-y-1 text-footnote text-sage-muted">
         <a href="#/impressum" className="hover:underline">Impressum</a><a href="#/datenschutz" className="hover:underline">Datenschutz</a>

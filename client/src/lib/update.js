@@ -9,17 +9,47 @@
 /* global __BUILD_ID__ */
 export const BUILD = typeof __BUILD_ID__ !== 'undefined' ? __BUILD_ID__ : 'dev';
 
-export function buildLabel(build = BUILD) {
-  const m = /^(\d{4})(\d{2})(\d{2})(\d{2})(\d{2})/.exec(build);
-  return m ? `${m[3]}.${m[2]}.${m[1]}, ${m[4]}:${m[5]} Uhr` : build;
+// Vite erzeugt die Kennung in UTC. Im Konto gilt wie im Kalender Berliner Zeit.
+function buildTime(build) {
+  if (typeof build !== 'string' || !/^\d{14}$/.test(build)) return null;
+  const date = new Date(build.replace(/^(....)(..)(..)(..)(..)(..)$/, '$1-$2-$3T$4:$5:$6Z'));
+  if (Number.isNaN(date.getTime()) || date.toISOString().replace(/\D/g, '').slice(0, 14) !== build) return null;
+  return date;
 }
 
-export async function fetchLatestBuild() {
+export function buildLabel(build = BUILD) {
+  const date = buildTime(build);
+  return date ? date.toLocaleString('de-DE', {
+    timeZone: 'Europe/Berlin', year: 'numeric', month: '2-digit', day: '2-digit',
+    hour: '2-digit', minute: '2-digit',
+  }) + ' Uhr' : build;
+}
+
+// Bei schlechter Verbindung auch dann zurückkehren, wenn das WebView einen
+// Abbruch erst spät bemerkt oder der Service Worker überhaupt nicht antwortet.
+async function bounded(work, ms) {
+  const controller = new AbortController();
+  let timer;
   try {
-    const r = await fetch('/api/version', { cache: 'no-store', credentials: 'same-origin' });
-    if (!r.ok) return null;
-    return (await r.json()).build || null;
+    return await Promise.race([
+      new Promise(resolve => {
+        timer = setTimeout(() => { controller.abort(); resolve(null); }, ms);
+      }),
+      work(controller.signal),
+    ]);
   } catch { return null; }
+  finally { clearTimeout(timer); }
+}
+
+let pendingVersion;
+export function fetchLatestBuild() {
+  pendingVersion ??= bounded(async signal => {
+    const r = await fetch('/api/version', { cache: 'no-store', credentials: 'same-origin', signal });
+    if (!r.ok) return null;
+    const { build } = await r.json();
+    return buildTime(build) ? build : null;
+  }, 8000).finally(() => { pendingVersion = undefined; });
+  return pendingVersion;
 }
 
 const ATTEMPT_KEY = 'dbz-update-attempt';
@@ -46,19 +76,21 @@ export async function applyUpdate(latest, manual = false) {
     if (manual) window.alert('Beende zuerst deine Aufnahme oder Tartil-Übung.');
     return false;
   }
+  if (!manual && (document.hidden || document.activeElement?.matches('input, textarea, [contenteditable=true]')
+      || document.querySelector('[aria-modal="true"], [data-dbz-fullscreen]'))) return false;
+  if (document.getElementById('dbz-updating')) return true;
   // Schutz vor Endlos-Schleifen: dieselbe Version höchstens einmal pro Sitzung erzwingen.
   try {
     if (!manual && latest && sessionStorage.getItem(ATTEMPT_KEY) === latest) return false;
     if (latest) sessionStorage.setItem(ATTEMPT_KEY, latest);
   } catch { /* egal */ }
   showUpdateScreen();
-  try {
+  await bounded(async signal => {
     const reg = await navigator.serviceWorker?.getRegistration?.();
-    if (reg) {
-      await Promise.race([reg.update(), new Promise((r) => setTimeout(r, 2500))]);
-      reg.waiting?.postMessage({ type: 'SKIP_WAITING' });
-    }
-  } catch { /* egal */ }
+    if (!reg || signal.aborted) return;
+    await reg.update();
+    if (!signal.aborted) reg.waiting?.postMessage({ type: 'SKIP_WAITING' });
+  }, 2500);
   setTimeout(() => window.location.reload(), 900);
   return true;
 }
@@ -68,12 +100,13 @@ export async function applyUpdate(latest, manual = false) {
 export function startUpdateWatcher(onAvailable) {
   if (BUILD === 'dev') return () => {};
   let checking = false;
+  let stopped = false;
   const check = async (mode) => {
     if (checking) return;
     checking = true;
     const latest = await fetchLatestBuild();
     checking = false;
-    if (!latest || latest === BUILD || latest === 'dev') return;
+    if (stopped || !latest || latest === BUILD) return;
     if (mode !== 'tick' && !document.hidden && await applyUpdate(latest)) return;
     onAvailable?.(latest);
   };
@@ -85,6 +118,7 @@ export function startUpdateWatcher(onAvailable) {
   navigator.serviceWorker?.addEventListener('controllerchange',updated);
   const t = setInterval(() => { if (document.visibilityState === 'visible') check('tick'); }, 10 * 60 * 1000);
   return () => {
+    stopped = true;
     document.removeEventListener('visibilitychange', onVis);
     window.removeEventListener('pageshow', onVis);
     navigator.serviceWorker?.removeEventListener('controllerchange',updated);

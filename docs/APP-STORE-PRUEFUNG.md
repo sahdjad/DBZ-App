@@ -6,16 +6,37 @@ Die iOS-App in `mobile/ios/App` lädt die Web-Oberfläche über HTTPS. Das Xcode
 
 ### Lokale Prüfung des iOS-Projekts
 
-Im Wurzelverzeichnis mit Python 3 ausführen. Für den zweiten Aufruf das auf dem Mac erzeugte App-Bundle angeben.
+Im Wurzelverzeichnis mit Python 3 ausführen. Für den letzten Aufruf das auf dem Mac erzeugte App-Bundle angeben.
 
 ```sh
 python3 scripts/check-ios-release.py
+python3 scripts/test-ios-release.py
 python3 scripts/check-ios-release.py --app /Pfad/zum/DBZ.xcarchive/Products/Applications/App.app
 ```
 
-Der erste Lauf prüft die Projektkonfiguration, darunter die Berechtigungstexte, HTTPS, die zugehörige Domain, die Bundle-ID, APNs und das Icon. Der zweite Lauf liest auch die gebaute Info.plist und sucht nach Datenschutzmanifesten im Paket. Ein lesbares Manifest belegt allein weder die inhaltliche Richtigkeit noch die Vollständigkeit der Angaben für alle SDKs.
+Der erste Lauf prüft die Projektkonfiguration, darunter die Berechtigungstexte, HTTPS, die zugehörige Domain, die Bundle-ID, APNs und das Icon. Der zweite Befehl überprüft mit vier Testfällen die Erkennung unvollständiger Pakete und abweichender Server. Der letzte Befehl liest das gebaute Paket, prüft die Serveradresse, vergleicht das eigene Manifest im Hauptverzeichnis mit dem Projekt und liest die Manifeste der enthaltenen SDKs. Ein lesbares Manifest belegt allein weder die inhaltliche Richtigkeit noch die Vollständigkeit der Angaben für alle SDKs.
+
+### Datenangaben für App Store Connect
+
+Stand 24. Dezember 2026. Die DBZ-App enthält ein eigenes `mobile/ios/App/App/PrivacyInfo.xcprivacy`. Der iOS-Build kontrolliert es vor dem Packen der IPA und erneut vor dem TestFlight-Export. Die Angaben beruhen auf Registrierung, Unterricht, Nachrichten, Nutzerverwaltung und den Datenschutzhinweisen der Weboberfläche. Vor der Abgabe muss der Betreiber den tatsächlichen Betrieb einschließlich Dienstleistern, Speicherfristen und Änderungen seit diesem Stand abgleichen.
+
+| Daten in der App | Kategorien im Manifest |
+| --- | --- |
+| Konto, Kontakt, Erziehungsberechtigte und Wohnanschrift | Name, EmailAddress, PhoneNumber, PhysicalAddress |
+| Kontokennung und optionales Apple-Geräte-Token für Push | UserID, DeviceID |
+| Schulzugehörigkeit mit religiösem Bezug und freiwillige Krankheitsangaben | SensitiveInfo, Health |
+| Schulnachrichten, Fotos, bewusste Audioabgaben, Dokumente und weitere Texte | EmailsOrTextMessages, PhotosorVideos, AudioData, OtherUserContent |
+| Letzte Nutzung, Übungsfortschritt und Aktivitäten | ProductInteraction |
+| Weitere Stammdaten, Anwesenheit, Leistungsdaten und Verwaltungsprotokolle | OtherDataTypes |
+
+Alle aufgeführten Datenarten sind für App-Funktionen mit Kontobezug deklariert. Es ist kein Werbetracking vorgesehen. Bei Tartil bleibt der lokal analysierte Mikrofonton auf dem Gerät. Auf dem Server gespeicherte Übungsergebnisse und ausdrücklich hochgeladene Aufnahmen sind gesondert berücksichtigt. Die Begründungsliste für eigene native APIs ist nach Durchsicht des aktuellen Swift-Codes leer. Die integrierten Bibliotheken und ihre Datenschutzberichte separat im signierten Archiv prüfen. Änderungen an der Verarbeitung erfordern einen erneuten Abgleich von Manifest, Prüfliste, Datenschutzerklärung und App Store Connect.
+
+Grundlagen von Apple sind die [App-Datenschutzangaben einschließlich Webviews](https://developer.apple.com/app-store/app-privacy-details/), [TN3184 zum Datenschutzmanifest](https://developer.apple.com/documentation/technotes/tn3184-adding-data-collection-details-to-your-privacy-manifest) und die [Liste der Datenarten](https://developer.apple.com/documentation/bundleresources/app-privacy-configuration/nsprivacycollecteddatatypes/nsprivacycollecteddatatype).
 
 ### Änderungen im Ablauf
+
+- Unter **Konto → App-Version** wird die Build-Zeit in der Zeitzone Europe/Berlin angezeigt. Die Suche endet bei Verbindungsproblemen nach acht Sekunden. Auch ein hängender Service Worker darf das Update nicht dauerhaft anhalten. Automatische Updates werden bei aktiven Eingabefeldern, geöffneten Dialogen, im Vollbild-Chat und bei Aufnahmen zurückgestellt.
+- Nach einer ausgefallenen iOS-Leiste übernimmt die Web-Leiste. Unter **Konto → App-Version → iOS-Leiste erneut versuchen** lässt sich die Verbindung zur iOS-Leiste in derselben Sitzung erneut testen. Diese Aktion erscheint ausschließlich nach einem Fehler. Der manuelle Kompatibilitätsmodus bleibt eine getrennte, auf diesem Gerät gespeicherte Auswahl.
 
 - Die allgemeine Zustimmung für den Schulbetrieb löst keine Kamera- oder Mikrofonabfrage aus. Den ersten Zugriff beim QR-Check-in und beim Starten einer Aufnahme prüfen. Auch nach einer Ablehnung müssen die anderen Bereiche erreichbar bleiben.
 - Jede Rolle kann Mitteilungen am Gerät ausschalten. Nach einem Neustart im Konto prüfen, ob diese Entscheidung erhalten bleibt. Auf einem zweiten Gerät denselben Account verwenden und den Status beider Geräte getrennt kontrollieren.
@@ -38,7 +59,7 @@ Der erste Test prüft Anmeldung und Navigation mit simulierter iOS-Schnittstelle
 - Auf einem älteren unterstützten iPhone, dem iPhone 11, dem betroffenen neueren iPhone und einem iPad jeweils iOS-Version, Build und Web-Version festhalten. Kaltstart und Wiederöffnung getrennt messen. Anmeldung und mehrmaliger Wechsel Start → Mehr → Qur’an müssen ohne blockierte Tasten funktionieren.
 - Verbindung beim Start unterbrechen und wiederherstellen. Die Sitzungsprüfung muss fortsetzbar sein. Bei Kontowechsel dürfen persönliche Lesezeichen und ungesendete Übungen des vorigen Kontos nicht erscheinen.
 - Mikrofon erlauben, verweigern und nachträglich freigeben. Bei aktiver Übung in den Hintergrund wechseln und zurückkehren. Laufende Übungen dürfen bei einem Web-Update nicht neu laden. Hörvergleich mit und ohne lokale Ausschnitte prüfen. Den Ablauf mit VoiceOver, großer Schrift und Dunkelmodus wiederholen.
-- Im signierten Archiv die zusammengeführten Datenschutzangaben einschließlich der eingebundenen SDKs und den Bericht zu APIs mit Begründungspflicht kontrollieren. Im App-Quellordner liegt kein eigenes `PrivacyInfo.xcprivacy`. Welche Deklarationen benötigt werden, muss am konkreten Archiv geklärt werden. Die App-Store-Angaben mit der tatsächlichen Verarbeitung abgleichen. Zwischen lokalem Tartil-Ton, Übungsstatistik, extern abgerufener Referenz-Ayah und bewusst hochgeladenen Hausaufgaben unterscheiden.
+- Im signierten Archiv die zusammengeführten Datenschutzangaben einschließlich der eingebundenen SDKs und den Bericht zu APIs mit Begründungspflicht kontrollieren. Das Manifest im App-Quellordner und die einzelnen SDK-Berichte mit dem konkreten Archiv abgleichen. Die App-Store-Angaben mit der tatsächlichen Verarbeitung abgleichen. Zwischen lokalem Tartil-Ton, Übungsstatistik, extern abgerufener Referenz-Ayah und bewusst hochgeladenen Hausaufgaben unterscheiden.
 - Supportadresse, Datenschutz-Link, Angaben zur geschlossenen Schulkommunikation und Zugang für die Prüfung verifizieren. Dieser Nachtrag ersetzt weder die Geräteprüfung noch die Freigabe durch Apple.
 
 ---

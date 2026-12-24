@@ -32,6 +32,28 @@ def info_checks(info, host):
     check(not info.get('NSAppTransportSecurity', {}).get('NSAllowsArbitraryLoads'), 'Keine globale HTTP-Ausnahme')
 
 
+def check_privacy(manifest):
+    check(manifest.get('NSPrivacyTracking') is False and not manifest.get('NSPrivacyTrackingDomains'),
+          'Kein Tracking im DBZ-Manifest deklariert')
+    expected = {
+        'Name', 'EmailAddress', 'PhoneNumber', 'PhysicalAddress', 'Health', 'SensitiveInfo',
+        'EmailsOrTextMessages', 'PhotosorVideos', 'AudioData', 'OtherUserContent',
+        'UserID', 'DeviceID', 'ProductInteraction', 'OtherDataTypes',
+    }
+    rows = manifest.get('NSPrivacyCollectedDataTypes')
+    check(isinstance(rows, list) and all(isinstance(row, dict) for row in rows)
+          and len(rows) == len(expected)
+          and {row.get('NSPrivacyCollectedDataType') for row in rows}
+          == {'NSPrivacyCollectedDataType' + name for name in expected},
+          'Datenarten entsprechen der geprüften DBZ-Liste, keine Dopplungen')
+    check(all(row.get('NSPrivacyCollectedDataTypeLinked') is True
+              and row.get('NSPrivacyCollectedDataTypeTracking') is False
+              and row.get('NSPrivacyCollectedDataTypePurposes') == ['NSPrivacyCollectedDataTypePurposeAppFunctionality']
+              for row in rows), 'Kontobezug und Zweck der Datenarten')
+    check(manifest.get('NSPrivacyAccessedAPITypes') == [],
+          'Keine eigenen APIs mit Begründungspflicht deklariert')
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--app', type=Path, help='Pfad zum gebauten iOS-App-Bundle')
@@ -53,12 +75,21 @@ def main():
     image = (icons / item['filename']).read_bytes()
     check(image.startswith(b'\x89PNG\r\n\x1a\n') and struct.unpack('>II', image[16:24]) == (1024, 1024)
           and image[25] == 2 and b'tRNS' not in image, 'App-Icon mit 1024 × 1024 Pixeln und ohne Alphakanal')
-    if not (SOURCE / 'PrivacyInfo.xcprivacy').exists():
-        print('OFFEN   Kein eigenes Datenschutzmanifest. Verwendete APIs und SDK-Berichte am Archiv prüfen.')
+    privacy = SOURCE / 'PrivacyInfo.xcprivacy'
+    check(privacy.is_file() and 'PrivacyInfo.xcprivacy in Resources' in project,
+          'Eigenes Manifest in den App-Ressourcen')
+    expected = plist(privacy)
+    check_privacy(expected)
     if args.app:
         info = plist(args.app / 'Info.plist')
         info_checks(info, host)
         check(info.get('CFBundleIdentifier') == cfg['appId'], 'Bundle-ID der gebauten App')
+        app_manifest = args.app / privacy.name
+        check(app_manifest.is_file() and plist(app_manifest) == expected,
+              'Eigenes Manifest im Hauptverzeichnis der gebauten App entspricht der Quelle')
+        installed = json.loads((args.app / 'capacitor.config.json').read_text())
+        check(installed.get('server') == cfg['server'] and installed.get('ios', {}).get('limitsNavigationsToAppBoundDomains') is True,
+              'Gebautes Paket verweist auf den freigegebenen HTTPS-Server')
         manifests = list(args.app.rglob('PrivacyInfo.xcprivacy'))
         for m in manifests:
             check(isinstance(plist(m), dict), 'Manifest lesbar in ' + str(m.relative_to(args.app)))
