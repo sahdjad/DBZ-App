@@ -199,9 +199,11 @@ test('Datensicherung: täglich einmal, vor Massenlöschung, Wiederherstellung ho
 });
 
 test('Sicherungen werden begrenzt: höchstens 30 tägliche und 20 anlassbezogene', async () => {
-  const { backupNow, listBackups, KEEP_DAILY, KEEP_EVENT } = await import('../backup.js');
+  const { backupNow, ensureDailyBackup, listBackups, KEEP_DAILY, KEEP_EVENT } = await import('../backup.js');
   const dir = path.join(TMP, 'backups');
-  const sample = fs.readFileSync(path.join(dir, fs.readdirSync(dir)[0]));
+  const latest = await ensureDailyBackup();
+  assert.equal(latest.ok, true);
+  const sample = fs.readFileSync(path.join(dir, latest.name));
   const day = (i) => new Date(Date.UTC(2025, 0, i)).toISOString().slice(0, 10);
   for (let i = 1; i <= 40; i++) fs.writeFileSync(path.join(dir, `daily-${day(i)}.json.gz`), sample);
   for (let i = 1; i <= 30; i++) fs.writeFileSync(path.join(dir, `event-${day(i)}T10-00-00-alt.json.gz`), sample);
@@ -209,7 +211,7 @@ test('Sicherungen werden begrenzt: höchstens 30 tägliche und 20 anlassbezogene
   const all = await listBackups();
   assert.equal(all.filter((b) => b.kind === 'daily').length, KEEP_DAILY);
   assert.equal(all.filter((b) => b.kind === 'event').length, KEEP_EVENT);
-  assert.ok(all.some((b) => b.name.startsWith(`daily-${new Date().toISOString().slice(0, 10)}`)), 'die neueste tägliche bleibt');
+  assert.ok(all.some((b) => b.name === latest.name), 'die neueste tägliche bleibt');
   assert.ok(all.some((b) => /-test\.json\.gz$/.test(b.name)), 'neue Sicherung bleibt, Name bereinigt');
   assert.equal(all.some((b) => b.name.includes('2025-01-01')), false, 'älteste entfernt');
 });

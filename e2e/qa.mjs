@@ -347,6 +347,31 @@ try {
     await go(p, 'passwort-neu');
     await see(p, /ungültig/i);
   });
+  await run('Mobile Navigation behält die aktive Seite bei Zurück, Vor und Neuladen', async () => {
+    const p = await pageFor('schueler', 390);
+    try {
+      const nav = p.locator('.dbz-tabbar');
+      const onTab = async (path) => {
+        await p.waitForURL(base + '/#/' + path);
+        await nav.locator('a[aria-current="page"][href$="/' + path + '"]').waitFor();
+        assert.equal(await nav.locator('a[aria-current="page"]').count(), 1);
+      };
+      await go(p, 'dashboard');
+      await see(p, /Anwesenheit/);
+      await nav.locator('a[href$="/mehr"]').click();
+      await onTab('mehr');
+      await p.goBack();
+      await onTab('dashboard');
+      await see(p, /Anwesenheit/);
+      await p.goForward();
+      await onTab('mehr');
+      await p.reload();
+      await onTab('mehr');
+      await nav.locator('a[href$="/dashboard"]').click();
+      await onTab('dashboard');
+      await see(p, /Anwesenheit/);
+    } finally { await p.context().close(); }
+  });
   await run('Mobiles Dashboard ohne horizontalen Überlauf', async () => {
     const p = await pageFor('schueler', 375);
     await go(p, 'dashboard');

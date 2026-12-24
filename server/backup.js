@@ -16,6 +16,7 @@ import path from 'node:path';
 import zlib from 'node:zlib';
 import { randomUUID } from 'node:crypto';
 import { promisify } from 'node:util';
+import { ROLES } from './rbac.js';
 import { db, inSandbox, useSupabase, isSupabaseDegraded } from './store.js';
 
 const gzip = promisify(zlib.gzip);
@@ -31,8 +32,21 @@ const NAME_RE = /^(daily|event)-[0-9A-Za-z-]{1,80}\.json\.gz$/;
 const remote = () => useSupabase && !isSupabaseDegraded();
 const headers = (extra = {}) => ({ apikey: SUPABASE_KEY, Authorization: `Bearer ${SUPABASE_KEY}`, ...extra });
 const localDir = () => path.join(db.dir, 'backups');
-const dayKey = (d = new Date()) => d.toLocaleDateString('sv-SE', { timeZone: 'Europe/Berlin' });
+export const backupDay = (d = new Date()) => d.toLocaleDateString('sv-SE', { timeZone: 'Europe/Berlin' });
 const slug = (t) => String(t || '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 30);
+
+// Dieselben Mindestanforderungen bei Prüfung und tatsächlicher Wiederherstellung.
+export function backupProblems(data) {
+  const issues = [];
+  if (!Array.isArray(data?.users) || !data.users.length) issues.push('Keine Nutzer enthalten');
+  else if (!data.users.some((u) => u?.role === ROLES.SUPER_ADMIN && u.status === 'active' && u.passwordHash))
+    issues.push('Kein aktives Administrator-Konto mit Passwort enthalten');
+  if (!Array.isArray(data?.organizations) || !data.organizations.length) issues.push('Keine Organisation enthalten');
+  for (const key of ['classes', 'sessions', 'attendance', 'assignments', 'submissions', 'threads']) {
+    if (!Array.isArray(data?.[key])) issues.push('Fehlende oder beschädigte Liste · ' + key);
+  }
+  return issues;
+}
 
 let bucketReady = false;
 async function ensureBucket() {
@@ -148,7 +162,7 @@ export function backupNow(kind = 'event', label = '') {
     if (!db.all('users').length) return Promise.resolve({ ok: false, skipped: 'leer' });
     snapshot = db.snapshotJSON();
     const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 23) + '-' + randomUUID().slice(0, 8);
-    name = kind === 'daily' ? `daily-${dayKey()}.json.gz` : `event-${stamp}${slug(label) ? `-${slug(label)}` : ''}.json.gz`;
+    name = kind === 'daily' ? `daily-${backupDay()}.json.gz` : `event-${stamp}${slug(label) ? `-${slug(label)}` : ''}.json.gz`;
   } catch (err) {
     return Promise.resolve({ ok: false, error: err.message });
   }
@@ -180,7 +194,7 @@ export async function ensureDailyBackup() {
 async function dailyBackup() {
   try {
     if (inSandbox()) return { ok: false, skipped: 'demo' };
-    const today = `daily-${dayKey()}.json.gz`;
+    const today = `daily-${backupDay()}.json.gz`;
     const existing = (await listBackups()).find((b) => b.name === today);
     const result = existing ? { ok: true, name: today, existed: true } : await backupNow('daily');
     if (result.ok && (!existing || lastChecked !== today)) {

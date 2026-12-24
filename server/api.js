@@ -51,7 +51,7 @@ import { getAyahAudio, AYAH_RECITERS } from './providers/ayahAudioProvider.js';
 import { legacyPage, surahStartPage } from './mushaf.js';
 import { getPublicKeyB64, pushConfigured, hasSubscription, hasDeviceSubscription, saveSubscription, removeSubscription, pushToUser, saveApnsToken, removeApnsToken, apnsEnabled } from './webpush.js';
 import { createLoginThrottle, createRateLimit } from './security.js';
-import { backupNow, listBackups, loadBackup } from './backup.js';
+import { backupNow, backupProblems, listBackups, loadBackup } from './backup.js';
 import { ASR_FILES, ensureAsrFile } from './asr.js';
 import { sendEmail, emailMode } from './providers/emailProvider.js';
 import { isDeliverableEmail, verifyUnsubscribeToken, setDigestForEmail } from './emailDigest.js';
@@ -8607,19 +8607,6 @@ function collectionCount(data, key) {
     return data.threads.reduce((n, t) => n + (Array.isArray(t?.messages) ? t.messages.length : 0), 0);
   }
   return Array.isArray(data[key]) ? data[key].length : 0;
-}
-
-// Dieselben Mindestanforderungen bei Prüfung und tatsächlicher Wiederherstellung.
-function backupProblems(data) {
-  const issues = [];
-  if (!Array.isArray(data?.users) || !data.users.length) issues.push('Keine Nutzer enthalten');
-  else if (!data.users.some((u) => u?.role === ROLES.SUPER_ADMIN && u.status === 'active' && u.passwordHash))
-    issues.push('Kein aktives Administrator-Konto mit Passwort enthalten');
-  if (!Array.isArray(data?.organizations) || !data.organizations.length) issues.push('Keine Organisation enthalten');
-  for (const key of ['classes', 'sessions', 'attendance', 'assignments', 'submissions', 'threads']) {
-    if (!Array.isArray(data?.[key])) issues.push('Fehlende oder beschädigte Liste · ' + key);
-  }
-  return issues;
 }
 
 router.post('/admin/backups/:name/verify', requireAuth, requireRole(ROLES.SUPER_ADMIN), async (req, res) => {

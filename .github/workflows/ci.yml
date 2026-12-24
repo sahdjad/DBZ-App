@@ -30,5 +30,7 @@ jobs:
         run: npm test
       - name: Build
         run: npm --prefix client run build
-      - name: Bekannte Sicherheitslücken (Server, ab Stufe „hoch")
-        run: npm audit --omit=dev --audit-level=high
+      - name: Bekannte Sicherheitslücken (Server und Werkzeuge, ab Stufe „hoch“)
+        run: npm audit --audit-level=high
+      - name: Bekannte Sicherheitslücken (Client und Werkzeuge, ab Stufe „hoch“)
+        run: npm --prefix client audit --audit-level=high

@@ -58,7 +58,9 @@ die automatischen Wiederholungen und die anschließende Rückkehr zu den Daten
 Zusätzlich simuliert der Lauf eine unterbrochene Sitzung, einen Link mit
 Antragsnummer vor der Anmeldung, eine hängende native Tab-Leiste, ausgeschaltete
 Mitteilungen und einen Rollenwechsel aus einer Apple-Mitteilung. Dabei wird
-kein Push an ein echtes Gerät gesendet.
+kein Push an ein echtes Gerät gesendet. Ein weiterer Test wechselt auf einem schmalen
+Bildschirm zwischen Start und Mehr. Er prüft die aktive Markierung der unteren
+Leiste auch nach Zurück, Vor und Neuladen.
 
 ### Ergänzende Prüfungen
 

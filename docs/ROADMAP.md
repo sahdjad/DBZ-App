@@ -26,7 +26,10 @@ Status: ⬜ offen · 🟨 in Arbeit · ✅ erledigt
 | ✅ | Abwesenheitsmeldung nur an die eigene Klasse | Fremde Klasse ergibt 403 |
 
 Tests: `server/test/hardening.test.js`, `server/test/backup-supabase.test.js`. Anleitung: `docs/SICHERUNG.md`.
-`pdfjs-dist` ist auf Version 6 aktualisiert (die einzige Meldung der Stufe „hoch"). Offen: `vite` (betrifft nur den Entwicklungsserver) und `react-router` (Stufe „mittel") verlangen einen Versionssprung mit Umbauten.
+Im Dezember 2026 wurden React Router auf 7.18.8 und Vite auf 6.4.6 aktualisiert.
+Die CI prüft beide Paketlisten einschließlich der Entwicklungswerkzeuge auf Meldungen ab Stufe „hoch“.
+Der verschlüsselte Export mit Anhängen lässt sich als eigener Prozess ausführen. Für den laufenden Betrieb
+bleiben Ziel, Passwortverwaltung, Löschfrist und Überwachung einzurichten.
 
 ## Stufe 2 – Stabilisierung (erledigt am 15.11.2026, zwei Punkte offen)
 

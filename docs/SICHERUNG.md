@@ -56,3 +56,37 @@ node scripts/archive.mjs extract /backup/dbz-tag /geschuetzt/dbz-test
 ```
 
 Der letzte Befehl erzeugt Klartextdateien im lokalen Datenbankformat. Bei Fehlern kann ein unvollständiges Verzeichnis zurückbleiben. Nur nach erfolgreicher Prüfung verwenden. Kein automatischer Import in Supabase oder R2. Zugriffsrechte, Löschfristen und Sicherungsintervalle gelten auch für diese Kopien.
+
+## Automatisches verschlüsseltes Tagesarchiv mit Anhängen
+
+Der Export läuft als eigener Prozess auf einem geschützten Rechner. Er ist standardmäßig ausgeschaltet. Die bestehende tägliche Datenbanksicherung des Servers läuft unabhängig weiter. Ein App-Update allein startet den Export nicht.
+
+### Einrichtung
+
+1. Einen dauerhaft verfügbaren Rechner mit Node.js 22 oder neuer und dem Projekt bereitstellen. Auf dem Mac kann der Prozess nur bei laufendem Rechner arbeiten. Für einen zuverlässigen täglichen Betrieb muss der Rechner auch nach einem Neustart verfügbar sein.
+2. Einen eigenen, nur für das Sicherungskonto zugänglichen Ordner auf einem getrennten Laufwerk einrichten. Für `DBZ_ARCHIVE_DIR` den absoluten Pfad eines vorhandenen Unterordners auf diesem Laufwerk verwenden. Der Ordner muss außerhalb des Projekts und getrennt vom lokalen Datenbestand liegen. Pro Installation ein eigenes Verzeichnis verwenden.
+3. `DBZ_ARCHIVE_PASSWORD` mit einem langen, zufälligen Passwort aus dem Passwortmanager belegen. Mindestens 20 Zeichen verwenden. Die Zugangsdaten getrennt vom Archiv aufbewahren. Alte Archive benötigen auch nach einem Passwortwechsel das jeweils frühere Passwort. Keine Geheimnisse im Repository, in Befehlsargumenten oder im Chat ablegen.
+4. Bei einer entfernten Quelle `SUPABASE_URL`, `SUPABASE_SERVICE_KEY` und bei Bedarf die abweichenden Bucket-Namen für Sicherungen und Uploads angeben. Bei R2 zusätzlich dessen Konfiguration gemäß `.env.example` setzen. Möglichst reine Leserechte verwenden. Der Supabase-Dienstschlüssel hat weitreichende Rechte und benötigt besonderen Schutz. Bei einer rein lokalen Quelle ohne Supabase und R2 stattdessen `DBZ_DATA_DIR` ausdrücklich auf den absoluten Pfad des Datenordners setzen.
+5. Die Werte für den Sicherungsprozess über die Umgebung bereitstellen. Eine externe Konfigurationsdatei nur für das Sicherungskonto lesbar machen. Die Beispielpfade vor dem Start anpassen.
+
+Einmalig testen und das Datum durch den tatsächlichen Berliner Sicherungstag ersetzen.
+
+```sh
+node --env-file=/geschuetzt/archiv.env scripts/archive.mjs daily
+node --env-file=/geschuetzt/archiv.env scripts/archive.mjs verify /backup/dbz/dbz-2026-12-23
+```
+
+Danach den Dauerlauf über die Prozessverwaltung des Rechners starten. Einen Neustart nach Ausfall und eine Meldung bei fehlendem Tagesarchiv einrichten. Alternativ kann ein vorhandener Zeitplaner den Befehl `daily` ausführen. Ein Durchlauf mit Fehler liefert bei `daily` den Exitcode 1.
+
+```sh
+node --env-file=/geschuetzt/archiv.env scripts/archive.mjs watch
+```
+
+### Betrieb und Fehler
+
+- Der Dauerlauf prüft sofort und nach jedem Durchlauf im Abstand von einer Stunde. Nach Erfolg pausiert der Export bis zum nächsten Berliner Kalendertag. Wird der Tagesstand erst später angelegt oder ist ein Speicher vorübergehend nicht erreichbar, versucht er es am selben Tag erneut. Vollständig verpasste Tage bei Bedarf mit `pack` nachholen.
+- Der Prozess liest den Tagesstand aus dem bestehenden Sicherungsordner. Die Prüfung umfasst das aktive Administratorkonto mit Passwort, Organisation und Hauptlisten. Anschließend lädt er die im Tagesstand referenzierten aktiven Anhänge nacheinander. Im Fernbetrieb liest er zuerst aus R2 und dann aus Supabase. Der lokale Upload-Cache bleibt unberührt.
+- Die Dateien werden zum Zeitpunkt des Exports geladen. Eine zwischenzeitlich entfernte Datei kann den Export verhindern. Fehlende Anhänge und abweichende gespeicherte Größen führen zum Abbruch. Eine Größenprüfung allein kann eine gleich große Änderung an der Quelle nicht erkennen.
+- Erst nach vollständiger Entschlüsselungsprüfung wird das fertige Verzeichnis als `dbz-JJJJ-MM-TT` sichtbar. Ein vorhandenes Archiv wird geprüft und bleibt bei Fehlern unverändert. Bei einem Stromausfall können unfertige, versteckte Arbeitsordner zurückbleiben. Diese erst nach Prüfung bei gestopptem Prozess bereinigen.
+- Für jedes Tagesarchiv fällt der gesamte Speicherplatz einschließlich der Anhänge erneut an. Kosten und Übertragungsvolumen vorab prüfen. Die Aufbewahrungsregeln der Datenbanksicherungen greifen hier nicht. Der Export löscht keine älteren Archive. Vor dem Echtbetrieb eine eigene Löschfrist sowie die Kontrolle von freiem Speicher und ausbleibenden Sicherungen festlegen.
+- Regelmäßig eine Kopie mit `extract` in einen geschützten, neuen Ordner entpacken. Eine isolierte App ohne Produktivzugang damit starten, Anmeldung und Dateien prüfen und den Klartext anschließend sicher entfernen. Ein Rückspielen in den laufenden Betrieb erfolgt ausschließlich separat.

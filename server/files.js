@@ -108,9 +108,9 @@ export async function discardFile(filename) {
  * Zuerst lokaler Cache, dann Supabase. Von Supabase geladene Dateien werden
  * lokal zwischengespeichert, damit der nächste Zugriff schnell ist.
  */
-export async function readFile(filename, { cacheLocally = true } = {}) {
+export async function readFile(filename, { cacheLocally = true, readLocal = true } = {}) {
   const local = path.join(UPLOAD_DIR, filename);
-  if (fs.existsSync(local)) {
+  if (readLocal && fs.existsSync(local)) {
     try {
       return fs.readFileSync(local);
     } catch {
