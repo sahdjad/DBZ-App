@@ -44,7 +44,7 @@ export default function Korrektur() {
 
 // Bewertungsformular: Ergebnis zuerst (zwei große Knöpfe), Note und
 // Rückmeldung darunter, Einzelwerte nur bei Bedarf aufgeklappt.
-const EMPTY_FORM = { outcome: 'passed', gradeLabel: '', feedbackText: '', tajwid: '', pronunciation: '', fluency: '', memorization: '', errorCount: '' };
+const EMPTY_FORM = { outcome: 'passed', gradeLabel: '', feedbackText: '', shareWithParents: false, tajwid: '', pronunciation: '', fluency: '', memorization: '', errorCount: '' };
 const SCORES = [['tajwid', 'Tajwid'], ['pronunciation', 'Aussprache'], ['fluency', 'Flüssigkeit'], ['memorization', 'Hifz'], ['errorCount', 'Fehler']];
 
 function ReviewForm({ sub, onSaved, saveLabel = 'Feedback freigeben' }) {
@@ -76,6 +76,14 @@ function ReviewForm({ sub, onSaved, saveLabel = 'Feedback freigeben' }) {
       <label className="block">
         <span className="text-footnote font-medium text-sage">Rückmeldung an den Schüler</span>
         <textarea className="input mt-1" rows={3} value={form.feedbackText} onChange={set('feedbackText')} placeholder="z. B. Schön gelesen, achte auf die Madd-Längen" />
+      </label>
+      <label className="flex min-h-11 items-center gap-3 cursor-pointer">
+        <input type="checkbox" className="h-5 w-5 shrink-0 accent-mint"
+          checked={form.shareWithParents} onChange={event => setForm({ ...form, shareWithParents: event.target.checked })} />
+        <span className="min-w-0">
+          <span className="block text-subhead font-medium text-ivory">Kommentar mit Eltern teilen</span>
+          <span className="block text-footnote text-sage-muted">Verknüpfte Eltern sehen Status und Note. Den Text sehen sie nur mit Freigabe.</span>
+        </span>
       </label>
       <label className="block">
         <span className="text-footnote font-medium text-sage">Note (optional)</span>
@@ -347,6 +355,7 @@ function Detail({ sub, pos, total, onPrev, onNext, onBack, onSaved, hasNext }) {
             <div className="font-semibold text-ivory">Bisherige Bewertung{r.gradeLabel ? `: ${r.gradeLabel}` : ''}</div>
             {SCORES.map(([key, label]) => r[key] != null && <div key={key}>{label}: {r[key]}</div>)}
             {r.feedbackText && <p className="whitespace-pre-line" data-noi18n>{r.feedbackText}</p>}
+            {r.shareWithParents && <p>Kommentar für Eltern freigegeben</p>}
           </div>
         )}
         <div className="border-t border-line/60 pt-4">

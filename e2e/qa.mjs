@@ -282,7 +282,10 @@ try {
     await t.locator('form textarea').first().fill('Aufgabenbeschreibung');
     await save(t, '/assignments', () => click(t, 'Erstellen'));
     for (const p of [s, e]) { await go(p, 'aufgaben'); await see(p, /QA Aufgabe/); }
-    await e.getByText(/QA Aufgabe/).first().click();
+    const task = e.locator('main button[aria-expanded]').filter({ hasText: 'QA Aufgabe' }).first();
+    await task.click();
+    assert.equal(await task.getAttribute('aria-expanded'), 'true');
+    await e.getByRole('link', { name: 'Profil', exact: true }).click();
     await e.waitForURL(/profil\/user_yusuf/);
     await see(e, /Anwesenheit/);
   });
@@ -805,6 +808,68 @@ try {
       await teacher.context().close();
     }
   });
+  await run('Familie öffnet die freigegebene Korrektur des ausgewählten Kindes', async () => {
+    const parent = await pageFor('eltern', 320);
+    const teacher = await pageFor('lehrer', 390);
+    const student = await pageFor('amina', 390);
+    try {
+      // Der Test der Apple-Mitteilung hat für dieses verknüpfte Konto
+      // zuletzt die Lehrerrolle gewählt. Die Abgabe braucht die Schülerrolle.
+      if ((await get(student, 'auth/me')).user.id !== 'user_amina') {
+        const change = await student.request.post(base + '/api/me/switch/user_amina');
+        assert.ok(change.ok());
+      }
+      assert.equal((await get(student, 'auth/me')).user.id, 'user_amina');
+      assert.equal((await get(teacher, 'auth/me')).user.id, 'user_lehrer');
+      const title = 'Wiederholung für Geschwister';
+      const comment = 'Amina, die letzte Ayah bitte langsam wiederholen.';
+      const create = await teacher.request.post(base + '/api/assignments', { data: {
+        classId: 'class_3', type: 'text', title,
+        targetStudentIds: ['user_yusuf', 'user_amina'], dueAt: new Date(Date.now() + 3600000).toISOString(),
+      } });
+      assert.ok(create.ok());
+      const { assignment } = await create.json();
+      const submit = await student.request.post(base + '/api/assignments/' + assignment.id + '/submit',
+        { data: { text: 'Erste Übung' } });
+      assert.ok(submit.ok(), 'Schülerabgabe ' + submit.status());
+      await go(teacher, 'korrektur');
+      await teacher.getByRole('button').filter({ hasText: title }).first().click();
+      await tab(teacher, 'Überarbeiten');
+      await teacher.locator('textarea:visible').first().fill(comment);
+      const share = teacher.getByRole('checkbox', { name: /Kommentar mit Eltern teilen/ });
+      assert.equal(await share.isChecked(), false);
+      await share.check();
+      await save(teacher, '/review', () => click(teacher, /^Speichern/));
+
+      const choose = name => parent.getByRole('group', { name: 'Kind anzeigen' }).getByRole('button', { name, exact: true });
+      const taskRows = parent.locator('main button[aria-expanded]').filter({ hasText: title });
+      await go(parent, 'dashboard');
+      await choose('Amina').click();
+      await parent.getByRole('link', { name: /Fällige Aufgaben/ }).first().click();
+      await taskRows.first().waitFor();
+      assert.equal(await taskRows.count(), 1);
+      assert.equal(await choose('Amina').getAttribute('aria-pressed'), 'true');
+      assert.equal(await parent.getByRole('tab', {name: /Fällig/}).getAttribute('aria-selected'), 'true');
+      await parent.goBack();
+      await choose('Amina').waitFor();
+      assert.equal(await choose('Amina').getAttribute('aria-pressed'), 'true');
+      await go(parent, 'benachrichtigungen');
+      await parent.getByText(/Amina · Wiederholung für Geschwister/).first().click();
+      await see(parent, comment);
+      await parent.reload();
+      await see(parent, comment);
+      assert.ok(await parent.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+      await choose('Yusuf').click();
+      await taskRows.filter({hasText: 'Yusuf'}).waitFor();
+      assert.equal(await parent.getByText(comment).count(), 0);
+      await choose('Alle').click();
+      await taskRows.nth(1).waitFor();
+      assert.equal(await taskRows.count(), 2);
+    } finally {
+      await Promise.all([parent, teacher, student].map(p => p.context().close()));
+    }
+  });
+
   await run('Keine unerwarteten Browserfehler', () => assert.deepEqual(errors, []));
   console.log(`${results.filter(Boolean).length}/${results.length} Abläufe bestanden`);
 } finally {

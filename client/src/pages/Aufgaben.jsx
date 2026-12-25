@@ -1,5 +1,7 @@
-import { useEffect, useMemo, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
+import FamilyChildren, { familyTasks } from '../components/FamilyChildren.jsx';
+import { notifyBadgeRefresh } from '../lib/notify.js';
 import { BookOpen, Plus, Trash2, ListChecks, ArchiveRestore, Lightbulb, Check, X, SlidersHorizontal, Pencil, ChevronDown, Archive } from 'lucide-react';
 import LoadError from '../components/LoadError.jsx';
 import AppLayout from '../components/AppLayout.jsx';
@@ -7,7 +9,7 @@ import { api, peek } from '../lib/api.js';
 import { Card, CardHeader, Button, Badge, StatusBadge, Spinner, useToast, useSelection, useLongPress, SelectCheck, SelectionBar, ChoiceDialog, Segmented } from '../components/ui.jsx';
 import { useAuth } from '../lib/AuthContext.jsx';
 import { DuePresets, toLocalInput, AssignmentEditForm } from '../components/AssignmentEditForm.jsx';
-import { groupByWeek, weekInfo } from '../lib/weeks.js';
+import { groupByWeek, mondayKey, weekInfo } from '../lib/weeks.js';
 import { homeworkTone, TONE } from '../lib/homeworkProgress.js';
 
 const fmt = (iso) => (iso ? new Date(iso).toLocaleString('de-DE', { dateStyle: 'medium', timeStyle: 'short' }) : 'offen');
@@ -19,7 +21,7 @@ export default function Aufgaben() {
   const isManager = MANAGER.includes(user.role);
   return (
     <AppLayout title="Aufgaben" wide>
-      {isManager ? <ManagerView /> : (
+      {isManager ? <ManagerView /> : user.role === 'eltern' ? <FamilyView /> : (
         <div className="space-y-4">
           {user.role === 'klassensprecher' && <ProposalForm user={user} />}
           <StudentView />
@@ -28,6 +30,122 @@ export default function Aufgaben() {
     </AppLayout>
   );
 }
+
+// Familienaufgaben sind schreibgeschützt. Erst Kind UND Aufgabe bezeichnen
+// eine Korrektur eindeutig, auch wenn Geschwister dieselbe Klasse besuchen.
+function FamilyView() {
+  const [params] = useSearchParams();
+  const navigate = useNavigate();
+  const childId = params.get('kind') || '';
+  const taskId = params.get('aufgabe') || '';
+  const filter = ['offen', 'faellig'].includes(params.get('filter')) ? params.get('filter') : 'alle';
+  const [data, setData] = useState(null);
+  const [error, setError] = useState(null);
+  const [attempt, setAttempt] = useState(0);
+  const refresh = () => setAttempt(n => n + 1);
+  useEffect(() => {
+    let active = true;
+    const visible = () => { if (!document.hidden) refresh(); };
+    // Kein Vorbefüllen aus dem Übersichtscache mit bereits widerrufenen Kommentaren.
+    api.get('/assignments').then(result => {
+      if (active) { setData(result); setError(null); }
+    }).catch(err => { if (active) setError(err); });
+    document.addEventListener('visibilitychange', visible);
+    window.addEventListener('online', visible);
+    return () => {
+      active = false;
+      document.removeEventListener('visibilitychange', visible);
+      window.removeEventListener('online', visible);
+    };
+  }, [attempt]);
+
+  const students = data?.children || [];
+  const selected = students.find(c => c.id === childId);
+  const list = (data?.assignments || []).filter(a => !childId || a.childId === childId);
+  const open = list.filter(a => a.open);
+  const due = open.filter(a => a.dueSoon);
+  const visible = filter === 'faellig' ? due : filter === 'offen' ? open : list;
+  const detail = visible.find(a => a.id === taskId && a.childId === childId);
+  const detailPath = detail && familyTasks(childId, taskId);
+  const expanded = useRef(null);
+  useEffect(() => {
+    if (!detailPath || !expanded.current) return;
+    expanded.current.scrollIntoView({ block: 'nearest', behavior: 'instant' });
+    api.post('/notifications/read-route', { route: detailPath })
+      .then(({ marked }) => { if (marked) notifyBadgeRefresh(); }).catch(() => {});
+  }, [detailPath]);
+
+  if (error) return <LoadError error={error} retry={refresh} />;
+  if (!data) return <Spinner />;
+  const setFilter = (id, value) => navigate(familyTasks(id, null, value), { replace: true });
+  const invalidChild = childId && !selected;
+  const thisWeek = mondayKey(new Date());
+  const grouped = groupByWeek(visible, a => a.dueAt);
+  const weeks = [
+    ...grouped.filter(w => !w.key || w.key >= thisWeek),
+    ...grouped.filter(w => w.key && w.key < thisWeek).reverse(),
+  ];
+  return (
+    <div>
+      <FamilyChildren students={students} selected={childId} onSelect={id => setFilter(id, filter)} />
+      {invalidChild || (taskId && !detail) ? (
+        <Card className="p-4">
+          <p role="status">Diese Aufgabe oder Verknüpfung ist nicht mehr verfügbar.</p>
+          <Button className="mt-3" onClick={() => setFilter('', 'alle')}>Alle Aufgaben</Button>
+        </Card>
+      ) : (
+        <>
+          <Segmented className="w-full mb-4 [&_button]:min-h-11 [&_button]:px-1 [&_.font-mono]:text-sage-muted" value={filter}
+            options={[['alle', 'Alle', list.length], ['offen', 'Offen', open.length], ['faellig', 'Fällig', due.length]]}
+            onChange={value => setFilter(childId, value)} />
+          {filter === 'faellig' && <p className="mb-3 text-footnote text-sage-muted">Heute und morgen fällig</p>}
+          {weeks.length === 0 && <p role="status" className="py-5 text-sage-muted">
+            {filter === 'faellig' ? 'Heute und morgen ist nichts fällig.' : filter === 'offen' ? 'Keine offenen Aufgaben.' : 'Aktuell sind keine Aufgaben zugewiesen.'}
+          </p>}
+          {weeks.map(w => (
+            <section key={w.key || 'none'} className="mb-6">
+              <WeekTitle info={w.key ? weekInfo(w.key) : null} count={w.items.length} />
+              <div className="bg-card border border-line/70 rounded-2xl overflow-hidden divide-y divide-line/70">
+                {w.items.map(a => {
+                  const isOpen = detail === a;
+                  const to = familyTasks(a.childId, a.id, filter);
+                  return (
+                    <div key={a.childId + ':' + a.id} ref={isOpen ? expanded : undefined}
+                      className="scroll-mt-24 scroll-mb-28">
+                      <button type="button" aria-expanded={isOpen} className="w-full text-left px-4 py-3 active:bg-hover"
+                        onClick={() => isOpen ? setFilter(childId, filter) : navigate(to, { replace: Boolean(taskId) })}>
+                        <span className="flex items-center justify-between gap-2 flex-wrap">
+                          <span data-noi18n className="min-w-0 text-subhead font-semibold text-ivory [overflow-wrap:anywhere]">{a.childName}</span>
+                          <StatusBadge status={a.studentStatus} />
+                        </span>
+                        <span data-noi18n className="block text-body text-ivory mt-1 [overflow-wrap:anywhere]">{a.title}</span>
+                        <span className="mt-1 flex gap-2 justify-between items-center text-footnote text-sage-muted">
+                          <span>{a.dueAt ? fmt(a.dueAt) : 'Ohne Frist'}{a.subjectName && <span data-noi18n> · {a.subjectName}</span>}</span>
+                          <ChevronDown aria-hidden="true" size={17} className={isOpen ? 'shrink-0 rotate-180' : 'shrink-0'} />
+                        </span>
+                        {a.feedbackText && !isOpen && <span className="mt-1 block text-footnote font-medium text-mint-light dark:text-mint">Feedback der Lehrkraft</span>}
+                      </button>
+                      {isOpen && (
+                        <div className="px-4 pt-3 pb-1 bg-subtle/60 text-subhead [overflow-wrap:anywhere]">
+                          {a.gradeLabel && <p className="font-semibold" data-noi18n>{a.gradeLabel}</p>}
+                          {a.feedbackText && <p className="whitespace-pre-line text-sage mt-1" data-noi18n>{a.feedbackText}</p>}
+                          {!a.feedbackText && a.studentStatus === 'revision_required' &&
+                            <p>Die genaue Rückmeldung steht im Schülerkonto.</p>}
+                          <Link to={`/profil/${a.childId}`} className="min-h-11 flex items-center font-medium text-mint-light dark:text-mint">Profil</Link>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            </section>
+          ))}
+        </>
+      )}
+    </div>
+  );
+}
+
 
 // Schüler: oben nur, was noch zu tun ist (nach Woche), darunter vergangene
 // Wochen zusammengeklappt – eine Zeile pro Kalenderwoche.
@@ -598,8 +716,8 @@ function ManagerView() {
           onChoose={(key) => runBulk(confirm.ids, key)}
           options={[
             ...(confirm.onlyDelete ? [] : [{
-              key: 'archive', label: 'Nur ausblenden (archivieren)',
-              description: 'Für mehr Übersicht: verschwindet aus deiner Liste und der Korrektur. Abgaben, Bewertungen und Statistiken bleiben erhalten. Jederzeit wiederherstellbar.',
+              key: 'archive', label: 'Aufgabe archivieren',
+              description: 'Entfernt die Aufgabe auch für Schüler und Eltern aus den Listen und Kalendern. Abgaben und Bewertungen bleiben gespeichert. Wiederherstellung möglich.',
             }]),
             {
               key: 'delete', variant: 'danger', label: 'Endgültig löschen',

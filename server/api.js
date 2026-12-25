@@ -2153,10 +2153,10 @@ router.get('/me/attendance', requireAuth, (req, res) => {
 
 // Zusammengeführtes Schüler-/Kind-Profil (Lehrer für Klassenschüler, Eltern für
 // eigene Kinder, Schüler für sich selbst). Sichtbarkeit serverseitig erzwungen.
-function studentAssignments(studentId, classIds) {
+function studentAssignments(studentId, classIds, activeOnly = false) {
   return db
     .all('assignments')
-    .filter((a) => (!classIds || classIds.includes(a.classId)) && targetsFor(a).includes(studentId))
+    .filter((a) => (!activeOnly || !a.archived) && (!classIds || classIds.includes(a.classId)) && targetsFor(a).includes(studentId))
     .map((a) => {
       const sub = db.all('submissions').find((s) => s.assignmentId === a.id && s.studentId === studentId);
       const review = sub && sub.status !== 'submitted' ? db.all('reviews').find((r) => r.submissionId === sub.id) : null;
@@ -2210,7 +2210,7 @@ router.get('/students/:id/profile', requireAuth, (req, res) => {
     },
     showFamilyCode: isAdmin(req.user) || (req.user.role === ROLES.KLASSENLEHRER && classes.some(id => !isExtraClass(id))),
     attendance: attendanceStats(student.id, null, { withRecords: true, classIds, includeExtra: scoped && classes.every(isExtraClass) }),
-    assignments: studentAssignments(student.id, classIds),
+    assignments: studentAssignments(student.id, classIds, true),
     behavior,
     viewerRole: req.user.role,
   });
@@ -2548,7 +2548,7 @@ router.get('/calendar', requireAuth, (req, res) => {
 
   // Hausaufgaben-Fristen
   const add = (a, due, who) => {
-    if (!due) return;
+    if (a.archived || !due) return;
     const d = new Date(due);
     if (d < fromD || d > toD) return;
     events.push({
@@ -2794,7 +2794,7 @@ function buildCalendarIcs(user) {
   }
   // Hausaufgaben-Fristen (Ganztagestermin, Uhrzeit im Titel)
   const addDue = (a, due, who) => {
-    if (!due) return;
+    if (a.archived || !due) return;
     const d = new Date(due);
     if (d < fromD || d > toD) return;
     const t = d.toLocaleTimeString('de-DE', { timeZone: 'Europe/Berlin', hour: '2-digit', minute: '2-digit' });
@@ -3411,21 +3411,34 @@ router.patch('/classes/:id/homework-rules', requireAuth, requireRole(CLASS_MANAG
 
 router.get('/assignments', requireAuth, (req, res) => {
   if (STUDENT_ROLES.includes(req.user.role)) {
-    const list = thisYearFor(req.user, db.all('assignments').filter((a) => assignedTo(a, req.user)), (a) => a.dueAt || a.createdAt)
+    const list = thisYearFor(req.user, db.all('assignments').filter((a) => !a.archived && assignedTo(a, req.user)), (a) => effectiveDue(a, req.user.id) || a.createdAt)
       .map((a) => decorateForStudent(a, req.user.id));
     return res.json({ assignments: list.sort(byDueThenNew) });
   }
   if (req.user.role === ROLES.ELTERN) {
-    const list = (req.user.childIds || []).flatMap((childId) => {
-      const child = findUserById(childId);
-      if (!child) return [];
-      const assigned = db.all('assignments').filter((a) => assignedTo(a, child));
-      return thisYearFor(req.user, assigned, (a) => a.dueAt || a.createdAt).map((a) => {
-        const { id, title, subjectName, dueAt, studentStatus } = decorateForStudent(a, childId);
-        return { id, title, subjectName, dueAt, studentStatus, childId, childName: child.name, readOnly: true };
+    const children = [...new Set(req.user.childIds || [])].map(findUserById)
+      .filter(c => STUDENT_ROLES.includes(c?.role));
+    const today = schoolDate.format(new Date());
+    const tomorrow = new Date(Date.parse(today) + 86400000).toISOString().slice(0, 10);
+    const list = children.flatMap(child => {
+      // Dieselbe Frist und derselbe Status wie in der Familienwoche.
+      // Für Eltern keine Abgabetexte, Dateien, Einzelwerte oder privaten Kommentare laden.
+      const work = currentWork(req.user, child);
+      const subs = new Map(db.all('submissions').filter(s => s.studentId === child.id)
+        .map(s => [s.assignmentId, s]));
+      return work.map(({ id, title, subjectId, dueAt, studentStatus, open, day }) => {
+        const sub = subs.get(id);
+        const review = sub && sub.status !== 'submitted' ? db.all('reviews').find(r => r.submissionId === sub.id) : null;
+        return {
+          id, title, subjectName: findSubject(subjectId)?.name || null, dueAt, studentStatus,
+          childId: child.id, childName: child.name, readOnly: true,
+          open, dueSoon: open && (day === today || day === tomorrow),
+          gradeLabel: review?.gradeLabel || null,
+          feedbackText: review?.shareWithParents === true ? review.feedbackText : '',
+        };
       });
     });
-    return res.json({ assignments: list.sort(byDueThenNew) });
+    return res.json({ children: children.map(({ id, name }) => ({ id, name })), assignments: list.sort(byDueThenNew) });
   }
   if (isClassManager(req.user)) {
     const showArchived = req.query.archived === '1';
@@ -3499,6 +3512,7 @@ router.get('/assignments/:id', requireAuth, (req, res) => {
   if (!a) return res.status(404).json({ error: 'Aufgabe nicht gefunden' });
   if (STUDENT_ROLES.includes(req.user.role)) {
     if (!targetsFor(a).includes(req.user.id)) return res.status(403).json({ error: 'Kein Zugriff' });
+    if (a.archived) return res.status(404).json({ error: 'Diese Aufgabe wurde archiviert.' });
     const sub = db.all('submissions').find((s) => s.assignmentId === a.id && s.studentId === req.user.id);
     const review = sub && sub.status !== 'submitted' ? db.all('reviews').find((r) => r.submissionId === sub.id) : null;
     return res.json({ assignment: decorateForStudent(a, req.user.id), submission: sub || null, review });
@@ -3513,6 +3527,7 @@ router.post('/assignments/:id/extend', requireAuth, (req, res) => {
   if (!a) return res.status(404).json({ error: 'Aufgabe nicht gefunden' });
   if (!canManageClass(req.user, a.classId)) return res.status(403).json({ error: 'Kein Zugriff' });
   const { studentId, newDueAt, reason } = req.body || {};
+  if (a.archived) return res.status(409).json({ error: 'Diese Aufgabe wurde archiviert.' });
   if (!targetsFor(a).includes(studentId)) return res.status(400).json({ error: 'Schüler ist kein Ziel der Aufgabe' });
   if (!newDueAt) return res.status(400).json({ error: 'Neue Frist erforderlich' });
   const ext = {
@@ -3527,7 +3542,7 @@ router.post('/assignments/:id/extend', requireAuth, (req, res) => {
   db.insert('extensions', ext);
   audit(req.user.id, 'assignment.extend', 'assignment', a.id, null, { studentId, newDueAt });
   notify(studentId, {
-    type: 'extension_granted',
+    type: 'extension_granted', refId: a.id,
     level: 'info',
     title: 'Fristverlängerung',
     body: `Für "${a.title}" wurde deine Frist verlängert.`,
@@ -3546,6 +3561,7 @@ router.post(
     const a = byId('assignments', req.params.id);
     if (!a) return res.status(404).json({ error: 'Aufgabe nicht gefunden' });
     if (!targetsFor(a).includes(req.user.id)) return res.status(403).json({ error: 'Kein Zugriff' });
+    if (a.archived) return res.status(409).json({ error: 'Diese Aufgabe wurde archiviert.' });
 
     const due = effectiveDue(a, req.user.id);
     let sub = db.all('submissions').find((s) => s.assignmentId === a.id && s.studentId === req.user.id);
@@ -3613,6 +3629,7 @@ router.post(
       if (text) sub.textDay = today;
       sub.text = text || sub.text;
       sub.files = [...sub.files, ...files];
+      clearFamilyReviewNotes(sub);
       sub.status = 'submitted';
       sub.revision = (sub.revision ?? 0) + 1;
       delete sub.reviewedAt;
@@ -3801,10 +3818,22 @@ router.post('/review-queue/hide', requireAuth, requireRole(CLASS_MANAGERS), (req
 });
 
 // Abgabe bewerten / Feedback (Verwalter, auditiert, bewusste Freigabe).
+// Nur die aktuelle Korrektur ist für die Eltern relevant, immer je Kind
+// und Aufgabe. Ein Geschwisterkind kann dieselbe Aufgabe erhalten haben.
+function clearFamilyReviewNotes(sub) {
+  const notes = db.all('notifications');
+  for (let i = notes.length - 1; i >= 0; i--) {
+    const n = notes[i];
+    if (n.type === 'family_review' && n.refId === sub.assignmentId && n.groupId === sub.studentId) notes.splice(i, 1);
+  }
+}
+
 router.post('/submissions/:id/review', requireAuth, (req, res) => {
   const sub = byId('submissions', req.params.id);
   if (!sub) return res.status(404).json({ error: 'Abgabe nicht gefunden' });
   if (!canManageClass(req.user, sub.classId)) return res.status(403).json({ error: 'Kein Zugriff' });
+  const task = byId('assignments', sub.assignmentId);
+  if (!task || task.archived) return res.status(409).json({ error: 'Diese Aufgabe ist nicht mehr aktiv.' });
   if ((req.body?.revision ?? 0) !== (sub.revision ?? 0))
     return res.status(409).json({ error: 'Abgabe oder Bewertung wurde geändert. Bitte die neue Fassung prüfen.' });
   let review = db.all('reviews').find((r) => r.submissionId === sub.id);
@@ -3828,6 +3857,9 @@ router.post('/submissions/:id/review', requireAuth, (req, res) => {
     teacherId: req.user.id,
     gradeLabel: gradeLabel || null,
     feedbackText: feedbackText || '',
+    // Niemals aus einer früheren Bewertung oder aus Zeichenketten übernehmen.
+    shareWithParents: req.body?.shareWithParents === true && typeof req.body.feedbackText === 'string'
+      && Boolean(req.body.feedbackText.trim()),
     tajwid: num(tajwid),
     pronunciation: num(pronunciation),
     fluency: num(fluency),
@@ -3846,13 +3878,27 @@ router.post('/submissions/:id/review', requireAuth, (req, res) => {
   sub.reviewedAt = new Date().toISOString(); // ab hier zählt die Aufbewahrungsfrist für Aufnahmen
   db.commit();
   audit(req.user.id, 'submission.review', 'submission', sub.id, null, { outcome: sub.status });
-  notify(sub.studentId, {
-    type: 'review_released',
+  clearFamilyReviewNotes(sub);
+  const pupil = findUserById(sub.studentId);
+  const parents = assignedTo(task, pupil) ? db.all('users').filter(u =>
+    u.role === ROLES.ELTERN && activeAccount(u) && u.childIds?.includes(sub.studentId)) : [];
+  const query = new URLSearchParams({ kind: sub.studentId, aufgabe: task.id });
+  notifyBatch([{
+    userId: sub.studentId, type: 'review_released',
     level: passed ? 'info' : 'warning',
     title: passed ? 'Deine Abgabe wurde bewertet' : 'Überarbeitung angefordert',
     body: passed ? 'Es gibt neues Feedback zu deiner Abgabe.' : 'Bitte überarbeite deine Abgabe.',
-    deepLink: '/aufgaben',
-  });
+    deepLink: `/aufgaben/${task.id}`, refId: task.id,
+  }, ...parents.map(parent => ({
+    userId: parent.id, type: 'family_review', refId: task.id, groupId: sub.studentId,
+    level: passed ? 'info' : 'warning',
+    title: 'Rückmeldung zur Hausaufgabe',
+    body: `${pupil.name} · ${task.title} · ${passed ? 'Bestanden' : 'Überarbeiten'}`,
+    pushBody: 'Öffne die App, um die Rückmeldung zu lesen.',
+    // Web-Push ersetzt Hinweise mit identischem Tag, auch bei Geschwistern.
+    pushTag: `family-review-${sub.id}`,
+    deepLink: `/aufgaben?${query}`,
+  }))]);
   res.json({ review, status: sub.status, revision: sub.revision });
 });
 
@@ -5792,6 +5838,13 @@ function openChat({family, inbox, context, boxes}, createdAt) {
   return t;
 }
 function visibleNote(n, user) {
+  if (n.type === 'family_review') {
+    const a = byId('assignments', n.refId);
+    return user?.role === ROLES.ELTERN && user.childIds?.includes(n.groupId) && !!a &&
+      !a.archived && assignedTo(a, findUserById(n.groupId));
+  }
+  if (n.refId && ['assignment_new', 'review_released', 'extension_granted'].includes(n.type) &&
+      byId('assignments', n.refId)?.archived) return false;
   return n.type !== 'message' || (n.groupId && mayReadThread(byId('threads', n.groupId), user));
 }
 function staffContext(recipient, from, childId, broadcast = false) {
@@ -7620,7 +7673,10 @@ router.post('/notifications/read-route', requireAuth, (req, res) => {
   if (!route || OWN_READ_ROUTES.includes(route)) return res.json({ ok: true, marked: 0 });
   let marked = 0;
   db.all('notifications').forEach((n) => {
-    if (n.userId === req.user.id && !n.read && routeOf(n.deepLink) === route) { n.read = true; marked++; }
+    if (n.userId !== req.user.id || n.read || routeOf(n.deepLink) !== route) return;
+    if (n.type === 'family_review' && n.deepLink !== req.body.route) return;
+    n.read = true;
+    marked++;
   });
   if (marked) db.commit();
   res.json({ ok: true, marked });
@@ -7721,6 +7777,12 @@ router.post('/push/unsubscribe', requireAuth, (req, res) => {
 // =============================================================================
 
 // Anstehende Termine (Unterricht + Fristen) für die nächsten Tage.
+function currentWork(user, student) {
+  const assignments = db.all('assignments').filter(a => !a.archived && assignedTo(a, student));
+  return thisYearFor(user, workFor(student, assignments, db.all('submissions'), db.all('extensions')),
+    a => a.day || a.createdAt).sort(byDueThenNew);
+}
+
 function learningFor(user) {
   const parent = user.role === ROLES.ELTERN;
   const learners = parent ? [...new Set(user.childIds || [])].map(findUserById) : [user];
@@ -7729,9 +7791,7 @@ function learningFor(user) {
   const dates = new Map(db.all('sessions').map(s => [s.id, s.date]));
   const today = schoolDate.format(new Date());
   return students.map(student => {
-    const assignments = db.all('assignments').filter(a => !a.archived && assignedTo(a, student));
-    const work = thisYearFor(user, workFor(student, assignments, db.all('submissions'), db.all('extensions')),
-      a => a.day || a.createdAt).sort(byDueThenNew);
+    const work = currentWork(user, student);
     const records = db.all('attendance').filter(a => a.studentId === student.id && countsForGrade(a.classId))
       .map(a => ({ classId: a.classId, status: a.status, day: dates.get(a.sessionId) || String(a.checkInAt || a.updatedAt || '').slice(0,10) }));
     const requests = db.all('absence_requests').filter(r => r.studentId === student.id);
