@@ -1,8 +1,9 @@
 // Tageskarte auf der Startseite: islamisches Datum (Umm-al-Qura), Weiße Tage
 // (13.–15. des Mondmonats, Sunna-Fasten), Freitag, wechselnder Hadith und die
 // neuesten Ankündigungen als sanftes Laufband.
-import { useEffect, useMemo, useState } from 'react';
-import { Moon } from 'lucide-react';
+import { useMemo, useState } from 'react';
+import { Link } from 'react-router-dom';
+import { ChevronRight, Moon } from 'lucide-react';
 
 // Bekannte, authentische Ahadith (Sahih) mit Quellenangabe. Übersetzung
 // sinngemäß ins Deutsche.
@@ -44,71 +45,73 @@ export function whiteDaysInfo(now = new Date()) {
   return null;
 }
 
-// Kopf der Startseite: Begrüßung, islamisches Datum und ein Hadith. Auf
-// iPad/Mac als grüne Fläche (.day-hero), auf dem Handy hell und schlicht:
-// Begrüßung frei auf dem Hintergrund, Tag und Hadith in einer ruhigen Karte.
+// Das Datum bleibt am Kopf. Längere Texte verschieben keine Bedienelemente.
 export default function DayHero({ name, subtitle }) {
   const now = new Date();
   const h = hijriParts(now);
-  const arabic = useMemo(() => {
-    try { return new Intl.DateTimeFormat('ar-SA-u-ca-islamic-umalqura', { day: 'numeric', month: 'long', year: 'numeric' }).format(now); } catch { return ''; }
-  }, []);
-  const white = useMemo(() => whiteDaysInfo(now), []);
-  const dayIndex = Math.floor(now.getTime() / 86400000);
-  const [hi, setHi] = useState(dayIndex % HADITHS.length);
-  useEffect(() => {
-    const t = setInterval(() => setHi((x) => (x + 1) % HADITHS.length), 14000);
-    return () => clearInterval(t);
-  }, []);
-  const isFriday = now.getDay() === 5;
-  const ramadanIn = h && h.month === 8 ? (() => {
-    for (let i = 1; i <= 31; i++) { const p = hijriParts(new Date(now.getFullYear(), now.getMonth(), now.getDate() + i, 12)); if (p?.month === 9) return i; }
-    return null;
-  })() : null;
-  const hadith = HADITHS[hi];
-  const chips = [
-    white && (white.today ? `Heute ist Weißer Tag ${white.n}/3 – Fasten ist Sunna` : `Weiße Tage in ${white.inDays} Tag${white.inDays === 1 ? '' : 'en'}`),
-    isFriday && 'Jumuʿa Mubārak – Sure Al-Kahf lesen',
-    ramadanIn && `Ramadan in ca. ${ramadanIn} Tagen`,
-  ].filter(Boolean);
+  return (
+    <section className="day-hero">
+      <svg className="day-ornament" viewBox="-110 -110 220 220" fill="none" stroke="currentColor" aria-hidden="true">
+        {Array.from({ length: 12 }, (_, i) => (
+          <g key={i} transform={`rotate(${30 * i})`}>
+            <path d="M0 -9 12 -21 0 -45 -12 -21Z M0 -45 15 -56 0 -91 -15 -56Z M-15 -56 0 -67 15 -56 M0 -91 27 -101 41 -71 15 -56Z" />
+            <path d="M0 -67 0 -45 12 -21 25 -25 36 -36 15 -56 0 -67 M12 -21 15 -56 M0 -91 0 -110" opacity=".6" />
+          </g>
+        ))}
+      </svg>
+      <div className="relative min-w-0">
+        <p className="flex flex-wrap gap-x-3 items-baseline text-subhead">
+          <span>As-salāmu ʿalaykum,</span>
+          <span className="font-arabic-ui text-body" lang="ar" dir="rtl">السلام عليكم</span>
+        </p>
+        <h2 className="day-name" data-noi18n>{name}</h2>
+        <p className="text-footnote leading-snug">{subtitle}</p>
+      </div>
+      <Link to="/kalender" className="day-date">
+        <span>{now.toLocaleDateString('de-DE', { weekday: 'long', day: 'numeric', month: 'long' })}</span>
+        {h && <span className="flex gap-1.5 items-center"><Moon size={14} />{h.day}. {HIJRI_MONTHS[h.month - 1]} {h.year}</span>}
+      </Link>
+    </section>
+  );
+}
+
+export function DayReflection() {
+  const now = useMemo(() => new Date(), []);
+  const [index, setIndex] = useState(() => Math.floor(now.getTime() / 86400000) % HADITHS.length);
+  const hadith = HADITHS[index];
+  const info = useMemo(() => {
+    const white = whiteDaysInfo(now);
+    let arabic = '';
+    try { arabic = new Intl.DateTimeFormat('ar-SA-u-ca-islamic-umalqura', { day: 'numeric', month: 'long', year: 'numeric' }).format(now); } catch { /* Datum oben genügt */ }
+    let ramadanIn;
+    if (hijriParts(now)?.month === 8) {
+      for (let i = 1; i <= 31; i++) {
+        const d = new Date(now.getFullYear(), now.getMonth(), now.getDate() + i, 12);
+        if (hijriParts(d)?.month === 9) { ramadanIn = i; break; }
+      }
+    }
+    const hints = [
+      now.getDay() === 5 && 'Jumuʿa Mubārak – Sure Al-Kahf lesen',
+      white && (white.today ? `Heute ist Weißer Tag ${white.n}/3 – Fasten ist Sunna` : `Weiße Tage in ${white.inDays} Tag${white.inDays === 1 ? '' : 'en'}`),
+      ramadanIn && `Ramadan in ca. ${ramadanIn} Tagen`,
+    ].filter(Boolean);
+    return { arabic, hints };
+  }, [now]);
 
   return (
-    <section className="day-hero md:rounded-3xl px-1 md:px-7 md:py-6 text-ivory md:grid md:grid-cols-[minmax(0,1fr)_minmax(0,1.15fr)] md:gap-8">
-      {/* Begrüßung */}
-      <div className="min-w-0">
-        <div className="flex items-start justify-between gap-4">
-          <div className="min-w-0">
-            <p className="text-footnote text-sage-muted">{now.toLocaleDateString('de-DE', { weekday: 'long', day: 'numeric', month: 'long' })}</p>
-            <h2 className="mt-0.5 text-title2 md:text-title1 font-bold text-ivory leading-tight">
-              <span className="block text-subhead md:text-body font-medium text-sage">As-salāmu ʿalaykum,</span>
-              <span data-noi18n>{name}</span>
-            </h2>
-          </div>
-          <p className="md:hidden font-arabic-ui text-body leading-none text-gold shrink-0 pt-5" lang="ar" dir="rtl">السلام عليكم</p>
-        </div>
-        {subtitle && <p className="mt-1 text-footnote text-sage-muted">{subtitle}</p>}
-        <p className="hidden md:block mt-3 font-arabic-ui text-title3 text-gold text-left" lang="ar" dir="rtl">السلام عليكم</p>
+    <section className="mt-7 border-t border-line pt-4 px-1">
+      <div className="flex items-center justify-between flex-wrap gap-2">
+        <h2 className="font-semibold text-ivory">Hadith des Tages</h2>
+        {info.arabic && <span lang="ar" dir="rtl" className="font-arabic-ui text-sage-muted">{info.arabic}</span>}
       </div>
-
-      {/* Islamischer Tag */}
-      <div className="mt-4 -mx-1 rounded-2xl border border-line/70 bg-card shadow-card p-4 md:m-0 md:rounded-none md:border-0 md:border-l md:border-white/10 md:bg-transparent md:shadow-none md:p-0 md:pl-8 min-w-0">
-        <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
-          <div className="flex items-center gap-2 min-w-0">
-            <Moon size={15} className="text-gold shrink-0 self-center" aria-hidden="true" />
-            {h && <span className="text-subhead font-medium text-ivory">{h.day}. {HIJRI_MONTHS[h.month - 1]} {h.year} n. H.</span>}
-          </div>
-          {arabic && <span className="font-arabic-ui text-footnote text-sage-muted" lang="ar" dir="rtl">{arabic}</span>}
-        </div>
-        {chips.length > 0 && (
-          <div className="mt-2 flex flex-wrap gap-1.5">
-            {chips.map((c) => <span key={c} className="rounded-full bg-gold/10 md:bg-white/[0.08] px-2.5 py-0.5 text-caption font-medium text-gold">{c}</span>)}
-          </div>
-        )}
-        <figure key={hi} className="dbz-fade-in mt-3">
-          <blockquote className="font-serif text-footnote md:text-body leading-relaxed text-sage md:text-ivory/95 line-clamp-3 md:line-clamp-none">„{hadith.t}“</blockquote>
-          <figcaption className="text-caption text-sage-muted mt-1">Hadith · {hadith.s}</figcaption>
-        </figure>
-      </div>
+      <figure className="my-3" aria-live="polite">
+        <blockquote className="text-sage font-serif text-body leading-relaxed">„{hadith.t}“</blockquote>
+        <figcaption className="text-footnote text-sage-muted mt-2">{hadith.s}</figcaption>
+      </figure>
+      <button className="text-mint-light dark:text-mint text-sm font-medium inline-flex items-center gap-1 min-h-11" onClick={() => setIndex(i => (i + 1) % HADITHS.length)}>
+        Weiterer Hadith <ChevronRight size={16}/>
+      </button>
+      {info.hints.map(text => <p key={text} className="text-footnote text-gold mt-1">{text}</p>)}
       <p className="sr-only">Datum nach Umm-al-Qura-Kalender, Abweichung von einem Tag möglich.</p>
     </section>
   );

@@ -17,19 +17,17 @@ import {
   ChevronRight,
   UserRoundCog,
   Sparkles,
-  Presentation,
   BookOpen,
   CalendarDays,
   CalendarX,
-  Plus,
   Settings,
 } from 'lucide-react';
 import AppLayout from '../components/AppLayout.jsx';
 import { api, peek } from '../lib/api.js';
 import { useAuth } from '../lib/AuthContext.jsx';
-import { Card, Segmented, Button, Badge, StatusBadge, Spinner, Ring, Section, ListGroup, ListRow, Stat, EmptyState, CountBadge, useToast } from '../components/ui.jsx';
+import { Card, Segmented, Button, Badge, StatusBadge, Spinner, Ring, Section, ListGroup, ListRow, Stat, EmptyState, useToast } from '../components/ui.jsx';
 import { openNotification } from '../lib/notify.js';
-import DayHero from '../components/DayCard.jsx';
+import DayHero, { DayReflection } from '../components/DayCard.jsx';
 
 const fmtDue = (iso) => (iso ? new Date(iso).toLocaleString('de-DE', { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : 'ohne Frist');
 const hm = (iso) => new Date(iso).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' });
@@ -55,31 +53,17 @@ export default function Dashboard() {
   if (error && !data) return <AppLayout title="Start">{problem}</AppLayout>;
   if (!data) return <AppLayout title="Start"><Spinner /></AppLayout>;
 
-  const context = data.role === 'eltern'
-    ? data.children?.map(child => child.name).join(', ')
-    : data.classLabels?.join(' · ');
-  const until = data.user.role === 'vertretung' && data.user.validUntil
-    ? 'bis ' + data.user.validUntil.split('-').reverse().join('.') : '';
+  const context = data.classLabels?.join(' · ');
+  const role = data.user.role;
+  const subtitle = [data.user.roleLabel === data.user.name ? null : data.user.roleLabel, context].filter(Boolean).join(' · ');
   return (
     <AppLayout title="Start" wide>
       {problem}
       {data.storageWarning && <p role="alert" className="mb-4 p-4 bg-card rounded-xl border border-status-absent text-ivory">Der letzte Speicherversuch ist fehlgeschlagen. Der Server versucht es erneut. Änderungen sind möglicherweise noch nicht dauerhaft gespeichert.</p>}
-      <DayHero name={data.user.name} subtitle={[data.user.roleLabel, context || data.org?.name, until].filter(Boolean).join(' · ')} />
-      <QuickTiles role={data.role} unread={data.unreadMessages} />
-
-      <div className="mt-6 md:mt-7 grid grid-cols-1 gap-x-8 md:grid-cols-[minmax(0,1fr)_minmax(0,20rem)] xl:grid-cols-[minmax(0,1fr)_minmax(0,24rem)] items-start">
-        <div>
-          {data.unreadMessages > 0 && (
-            <ListGroup className="mb-6">
-              <ListRow
-                to="/nachrichten"
-                icon={MessagesSquare}
-                title={`${data.unreadMessages} ungelesene Nachricht${data.unreadMessages === 1 ? '' : 'en'}`}
-                badge={data.unreadMessages}
-              />
-            </ListGroup>
-          )}
-
+      <DayHero name={data.user.name} subtitle={subtitle} />
+      <QuickActions role={role} />
+      <div className="home-columns">
+        <div className="min-w-0">
           {data.role === 'schueler' && <StudentHome d={data} />}
           {data.role === 'klassensprecher' && <StudentHome d={data} rep />}
           {data.role === 'lehrer' && <TeacherHome d={data} />}
@@ -87,11 +71,17 @@ export default function Dashboard() {
           {data.role === 'admin' && <AdminHome d={data} />}
         </div>
 
-        <aside className="mt-7 md:mt-0">
+        <aside className="min-w-0">
+          {data.unreadMessages > 0 && (
+            <ListGroup className="mb-5">
+              <ListRow to="/nachrichten" icon={MessagesSquare} title="Ungelesene Nachrichten" badge={data.unreadMessages} />
+            </ListGroup>
+          )}
           <LinkedAccountsHome />
-          <Upcoming items={data.upcoming} />
+          <Upcoming items={data.upcoming} family={data.role === 'eltern'} />
           <Announcements items={data.announcements} />
           <NotificationPeek items={data.notifications} />
+          <DayReflection />
         </aside>
       </div>
     </AppLayout>
@@ -105,26 +95,23 @@ function StudentHome({ d, rep = false }) {
   const open = d.openAssignments || [];
   return (
     <>
-      <Link
-        to="/checkin"
-        className="dbz-checkin flex items-center gap-4 rounded-2xl bg-mint text-onaccent px-5 py-4 shadow-card active:scale-[0.99] transition-transform"
-      >
-        <span className="grid place-items-center h-11 w-11 rounded-xl bg-white/15 shrink-0"><QrCode size={22} /></span>
-        <span className="min-w-0 flex-1">
-          <span className="block text-body font-semibold">Einchecken</span>
-          <span className="block text-footnote opacity-80">QR-Code an der Tür scannen</span>
-        </span>
-        <ChevronRight size={20} className="opacity-70 shrink-0" />
-      </Link>
-
+      {rep && (
+        <Section title="Für meine Klasse">
+          <ListGroup>
+            <ListRow to="/protokolle" icon={ClipboardList} title="Protokoll schreiben" />
+            <ListRow to="/aufgaben" icon={CheckSquare} title="Hausaufgabe vorschlagen" />
+          </ListGroup>
+        </Section>
+      )}
+      <NextLesson next={d.nextLesson} />
       <Reminders data={d.reminders} />
       <Section title="Offene Aufgaben" className="mt-7" action={<Link to="/aufgaben" className="text-subhead text-mint-light dark:text-mint font-medium">Alle</Link>}>
         {open.length === 0 ? (
-          <Card><EmptyState icon={CheckCircle2} title="Alles erledigt" text="Keine offenen Aufgaben – bāraka llāhu fīk!" /></Card>
+          <Card><EmptyState icon={CheckCircle2} title="Keine offenen Aufgaben" className="!py-4" /></Card>
         ) : (
           <ListGroup>
             {open.map((x) => (
-              <ListRow key={x.id} to={`/aufgaben/${x.id}`} title={x.title} subtitle={`${x.subjectName || 'Aufgabe'} · Frist ${fmtDue(x.dueAt)}`} chevron>
+              <ListRow key={x.id} to={`/aufgaben/${x.id}`} title={x.title} subtitle={`${x.subjectName || 'Aufgabe'} · ${x.dueAt ? 'Frist ' : ''}${fmtDue(x.dueAt)}`} chevron>
                 <span className="mt-1.5 block"><StatusBadge status={x.studentStatus} /></span>
               </ListRow>
             ))}
@@ -132,19 +119,22 @@ function StudentHome({ d, rep = false }) {
         )}
       </Section>
 
-      {rep && (
-        <Section title="Klassensprecher">
-          <ListGroup>
-            <ListRow to="/protokolle" icon={ClipboardList} title="Protokoll schreiben" subtitle="Für die heutige Sitzung" />
-            <ListRow to="/aufgaben" icon={CheckSquare} title="Hausaufgabe vorschlagen" subtitle="Die Lehrkraft gibt sie frei" />
-          </ListGroup>
+      {d.learning?.total > 0 && (
+        <Section title="Lernstand" action={<Link className="text-sm font-medium text-mint-light dark:text-mint" to="/berichte">Zeugnisse</Link>}>
+          <div className="home-progress">
+            <div className="flex items-center justify-between gap-2 text-subhead">
+              <span>Bestandene Aufgaben</span>
+              <strong>{d.learning.passed} von {d.learning.total}</strong>
+            </div>
+            <progress aria-label="Bestandene Aufgaben" value={d.learning.passed} max={d.learning.total} />
+            {d.learning.missed > 0 && <p className="text-footnote text-status-late">{`${d.learning.missed} ${d.learning.missed === 1 ? 'Frist' : 'Fristen'} verpasst`}</p>}
+          </div>
         </Section>
       )}
-
       <Section title="Anwesenheit" action={<Link to="/anwesenheit" className="text-subhead text-mint-light dark:text-mint font-medium">Details</Link>}>
         <Card className="dbz-attendance p-4 sm:p-5 flex items-center gap-5">
-          <Ring value={rate} size={76} stroke={7} label={`${rate}%`} />
-          <div className="grid grid-cols-3 gap-4 flex-1 min-w-0">
+          <Ring value={rate} size={66} stroke={6} label={a.sessions ? `${rate}%` : '–'} />
+          <div className="grid grid-cols-3 gap-2 flex-1 min-w-0">
             <Stat label="Anwesend" value={a.present} tone="present" />
             <Stat label="Verspätet" value={a.late} tone="late" />
             <Stat label="Entschuldigt" value={a.excused} tone="excused" />
@@ -212,6 +202,7 @@ function Suggestions() {
 
 function TeacherHome({ d }) {
   const p = d.pending;
+  const sub = d.user.role === 'vertretung';
   const todo = [
     { to: '/korrektur', icon: CheckSquare, label: 'Abgaben korrigieren', n: p.reviews },
     { to: '/entschuldigungen', icon: ClipboardCheck, label: 'Entschuldigungen prüfen', n: p.absences },
@@ -220,13 +211,17 @@ function TeacherHome({ d }) {
   const openCount = todo.reduce((s, t) => s + (t.n || 0), 0);
   return (
     <>
-      <Section title="Heute" className="mt-0" action={<Link to="/unterricht" className="text-subhead text-mint-light dark:text-mint font-medium">Unterricht</Link>}>
+      {sub && <div className="home-sub">
+        <Clock size={19} aria-hidden="true" />
+        <span>{d.user.validUntil ? 'Vertretung bis ' + d.user.validUntil.split('-').reverse().join('.') : 'Vertretung ohne Enddatum'}</span>
+      </div>}
+      <Section title={sub ? 'Mein Einsatz' : 'Unterricht heute'} className="mt-0" action={<Link to="/unterricht" className="text-subhead text-mint-light dark:text-mint font-medium">Alle Stunden</Link>}>
         {d.todaySessions.length === 0 ? (
           <Card><EmptyState icon={Users2} title="Heute kein Unterricht" text="Geplante Stunden erscheinen hier mit Uhrzeit." /></Card>
         ) : (
           <ListGroup>
             {d.todaySessions.map((s) => (
-              <Link key={s.id} to="/unterricht" className="flex items-center gap-4 px-4 py-3.5 active:bg-hover hover:bg-hover/60 transition-colors">
+              <Link key={s.id} to={`/unterricht?sitzung=${encodeURIComponent(s.id)}`} className="home-session flex items-center gap-4 px-4 py-3.5 active:bg-hover hover:bg-hover/60 transition-colors">
                 <span className="w-14 shrink-0 text-right leading-tight">
                   <span className="block text-body font-semibold text-ivory font-mono">{hm(s.scheduledStart)}</span>
                   <span className="block text-footnote text-sage-muted font-mono">{hm(s.scheduledEnd)}</span>
@@ -234,7 +229,7 @@ function TeacherHome({ d }) {
                 <span className={`w-1 self-stretch rounded-full ${s.status === 'active' ? 'bg-status-present' : 'bg-mint/25'}`} aria-hidden="true" />
                 <span className="min-w-0 flex-1">
                   <span className="block text-body font-semibold text-ivory truncate">{s.className}</span>
-                  <span className="block text-footnote text-sage-muted">{s.status === 'active' ? 'Läuft gerade' : s.status === 'ended' ? 'Beendet' : 'Geplant'}</span>
+                  <span className="block text-footnote text-sage-muted">{s.status === 'active' ? 'Anwesenheit erfassen' : s.status === 'ended' ? 'Beendet' : 'Stunde öffnen'}</span>
                 </span>
                 {s.status === 'active' ? <Badge tone="present">Aktiv</Badge> : <ChevronRight size={18} className="text-sage-muted/60" />}
               </Link>
@@ -243,9 +238,8 @@ function TeacherHome({ d }) {
         )}
       </Section>
 
-      <Suggestions />
 
-      <Section title="Zu erledigen" footer={openCount === 0 ? 'Alles erledigt – nichts wartet auf dich.' : null}>
+      <Section title={openCount ? `Zu erledigen · ${openCount}` : 'Posteingang'}>
         <ListGroup>
           {todo.map((t) => (
             <ListRow
@@ -260,6 +254,7 @@ function TeacherHome({ d }) {
           ))}
         </ListGroup>
       </Section>
+      {!sub && <Suggestions />}
     </>
   );
 }
@@ -320,38 +315,49 @@ function FamilyWeek({ students }) {
 }
 
 function ParentHome({ d }) {
+  const [picked, setPicked] = useState('');
+  const child = d.children.find(c => c.id === picked);
+  const showing = child ? [child] : d.children;
   return (
     <>
     <Section title="Meine Kinder" className="mt-0">
+      {d.children.length > 1 && <div className="home-children" role="group" aria-label="Kind anzeigen">
+        <button aria-pressed={!child} onClick={() => setPicked('')}>Alle</button>
+        {d.children.map(c => <button key={c.id} data-noi18n aria-pressed={child?.id === c.id} onClick={() => setPicked(c.id)}>{c.name}</button>)}
+      </div>}
       {d.children.length === 0 ? (
         <Card><EmptyState icon={Users2} title="Keine verknüpften Kinder" text="Die DBZ-Leitung verknüpft dein Konto mit deinen Kindern." /></Card>
       ) : (
         // Spalten nach verfügbarer Breite (nicht nach Bildschirm): auf dem iPad steht der
         // Abschnitt in einer halben Spalte – zwei Karten nebeneinander wären dort zu schmal.
         <div className="grid gap-3 grid-cols-[repeat(auto-fill,minmax(min(100%,17rem),1fr))]">
-          {d.children.map((c) => {
+          {showing.map((c) => {
             const a = c.attendance;
             const rate = a.sessions ? Math.round(((a.present + a.late) / a.sessions) * 100) : 0;
             return (
-              <div key={c.id}>
+              <div key={c.id} className="home-child">
               <Link to={`/profil/${c.id}`} className="block active:scale-[0.99] transition-transform">
-                <Card className="p-4 flex items-center gap-4">
-                  <Ring value={rate} size={64} stroke={6} label={`${rate}%`} />
+                <div className="p-4 flex items-center gap-4">
+                  <Ring value={rate} size={58} stroke={5} label={a.sessions ? `${rate}%` : '–'} />
                   <div className="min-w-0 flex-1">
                     <div className="text-body font-semibold text-ivory truncate" data-noi18n>{c.name}</div>
-                    <div className="text-footnote text-sage-muted mt-0.5">{`${a.present} anwesend · ${a.late} verspätet · ${a.excused} entschuldigt`}</div>
+                    <div className="text-footnote text-sage-muted mt-0.5">{a.sessions ? `${a.present} anwesend · ${a.late} verspätet · ${a.excused} entschuldigt` : 'Noch keine Anwesenheit erfasst'}</div>
                   </div>
                   <ChevronRight size={18} className="text-sage-muted/60 shrink-0" />
-                </Card>
+                </div>
               </Link>
-              <Reminders data={c.reminders} studentId={c.id} />
+              <div className="home-child-links">
+                <Link to={`/profil/${c.id}`} aria-label={`Profil von ${c.name}`}>Profil</Link>
+                {c.hasClass && <Link to="/abwesenheit" state={{ studentId: c.id }} aria-label={`Abwesenheit für ${c.name}`}>Abwesenheit</Link>}
+              </div>
+              <div className="px-4"><Reminders data={c.reminders} studentId={c.id} /></div>
               </div>
             );
           })}
         </div>
       )}
     </Section>
-    <FamilyWeek students={d.children} />
+    <FamilyWeek students={showing} />
     </>
   );
 }
@@ -359,44 +365,70 @@ function ParentHome({ d }) {
 // --- Leitung / Admin -----------------------------------------------------------
 function AdminHome({ d }) {
   const s = d.stats;
+  const admin = d.user.role === 'super_admin';
+  const stats = [
+    ['Schüler', s.students, '/admin?tab=users&rolle=schueler'],
+    ['Klassen', s.classes, '/admin?tab=classes'],
+    ['Konten', s.users, '/admin?tab=users'],
+  ];
   return (
     <>
-      {s.pendingUsers > 0 && (
-        <ListGroup className="mb-6">
-          <ListRow to="/admin?tab=pending" icon={UserPlus} iconTone="late" title="Registrierungen freigeben" subtitle="Neue Konten warten auf Bestätigung" badge={s.pendingUsers} />
-        </ListGroup>
-      )}
-      <Section title="Überblick" className="mt-0">
-        <Card className="p-5 grid grid-cols-2 sm:grid-cols-4 gap-y-5 gap-x-4">
-          <Stat label="Nutzer" value={s.users} />
-          <Stat label="Schüler" value={s.students} />
-          <Stat label="Klassen" value={s.classes} />
-          <Stat label="Warten auf Freigabe" value={s.pendingUsers} tone={s.pendingUsers ? 'late' : undefined} />
-        </Card>
+      <Section title={admin ? 'Verwaltung' : 'Schulüberblick'} className="mt-0">
+        <div className="home-stats">
+          {stats.map(([label, count, to]) => (
+            <Link key={label} to={to}><strong>{count}</strong><span>{label}</span></Link>
+          ))}
+        </div>
       </Section>
-      <Section title="Schnellzugriff">
+      <Section title={admin ? 'Anträge und System' : 'Schulbetrieb'}>
         <ListGroup>
-          <ListRow to="/leitung" icon={GraduationCap} title="Leitung" subtitle="Kennzahlen aller Klassen" />
-          <ListRow to="/admin" icon={Users2} title="Verwaltung" subtitle="Personen, Klassen, Rollen" />
-          <ListRow to="/unterricht" icon={CalendarClock} title="Unterricht heute" />
+          <ListRow to="/admin?tab=pending" icon={UserPlus} title="Neue Anmeldungen" badge={s.pendingUsers} />
+          {admin ? <>
+            <ListRow to="/admin?tab=approvals" icon={ClipboardCheck} title="Genehmigungen" />
+            <ListRow to="/admin?tab=settings" icon={Settings} title="Einstellungen und Betrieb" />
+            <ListRow to="/admin?tab=audit" icon={ClipboardList} title="Änderungsverlauf" />
+          </> : <>
+            <ListRow to="/unterricht" icon={CalendarClock} title="Unterricht heute" />
+            <ListRow to="/leitung" icon={GraduationCap} title="Klassenteams und Vertretungen" />
+            <ListRow to="/admin?tab=invites" icon={UserPlus} title="Einladungen" />
+          </>}
         </ListGroup>
       </Section>
     </>
   );
 }
 
+function NextLesson({ next }) {
+  if (!next) return null;
+  const date = new Date(next.date + 'T12:00:00');
+  return (
+    <Link to="/kalender" className="home-lesson">
+      <div className="home-day" aria-hidden="true">
+        <span>{date.toLocaleDateString('de-DE', {weekday:'short'}).replace('.', '')}</span>
+        <strong>{date.getDate()}</strong>
+      </div>
+      <div className="flex-1 min-w-0">
+        <p className="text-footnote text-sage-muted">Nächster Unterricht</p>
+        <p className="font-semibold text-ivory">{next.title}</p>
+        <time dateTime={next.date} className="text-sm text-sage">{schoolDay(next.date)} · {next.time} Uhr</time>
+      </div>
+      <ChevronRight className="text-sage-muted" size={18} />
+    </Link>
+  );
+}
+
 // --- Gemeinsam -------------------------------------------------------------------
-function Upcoming({ items }) {
+function Upcoming({ items, family }) {
   if (!items?.length) return null;
   return (
-    <Section title="Anstehend" action={<Link to="/kalender" className="text-subhead text-mint-light dark:text-mint font-medium">Kalender</Link>}>
+    <Section title={family ? 'Familientermine' : 'Anstehend'} action={<Link to="/kalender" className="text-subhead text-mint-light dark:text-mint font-medium">Kalender</Link>}>
       <ListGroup>
         {items.map((e, i) => {
           const d = new Date(`${e.date}T12:00:00`);
           return (
             <div key={i} className="flex items-center gap-3.5 px-4 py-3">
               <span className="w-11 shrink-0 text-center leading-none">
-                <span className="block text-caption font-semibold uppercase text-status-absent">{d.toLocaleDateString('de-DE', { weekday: 'short' }).replace('.', '')}</span>
+                <span className="block text-caption font-semibold uppercase text-mint-light dark:text-mint">{d.toLocaleDateString('de-DE', { weekday: 'short' }).replace('.', '')}</span>
                 <span className="block text-title3 font-semibold text-ivory font-mono mt-0.5">{d.getDate()}</span>
               </span>
               <span className="min-w-0 flex-1">
@@ -500,33 +532,23 @@ function NotificationPeek({ items }) {
   );
 }
 
-// Schnellzugriff (iPad/Mac): die vier häufigsten Wege als große Kacheln – füllt
-// die breite Ansicht sinnvoll, wenn die Seitenleiste ausgeblendet ist. Auf dem
-// Handy übernimmt das die untere Leiste.
-const TILES = {
-  lehrer: [['/unterricht', Presentation, 'Unterricht', 'Starten und Anwesenheit'], ['/aufgaben', Plus, 'Hausaufgaben', 'Neue Aufgabe stellen'], ['/korrektur', CheckSquare, 'Korrektur', 'Abgaben bewerten'], ['/nachrichten', MessagesSquare, 'Nachrichten', 'Schüler und Eltern']],
-  schueler: [['/checkin', QrCode, 'Einchecken', 'QR-Code an der Tür'], ['/aufgaben', CheckSquare, 'Aufgaben', 'Offen und abgegeben'], ['/quran', BookOpen, "Qur'an", 'Lesen und üben'], ['/nachrichten', MessagesSquare, 'Nachrichten', 'An deine Lehrkräfte']],
-  klassensprecher: [['/checkin', QrCode, 'Einchecken', 'QR-Code an der Tür'], ['/protokolle', ClipboardList, 'Protokoll', 'Für die heutige Sitzung'], ['/aufgaben', CheckSquare, 'Aufgaben', 'Offen und abgegeben'], ['/nachrichten', MessagesSquare, 'Nachrichten', 'An deine Lehrkräfte']],
-  eltern: [['/abwesenheit', CalendarX, 'Abwesenheit', 'Kind entschuldigen'], ['/aufgaben', CheckSquare, 'Aufgaben', 'Was ansteht'], ['/kalender', CalendarDays, 'Kalender', 'Termine und Unterricht'], ['/nachrichten', MessagesSquare, 'Nachrichten', 'An die Lehrkräfte']],
-  admin: [['/leitung', Users2, 'Leitung', 'Überblick und Anfragen'], ['/admin', Settings, 'Verwaltung', 'Personen und Klassen'], ['/kalender', CalendarDays, 'Kalender', 'Termine planen'], ['/nachrichten', MessagesSquare, 'Nachrichten', 'Postfächer']],
+// Kurze Wege zur jeweils passenden Funktion. Die Tab-Leiste bleibt für die Navigation verfügbar.
+const actions = {
+  schueler: [['/checkin', QrCode, 'Einchecken'], ['/hifz', BookOpen, 'Hifz'], ['/abwesenheit', CalendarX, 'Abwesenheit']],
+  klassensprecher: [['/checkin', QrCode, 'Einchecken'], ['/hifz', BookOpen, 'Hifz'], ['/anwesenheit', ClipboardCheck, 'Klasse']],
+  klassenlehrer: [['/klassenliste', Users2, 'Klassen'], ['/aufgaben', CheckSquare, 'Aufgaben'], ['/kalender', CalendarDays, 'Kalender']],
+  vertretung: [['/klassenliste', Users2, 'Klassenliste'], ['/protokolle', ClipboardList, 'Protokolle'], ['/nachrichten', MessagesSquare, 'Postfach']],
+  eltern: [['/aufgaben', CheckSquare, 'Aufgaben'], ['/berichte', GraduationCap, 'Zeugnisse'], ['/kalender', CalendarDays, 'Kalender']],
+  leitung: [['/admin?tab=classes', Users2, 'Klassen'], ['/berichte', ClipboardList, 'Zeugnisse'], ['/kalender', CalendarDays, 'Kalender']],
+  super_admin: [['/admin?tab=users', Users2, 'Konten'], ['/admin?tab=invites', UserPlus, 'Einladen'], ['/leitung', GraduationCap, 'Leitung']],
 };
-function QuickTiles({ role, unread = 0 }) {
-  const tiles = TILES[role];
-  if (!tiles) return null;
+
+function QuickActions({ role }) {
+  if (!actions[role]) return null;
   return (
-    <nav aria-label="Schnellzugriff" className="hidden md:grid grid-cols-4 gap-3 lg:gap-4 mt-5">
-      {tiles.map(([to, Icon, title, text]) => (
-        <Link key={to} to={to}
-          className="group relative flex flex-col gap-3 rounded-2xl bg-card border border-line/70 shadow-card p-4 lg:p-5 transition active:scale-[0.98] hover:border-mint/40 hover:shadow-float">
-          <span className="grid place-items-center h-11 w-11 rounded-xl bg-mint/10 text-mint-light dark:text-mint transition group-hover:bg-mint group-hover:text-onaccent"><Icon size={22} /></span>
-          <span className="min-w-0">
-            <span className="block text-body font-semibold text-ivory">{title}</span>
-            <span className="block text-footnote text-sage-muted truncate">{text}</span>
-          </span>
-          {to === '/nachrichten' && unread > 0 && (
-            <span className="absolute top-4 right-4 min-w-[1.5rem] h-6 px-1.5 grid place-items-center rounded-full bg-mint text-onaccent text-caption font-semibold tabular-nums">{unread}</span>
-          )}
-        </Link>
+    <nav aria-label="Schnellzugriff" className="home-actions">
+      {actions[role].map(([to, Icon, label]) => (
+        <Link key={to} to={to}><Icon size={23} strokeWidth={1.8} aria-hidden="true" /><span>{label}</span></Link>
       ))}
     </nav>
   );

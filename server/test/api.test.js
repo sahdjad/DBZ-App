@@ -1412,7 +1412,8 @@ test('Qur\'an: Lesezeichen umschalten und "zuletzt gelesen" merken', async () =>
 
 test('Sicherheit: Schutz-Header werden gesetzt', async () => {
   const res = await fetch(`${base}/api/auth/me`);
-  assert.ok(res.headers.get('content-security-policy'), 'CSP-Header vorhanden');
+  const directives = res.headers.get('content-security-policy').split('; ');
+  assert.deepEqual(directives.filter(d => d.includes('blob:')).map(d => d.split(' ')[0]), ['media-src']);
   assert.equal(res.headers.get('x-content-type-options'), 'nosniff');
   assert.equal(res.headers.get('x-frame-options'), 'DENY');
   assert.equal(res.headers.get('x-powered-by'), null, 'x-powered-by ist entfernt');

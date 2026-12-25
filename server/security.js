@@ -3,6 +3,7 @@
 // Minderjährigendaten verarbeitet, ist dies Produktionsanforderung.
 
 // CSP: Alles nur von der eigenen Herkunft; Ausnahmen:
+// - blob: nur für die lokale Audio-Vorschau vor dem Senden (Aufgaben und Chat).
 // - media-src erlaubt die Rezitator-Audio-CDNs (Qur'an-Reader, <audio> im Browser):
 //   quranicaudio.com (durchgehende Sure-Aufnahmen) und islamic.network (Reserve)
 // - style-src 'unsafe-inline' für React-Inline-Styles (z. B. Fortschrittsbalken)
@@ -21,7 +22,7 @@ const CSP = [
   "script-src 'self' 'wasm-unsafe-eval'",
   "worker-src 'self'",
   "connect-src 'self'",
-  "media-src 'self' https://download.quranicaudio.com https://*.quranicaudio.com https://cdn.islamic.network",
+  "media-src 'self' blob: https://download.quranicaudio.com https://*.quranicaudio.com https://cdn.islamic.network",
 ].join('; ');
 
 export function securityHeaders(req, res, next) {

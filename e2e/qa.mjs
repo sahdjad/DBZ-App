@@ -200,6 +200,14 @@ try {
     await save(s, '/threads', () => click(s, 'Nachricht senden'));
     await see(t, /Frage vom QA-Schüler/, 17000);
     await t.getByText(/Frage vom QA-Schüler/).first().click();
+    // Kurze stumme WAV-Datei ohne Mikrofon. Schon das Laden der Metadaten
+    // erkennt eine blockierte lokale Vorschau. Die Datei wird nie versendet.
+    const wav = Buffer.alloc(844, 128);
+    Buffer.from('524946464403000057415645666d74201000000001000100401f0000401f0000010008006461746120030000', 'hex').copy(wav);
+    await t.locator('input[type=file]').last().setInputFiles({ name:'stille.wav', mimeType:'audio/wav', buffer:wav });
+    await t.waitForFunction(() => document.querySelector('audio[aria-label="Sprachnachricht anhören"]')?.duration > 0);
+    await click(t, 'Anhang entfernen');
+    assert.equal(await t.locator('audio[aria-label="Sprachnachricht anhören"]').count(), 0);
     await t.locator('textarea').first().fill('Bitte bring dein Heft mit.');
     await save(t, '/messages', () => click(t, 'Nachricht senden'));
     await see(s, /Bitte bring dein Heft mit/, 9500);
@@ -542,6 +550,34 @@ try {
     } finally { await p.context().close(); }
   });
 
+  await run('iOS 16 in der App startet mit Web-Tasten und respektiert die manuelle Wahl', async () => {
+    const p = await pageFor('schueler', 390);
+    try {
+      await p.addInitScript(() => {
+        Object.defineProperty(navigator, 'userAgent', {value:'Mozilla/5.0 (iPhone; CPU iPhone OS 16_7 like Mac OS X)'});
+        window.nativeBar = false;
+        window.Capacitor = {
+          isNativePlatform: () => true, getPlatform: () => 'ios',
+          Plugins: { DBZTabBar: {
+            setTabs: async () => { window.nativeBar = true; return {height:80}; },
+            hide: async () => { window.nativeBar = false; },
+          } },
+        };
+      });
+      await go(p, 'dashboard');
+      for (const route of ['mehr','dashboard','nachrichten','mehr']) {
+        await p.locator(`.dbz-tabbar a[href$="/${route}"]`).click();
+        await p.locator(`[data-route="/${route}"]`).waitFor();
+      }
+      assert.equal(await p.evaluate(() => window.nativeBar), false);
+      await go(p, 'konto');
+      await button(p, /Kompatibilitätsmodus · Ein/).click();
+      await p.reload();
+      await button(p, /Kompatibilitätsmodus · Aus/).waitFor();
+      await p.waitForFunction(() => window.nativeBar);
+    } finally { await p.context().close(); }
+  });
+
   await run('Simuliertes iPhone respektiert ausgeschaltete Mitteilungen und fällt auf die Web-Leiste zurück', async () => {
     const p = await pageFor('schueler', 393);
     try {
@@ -615,6 +651,14 @@ try {
       await p.getByRole('heading', {name:'Amina',exact:true}).evaluate(el => el.scrollIntoView({block:'center',behavior:'instant'}));
       assert.ok(await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
       await screenshot(p, 'Familienwoche');
+      const filter = p.getByRole('group', {name:'Kind anzeigen'});
+      await filter.getByRole('button', {name:'Amina'}).click();
+      assert.equal(await p.getByRole('heading', {name:'Yusuf',exact:true}).count(), 0);
+      await p.getByRole('heading', {name:'Amina',exact:true}).waitFor();
+      await p.getByRole('link',{name:'Abwesenheit für Amina'}).click();
+      await p.locator('main form select option[value="user_amina"]').waitFor({state:'attached'});
+      assert.equal(await p.locator('main form select').first().inputValue(),'user_amina');
+      await go(p, 'dashboard');
       await p.route('**/api/dashboard', async route => {
         const response = await route.fetch();
         const json = await response.json();

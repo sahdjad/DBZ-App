@@ -307,6 +307,7 @@ test('Familienwoche berücksichtigt individuelle Fristen, eingereichte und archi
   deadline.setDate(deadline.getDate()+1);
   deadline.setHours(16, 0, 0, 0);
   const dueAt = deadline.toISOString();
+  const before = (await pupil('GET','/dashboard')).data.learning;
   const item = { id: 'my-week', classId:'class_3', title:'Einzelaufgabe', targetType:'students', targetStudentIds:['user_yusuf'], dueAt };
   db.all('assignments').push(
     {...item, dueAt:'2000-01-01T12:00:00Z'},
@@ -326,6 +327,9 @@ test('Familienwoche berücksichtigt individuelle Fristen, eingereichte und archi
   assert.ok(!tasks.some(a => ['old','foreign'].includes(a.id)));
   const home = (await pupil('GET','/dashboard')).data;
   assert.deepEqual(home.reminders, child.reminders);
+  assert.deepEqual(home.learning, { ...before, total: before.total + 2 });
+  assert.equal(data.learning, undefined);
+  assert.equal(home.nextLesson?.type, 'lesson');
   assert.ok(!home.openAssignments.some(a => ['done','old','foreign'].includes(a.id)));
   assert.ok(!home.upcoming.some(a => ['Privat Amina','Archiv','Erledigt'].includes(a.title)));
   assert.ok(!home.children);

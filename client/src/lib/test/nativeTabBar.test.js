@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { sfSymbol, isNativeShell, nativeTabsPayload, activeTabIndex } from '../nativeTabBar.js';
+import { preferSimpleMode, sfSymbol, isNativeShell, nativeTabsPayload, activeTabIndex } from '../nativeTabBar.js';
 
 test('Nur in der nativen iPhone-App gilt die echte Leiste', () => {
   assert.equal(isNativeShell({}), false);
@@ -26,4 +26,18 @@ test('activeTabIndex: „Mehr“ bleibt aktiv, Unterseiten ohne eigenen Tab zäh
   assert.equal(activeTabIndex(tabs, '/aufgaben'), 2);
   assert.equal(activeTabIndex(tabs, '/dashboard'), 0);
   assert.equal(activeTabIndex([{ to: '/dashboard' }], '/kalender'), 0);
+});
+
+test('Kompatibilität für alte iPhones gilt nur in der App und respektiert die manuelle Wahl', () => {
+  const ios = version => ({
+    Capacitor: { isNativePlatform: () => true, getPlatform: () => 'ios' },
+    navigator: { userAgent: `Mozilla/5.0 (iPhone; CPU iPhone OS ${version} like Mac OS X) AppleWebKit/605.1.15` },
+  });
+  assert.equal(preferSimpleMode(ios('15_8_3'), null), true);
+  assert.equal(preferSimpleMode(ios('16_7_4')), true);
+  assert.equal(preferSimpleMode(ios('16_7_4'), '0'), false);
+  assert.equal(preferSimpleMode(ios('17_0')), false);
+  assert.equal(preferSimpleMode(ios('26_1'), '1'), true);
+  assert.equal(preferSimpleMode({ navigator: ios('16_5').navigator }), false);
+  assert.equal(preferSimpleMode({ ...ios('16_5'), navigator: { userAgent: 'iPhone16,1' } }), false);
 });

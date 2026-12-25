@@ -176,6 +176,7 @@ function tabsForRole(role) {
       return t('dashboard', 'benachrichtigungen', 'mehr');
   }
 }
+const SHORT_TAB_LABEL = { '/admin': 'Admin', '/nachrichten': 'Post', '/unterricht': 'Stunden' };
 const TAB_LABEL = { '/admin': 'Verwaltung', '/quran': "Qur'an" };
 
 // Gruppierte Navigation (für „Mehr“ und Seitenleiste).
@@ -288,7 +289,7 @@ function Rail({ tabs, badges, pathname, onMore }) {
           <>
             <span className="relative">
               <Icon size={22} strokeWidth={active ? 2.1 : 1.8} aria-hidden="true" />
-              {count > 0 && <span className="absolute -top-1.5 -right-2.5 min-w-[18px] h-[18px] px-1 grid place-items-center rounded-full bg-[#E5484D] text-white text-[10px] font-semibold font-mono">{count > 99 ? '99+' : count}</span>}
+              {count > 0 && <span className="absolute -top-1.5 -right-2.5 min-w-[18px] h-[18px] px-1 grid place-items-center rounded-full bg-[#BB3036] text-white text-[11px] font-semibold font-mono">{count > 99 ? '99+' : count}</span>}
             </span>
             <span className={`text-[11px] leading-tight text-center ${active ? 'font-semibold' : 'font-medium'}`}>{TAB_LABEL[to] || label}</span>
           </>
@@ -443,7 +444,7 @@ export default function AppLayout({ children, title, back, actions, wide = false
     >
       <span className="relative">
         <Avatar name={user?.name} size={compact ? 38 : 36} light />
-        {badges.linkedTotal > 0 && <span className="absolute -top-0.5 -right-0.5 h-2.5 w-2.5 rounded-full bg-[#E5484D] ring-2 ring-[rgb(var(--header-bg))]" />}
+        {badges.linkedTotal > 0 && <span className="absolute -top-0.5 -right-0.5 h-2.5 w-2.5 rounded-full bg-[#BB3036] ring-2 ring-[rgb(var(--header-bg))]" />}
       </span>
       {!compact && (
         <>
@@ -514,16 +515,16 @@ export default function AppLayout({ children, title, back, actions, wide = false
         <header ref={headerRef} className="nav-surface nav-glass absolute top-0 inset-x-0 z-20" style={{ paddingTop: 'calc(env(safe-area-inset-top) + var(--dbz-edge, 0px))' }}>
           <div className="flex items-center gap-1 h-[3.25rem] px-2 md:px-4 lg:px-6">
             {pinned ? (
-              <button type="button" onClick={() => setSideMode('auto')} className="hidden md:grid place-items-center h-9 w-9 -ml-1 mr-1 rounded-lg text-sage hover:text-ivory hover:bg-white/[0.08]" aria-label="Seitenleiste lösen (automatisch ausblenden)" title="Seitenleiste lösen">
+              <button type="button" onClick={() => setSideMode('auto')} className="hidden md:grid place-items-center h-11 w-11 -ml-1 mr-1 rounded-lg text-sage hover:text-ivory hover:bg-white/[0.08]" aria-label="Seitenleiste lösen (automatisch ausblenden)" title="Seitenleiste lösen">
                 <PinOff size={18} strokeWidth={1.9} />
               </button>
             ) : (
-              <button type="button" onClick={() => setDrawer(true)} className="hidden md:grid place-items-center h-10 w-10 -ml-1 mr-1 rounded-xl text-ivory/90 hover:text-ivory hover:bg-white/[0.08] active:scale-95 transition" aria-label="Seitenleiste einblenden" title="Seitenleiste einblenden">
+              <button type="button" onClick={() => setDrawer(true)} className="hidden md:grid place-items-center h-11 w-11 -ml-1 mr-1 rounded-xl text-ivory/90 hover:text-ivory hover:bg-white/[0.08] active:scale-95 transition" aria-label="Seitenleiste einblenden" title="Seitenleiste einblenden">
                 <PanelLeft size={20} strokeWidth={1.9} />
               </button>
             )}
             {showBack ? (
-              <button onClick={goBack} className={`${backOnlyPhone ? 'flex md:hidden' : 'flex'} items-center h-11 pl-1 pr-2 -mr-1 text-ivory/95 active:opacity-50 rounded-lg hover:bg-white/[0.06]`} aria-label="Zurück">
+              <button onClick={goBack} className={`${backOnlyPhone ? 'flex md:hidden' : 'flex'} items-center h-11 min-w-[44px] pl-1 pr-2 -mr-1 text-ivory/95 active:opacity-50 rounded-lg hover:bg-white/[0.06]`} aria-label="Zurück">
                 <ChevronLeft size={28} strokeWidth={2.2} />
               </button>
             ) : <span className="w-2 md:hidden" />}
@@ -533,17 +534,17 @@ export default function AppLayout({ children, title, back, actions, wide = false
             </div>}
             <h1 className={`flex-1 min-w-0 truncate text-ivory font-semibold transition-[opacity,transform] duration-300 ease-[cubic-bezier(.32,.72,0,1)] ${showBack ? 'text-[1.0625rem] md:text-title3' : 'text-[1.0625rem] md:text-title3 md:!opacity-100 md:!translate-y-0'} ${!showBack && !scrolled ? 'opacity-0 translate-y-1' : 'opacity-100'} ${backOnlyPhone ? 'md:pl-1' : ''}`}>{title}</h1>
             {actions}
-            <NavLink to="/benachrichtigungen" className="relative grid place-items-center h-11 w-11 rounded-full text-ivory/90 hover:bg-white/[0.08] active:opacity-60" aria-label="Benachrichtigungen" title="Benachrichtigungen">
+            <NavLink to="/benachrichtigungen" className="relative grid place-items-center h-11 w-11 shrink-0 rounded-full text-ivory/90 hover:bg-white/[0.08] active:opacity-60" aria-label="Benachrichtigungen" title="Benachrichtigungen">
               <Bell size={22} strokeWidth={1.9} />
               {unread > 0 && (
-                <span className="absolute top-1.5 right-1 min-w-[18px] h-[18px] px-1 grid place-items-center rounded-full bg-[#E5484D] text-white text-[10px] font-semibold font-mono ring-2 ring-[rgb(var(--header-bg)/0.9)]">
+                <span className="absolute top-1.5 right-1 min-w-[18px] h-[18px] px-1 grid place-items-center rounded-full bg-[#BB3036] text-white text-[11px] font-semibold font-mono ring-2 ring-[rgb(var(--header-bg)/0.9)]">
                   {unread > 99 ? '99+' : unread}
                 </span>
               )}
             </NavLink>
-            <button type="button" onClick={() => setAccountOpen(true)} className={`${pinned ? 'md:hidden' : ''} relative grid place-items-center h-11 w-11 rounded-full active:opacity-60`} aria-label="Konto und Rolle">
+            <button type="button" onClick={() => setAccountOpen(true)} className={`${pinned ? 'md:hidden' : ''} relative grid place-items-center h-11 w-11 shrink-0 rounded-full active:opacity-60`} aria-label="Konto und Rolle">
               <Avatar name={user?.name} size={30} light />
-              {badges.linkedTotal > 0 && <span className="absolute top-1.5 right-1 h-2.5 w-2.5 rounded-full bg-[#E5484D] ring-2 ring-[rgb(var(--header-bg))]" />}
+              {badges.linkedTotal > 0 && <span className="absolute top-1.5 right-1 h-2.5 w-2.5 rounded-full bg-[#BB3036] ring-2 ring-[rgb(var(--header-bg))]" />}
             </button>
           </div>
         </header>
@@ -719,6 +720,11 @@ function MobileTabBar({ tabs, badges, pathname }) {
     window.addEventListener('resize', onResize);
     return () => { invalidate(); document.removeEventListener('focusin', onFocus); document.removeEventListener('focusout', onFocus); mo.disconnect(); cancelAnimationFrame(raf); window.removeEventListener('resize', onResize); };
   }, [native, tabs.map((t) => t.to).join(','), activeIndex, badgeKey]);
+  // Nach einem Neuladen kann die iOS-Leiste aus der letzten Ansicht noch
+  // über den Web-Tasten liegen. Im einfachen Modus immer zuerst ausblenden.
+  useEffect(() => {
+    if (simple && isNativeShell()) hideNativeTabs().catch(() => {});
+  }, [simple]);
   // Verschwindet die Web-Leiste (Abmelden, Anmeldeseite), verschwindet auch die native.
   useEffect(() => (native ? () => { hideNativeTabs().catch(() => {}); document.documentElement.style.setProperty('--dbz-tabbar-h', '0px'); } : undefined), [native]);
   useEffect(() => {
@@ -847,13 +853,13 @@ function MobileTabBar({ tabs, badges, pathname }) {
     >
       <div
         ref={innerRef}
-        className="relative flex px-2 pt-1.5 pb-1 touch-none"
-        onPointerDown={onPointerDown}
-        onPointerMove={onPointerMove}
+        className="relative flex px-[8px] pt-1.5 pb-1 touch-none"
+        onPointerDown={simple ? undefined : onPointerDown}
+        onPointerMove={simple ? undefined : onPointerMove}
         onPointerUp={(e) => release(e, false)}
         onPointerCancel={(e) => release(e, true)}
       >
-        <span ref={lensRef} aria-hidden="true" className="dbz-tab-lens absolute left-2 top-1.5 bottom-1 rounded-[1.1rem] origin-center will-change-transform" />
+        <span ref={lensRef} aria-hidden="true" className="dbz-tab-lens absolute left-[8px] top-1.5 bottom-1 rounded-[1.1rem] origin-center will-change-transform" />
         {tabs.map(({ to, label, icon: Icon }, i) => {
           const active = hover != null ? i === hover : i === activeIndex;
           const count = to === '/mehr' ? moreBadge : badgeFor(to, badges);
@@ -862,7 +868,7 @@ function MobileTabBar({ tabs, badges, pathname }) {
               key={to}
               to={to}
               draggable={false}
-              onClick={(e) => { if (st.current.suppress) { e.preventDefault(); st.current.suppress = false; } }}
+              onClick={(e) => { if (!simple && st.current.suppress) { e.preventDefault(); st.current.suppress = false; } }}
               aria-current={i === activeIndex ? 'page' : undefined}
               className={[
                 'dbz-tab relative z-[1] flex-1 min-w-0 flex flex-col items-center gap-[3px] pt-[6px] pb-[5px] rounded-[1.1rem] transition-colors duration-200',
@@ -872,12 +878,17 @@ function MobileTabBar({ tabs, badges, pathname }) {
               <span className={`relative transition-transform duration-300 ease-[cubic-bezier(.32,.72,0,1)] ${hover === i ? 'scale-[1.15]' : ''}`}>
                 <Icon size={24} strokeWidth={active ? 2.1 : 1.75} fill={active ? 'currentColor' : 'none'} fillOpacity={active ? 0.16 : 0} aria-hidden="true" />
                 {count > 0 && (
-                  <span className="dbz-tab-badge absolute -top-1.5 -right-3 min-w-[19px] h-[19px] px-[5px] grid place-items-center rounded-full bg-[#E5484D] text-white text-[10.5px] font-semibold tabular-nums">
+                  <span className="dbz-tab-badge absolute -top-1.5 -right-3 min-w-[19px] h-[19px] px-[5px] grid place-items-center rounded-full bg-[#BB3036] text-white text-[11px] font-semibold tabular-nums">
                     {count > 99 ? '99+' : count}
                   </span>
                 )}
               </span>
-              <span className={`text-[10.5px] leading-none tracking-[0.01em] truncate max-w-full px-0.5 ${active ? 'font-semibold' : 'font-medium'}`}>{TAB_LABEL[to] || label}</span>
+              <span className={`text-[11px] leading-none truncate max-w-full ${active ? 'font-semibold' : 'font-medium'}`}>
+                {SHORT_TAB_LABEL[to] ? <>
+                  <span className="max-[380px]:hidden">{TAB_LABEL[to] || label}</span>
+                  <span className="hidden max-[380px]:inline">{SHORT_TAB_LABEL[to]}</span>
+                </> : TAB_LABEL[to] || label}
+              </span>
             </NavLink>
           );
         })}

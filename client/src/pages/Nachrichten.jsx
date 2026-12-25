@@ -1,3 +1,4 @@
+import PendingAudio from '../components/PendingAudio.jsx';
 import { useRecorder } from '../lib/recorder.js';
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
@@ -99,21 +100,21 @@ export default function Nachrichten() {
           <Button variant="ghost" onClick={selection.clear}><X size={18} /> Abbrechen</Button>
         </div>
       ) : (
-        <div className="flex flex-wrap justify-end gap-2 mb-4">
+        <div className="flex flex-wrap justify-between gap-2 mb-3">
           {threads?.length > 0 && (
             <Button variant="ghost" disabled={!visibleThreads.length} onClick={() => selection.start()} aria-label="Auswählen" title="Auswählen"><ListChecks size={18} /> <span className="md:hidden lg:inline">Auswählen</span></Button>
           )}
-          <Button onClick={() => setView('new')}><Plus size={18} /> <span className="md:hidden lg:inline">Neue Nachricht</span><span className="hidden md:inline lg:hidden">Neu</span></Button>
+          <Button className="!rounded-full ml-auto" onClick={() => setView('new')}><Plus size={18} /> <span className="md:hidden lg:inline">Neue Nachricht</span><span className="hidden md:inline lg:hidden">Neu</span></Button>
         </div>
       )}
       {isStaff && <BroadcastList onOpen={(id) => { setBroadcastId(id); setView('broadcast'); }} />}
       {threads?.length > 0 && <div className="flex items-center gap-2 mb-4">
         <label className="relative min-w-0 flex-1">
           <Search size={17} className="absolute left-3 top-1/2 -translate-y-1/2 text-sage-muted"/>
-          <input disabled={selection.active} className="input pl-10 rounded-full min-h-11" type="search" aria-label="Gespräche durchsuchen" placeholder="Name, Klasse, Vorschau" value={query} onChange={e => setQuery(e.target.value)}/>
+          <input disabled={selection.active} className="input pl-10 rounded-full min-h-11" type="search" aria-label="Gespräche durchsuchen" placeholder="Suchen" value={query} onChange={e => setQuery(e.target.value)}/>
         </label>
         <button disabled={selection.active} aria-pressed={unreadOnly} onClick={() => setUnreadOnly(!unreadOnly)}
-          className="min-h-11 rounded-full bg-card border border-line px-3 text-footnote aria-pressed:bg-mint aria-pressed:text-onaccent">Ungelesen</button>
+          className="min-h-11 rounded-full bg-card border border-line px-3 text-footnote font-medium aria-pressed:bg-mint aria-pressed:text-onaccent">Ungelesen</button>
       </div>}
       {listError ? <LoadError error={listError} retry={() => loadThreads()} /> : !threads ? <Spinner /> : threads.length === 0 ? (
         <Card><EmptyState icon={MessagesSquare} title="Noch keine Nachrichten." /></Card>
@@ -124,17 +125,12 @@ export default function Nachrichten() {
             <ThreadRow key={t.id} t={t} selection={selection} active={view === 'thread' && activeId === t.id} onOpen={() => openThread(t.id)} onPeek={() => setPeekId(t.id)}>
               <Avatar name={t.otherName} size={44} />
               <div className="min-w-0 flex-1">
-                <div className="flex items-baseline justify-between gap-2">
-                  <span className={`text-body truncate ${t.unread > 0 ? 'font-semibold text-ivory' : 'text-ivory'}`} data-noi18n>{t.archived && 'Archiv · '}{t.otherName}</span>
-                  <span className={`text-caption shrink-0 ${t.unread > 0 ? 'text-mint-light dark:text-mint font-semibold' : 'text-sage-muted'}`}>{t.lastAt ? fmtShort(t.lastAt) : ''}</span>
+                <div className="flex items-baseline gap-2 mb-1">
+                  <span className="text-body font-semibold text-ivory truncate" data-noi18n>{t.archived && 'Archiv · '}{t.otherName}</span>
+                  {t.classNames?.length > 0 && <span className="text-caption text-sage-muted truncate max-w-[43%]" data-noi18n>{t.classNames.join(' · ')}</span>}
+                  <span className={`ml-auto text-caption shrink-0 ${t.unread > 0 ? 'text-mint-light dark:text-mint font-semibold' : 'text-sage-muted'}`}>{t.lastAt ? fmtShort(t.lastAt) : ''}</span>
                 </div>
-                {(t.classNames?.length > 0 || t.inboxLabel) && (
-                  <div className="flex items-center gap-1.5 min-w-0">
-                    {t.classNames?.map((c) => <span key={c} className="shrink-0 rounded-full bg-mint/10 text-mint-light dark:text-mint px-1.5 py-px text-[0.6875rem] font-semibold" data-noi18n>{c}</span>)}
-                    {/* „an Klassenleitung 3a“ nur, wenn es nicht schon aus der Klasse hervorgeht */}
-                    {t.inboxLabel && !(t.classNames?.length === 1 && t.inboxLabel.endsWith(t.classNames[0])) && <span className="text-caption text-sage-muted truncate">{t.inboxLabel}</span>}
-                  </div>
-                )}
+                {t.inboxLabel && !(t.classNames?.length === 1 && t.inboxLabel.endsWith(t.classNames[0])) && <div className="text-caption text-sage-muted truncate">{t.inboxLabel}</div>}
                 <div className="flex items-center gap-2">
                   <span className={`text-subhead truncate flex-1 ${t.unread > 0 ? 'text-sage' : 'text-sage-muted'}`} data-noi18n>{t.lastBody}</span>
                   {t.unread > 0 && <span className="min-w-[1.25rem] h-5 px-1.5 grid place-items-center rounded-full bg-mint text-onaccent text-caption font-semibold font-mono shrink-0">{t.unread}<span className="sr-only"> ungelesen</span></span>}
@@ -200,7 +196,7 @@ function ThreadRow({ t, selection, onOpen, onPeek, active, children }) {
       tabIndex={0}
       aria-pressed={selection.active ? selected : undefined}
       aria-current={active ? 'true' : undefined}
-      className={`px-4 py-3 flex items-center gap-3 cursor-pointer select-none transition-colors active:bg-hover hover:bg-hover/60 ${selected || active ? 'bg-mint/[0.07]' : ''}`}
+      className={`px-4 py-3.5 flex items-center gap-3 cursor-pointer select-none transition-colors active:bg-hover hover:bg-hover/60 ${selected || active ? 'bg-mint/[0.07]' : ''}`}
       onClick={() => { if (longPress.wasLongPress()) return; if (selection.active) selection.toggle(t.id); else onOpen(); }}
       onKeyDown={(e) => { if (e.key === 'Enter') (selection.active ? selection.toggle(t.id) : onOpen()); }}
     >
@@ -258,6 +254,23 @@ function ChatPeek({ t, onClose, onOpen, onRead, onSelect }) {
 }
 
 // --- Eingabezeile (Text + Bild/Datei + Sprachnachricht) -----------------------
+// Anhänge bleiben bis zur Sendebestätigung im Entwurf. Die Vorschau
+// hat nur während ihrer Anzeige eine lokale Adresse.
+function DraftAttachment({ file, busy, onRemove }) {
+  const audio = file.type.startsWith('audio/');
+  return (
+    <div className="mb-2 flex items-center gap-2 text-sm bg-subtle rounded-2xl pl-3 pr-1 py-1">
+      {audio ? <PendingAudio file={file} className="min-w-0 w-full" label="Sprachnachricht anhören" /> : (
+        <>
+          <FileText size={18} className="shrink-0 text-mint" />
+          <span className="min-w-0 truncate text-sage" data-noi18n>{file.name}</span>
+        </>
+      )}
+      <button type="button" disabled={busy} className="ml-auto shrink-0 grid place-items-center w-11 h-11 text-sage-muted hover:text-status-absent" onClick={onRemove} aria-label="Anhang entfernen"><X size={18} /></button>
+    </div>
+  );
+}
+
 function Composer({ onSend, autoFocus, draft, onDraft, group, lastId, onBusy }) {
   const toast = useToast();
   const [body, setText] = useState(draft?.body || '');
@@ -282,7 +295,14 @@ function Composer({ onSend, autoFocus, draft, onDraft, group, lastId, onBusy }) 
     if (f) setFile(f);
   }, 'sprachnachricht');
 
-  const pickKind = (f) => (f?.type?.startsWith('image') ? 'image' : f?.type?.startsWith('audio') ? 'audio' : 'file');
+  const message = useRef(null);
+  const compact = !onDraft;
+  useEffect(() => {
+    const field = message.current;
+    if (!compact || !field) return;
+    field.style.height = 'auto';
+    field.style.height = `${field.scrollHeight + 2}px`;
+  }, [body, compact, rec.recording]);
 
   const submit = async () => {
     if (busy || changed || (!body.trim() && !file)) return;
@@ -301,31 +321,24 @@ function Composer({ onSend, autoFocus, draft, onDraft, group, lastId, onBusy }) 
   };
 
   return (
-    <div className="p-3 border-t border-line/70">
+    <div className={`border-t border-line/70 ${compact ? "chat-compose" : "p-3"}`}>
       {changed && <div role="status" className="pb-2 text-sm text-sage">
         <p>Neue Nachricht im Chat. Dein Entwurf bleibt erhalten.</p>
         <button type="button" className="block min-h-11 font-semibold text-mint-light dark:text-mint" onClick={() => setStartedAt(lastId)}>Gelesen, weiter bearbeiten</button>
       </div>}
-      {file && (
-        <div className="mb-2 flex items-center gap-2 text-sm bg-subtle rounded-lg px-3 py-2">
-          <span className="min-w-0 truncate text-sage">
-            {pickKind(file) === 'image' ? '📷 Bild' : pickKind(file) === 'audio' ? '🎤 Sprachnachricht' : `📎 ${file.name}`}
-          </span>
-          <button disabled={busy} className="ml-auto shrink-0 grid place-items-center w-11 h-11 -my-2 text-sage-muted hover:text-status-absent" onClick={() => setFile(null)} aria-label="Anhang entfernen"><X size={16} /></button>
-        </div>
-      )}
+      {file && <DraftAttachment file={file} busy={busy} onRemove={() => setFile(null)} />}
 
       {rec.recording && <span hidden data-dbz-recording="true" />}
       {rec.recording ? (
-        <div className="flex items-center gap-3">
-          <span className="flex items-center gap-2 text-status-absent"><span className="w-2.5 h-2.5 rounded-full bg-status-absent animate-pulse" /> Aufnahme … {mmss(rec.seconds)}</span>
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="flex items-center gap-2 text-status-absent text-footnote"><span className="w-2.5 h-2.5 rounded-full bg-status-absent animate-pulse" /> Aufnahme … {mmss(rec.seconds)}</span>
           <div className="flex-1" />
           <Button size="sm" variant="ghost" onClick={rec.cancel}>Abbrechen</Button>
           <Button size="sm" onClick={rec.stop}><Square size={16} /> Fertig</Button>
         </div>
       ) : (
-        <div className="space-y-2">
-          <textarea aria-label="Nachricht" className="input chat-input !rounded-xl min-w-0 resize-none" rows={onDraft ? 3 : 1}
+        <div className={compact ? 'chat-write' : 'space-y-2'}>
+          <textarea ref={message} aria-label="Nachricht" className={`input chat-input min-w-0 resize-none ${compact ? '' : '!rounded-xl'}`} rows={onDraft ? 3 : 1}
             placeholder="Nachricht …" value={body} autoFocus={autoFocus} disabled={busy}
             onChange={(e) => setBody(e.target.value)}
             onKeyDown={(e) => { if (!group && e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); submit(); } }} />
@@ -650,7 +663,7 @@ function ThreadView({ id, onBack, onNew }) {
   const nameFor = (m) => viewerIsStaff && m.senderRole === 'staff' && m.senderId !== meId && (otherSenders.size > 1 || data.group);
   const hasColleagues = data.messages.some(nameFor);
   const items = layoutMessages(data.messages, meId);
-  const ROLE = { staff: 'Lehrkraft', student: 'Schüler', parent: 'Eltern' };
+  const ROLE = { staff: 'Team', student: 'Schüler', parent: 'Eltern' };
 
   return (
     <ChatFrame phone={phone} vv={vv}>
@@ -658,7 +671,7 @@ function ThreadView({ id, onBack, onNew }) {
       {phone ? (
         // iPhone: eigene Kopfzeile wie in Messenger-Apps (ganzer Bildschirm).
         <div className="nav-surface nav-glass shrink-0 relative z-[2] isolate flex items-center gap-2 pl-1 pr-3 pb-1.5" style={{ paddingTop: 'max(calc(env(safe-area-inset-top) + var(--dbz-edge, 0px)), 0.5rem)' }}>
-          <button onClick={onBack} className="grid place-items-center h-11 w-10 text-ivory active:opacity-50" aria-label="Zurück zur Übersicht"><ChevronLeft size={28} strokeWidth={2.2} /></button>
+          <button onClick={onBack} className="grid place-items-center h-11 w-11 shrink-0 text-ivory active:opacity-50" aria-label="Zurück zur Übersicht"><ChevronLeft size={28} strokeWidth={2.2} /></button>
           <Avatar name={data.otherName} size={36} light />
           <div className="min-w-0 flex-1">
             <div className="text-body font-semibold text-ivory truncate" data-noi18n>{data.otherName}</div>
@@ -679,7 +692,7 @@ function ThreadView({ id, onBack, onNew }) {
         </div>
       )}
 
-      <div ref={listRef} className="chat-surface flex-1 min-h-0 overflow-y-auto overscroll-contain px-3 sm:px-4 py-3">
+      <div ref={listRef} className="chat-surface flex-1 min-h-0 overflow-y-auto overscroll-contain px-[14px] sm:px-4 py-3">
         {items.map((it) => {
           if (it.type === 'day') {
             return (
@@ -706,13 +719,13 @@ function ThreadView({ id, onBack, onNew }) {
           // Gruppierte Blasen: auf der Absenderseite kleinere Ecken zwischen den Blasen.
           const corner = mine ? `rounded-br-md ${first ? '' : 'rounded-tr-md'}` : `rounded-bl-md ${first ? '' : 'rounded-tl-md'}`;
           return (
-            <div key={m.id} className={`flex items-end gap-1.5 ${mine ? 'justify-end' : 'justify-start'} ${first ? 'mt-3' : 'mt-1'}`}>
+            <div key={m.id} className={`flex items-end gap-1.5 ${mine ? 'justify-end' : 'justify-start'} ${first ? 'mt-[9px]' : 'mt-[3px]'}`}>
               {avatarSlot && (
                 <span className="w-7 shrink-0" aria-hidden="true">
                   {last && labelled && <span className="grid place-items-center h-7 w-7 rounded-full text-[0.625rem] font-bold text-white" style={{ background: color }}>{initials(m.senderName)}</span>}
                 </span>
               )}
-              <div className={`flex flex-col max-w-[80%] sm:max-w-[70%] ${mine ? 'items-end' : 'items-start'}`}>
+              <div className={`flex flex-col min-w-0 max-w-[78%] sm:max-w-[70%] ${mine ? 'items-end' : 'items-start'}`}>
                 <MessageBubble m={m} mine={mine} className={`${bubbleTone} ${corner}`} onActions={data.archived ? null : () => setPicker(m.id)}>
                   {labelled && first && (
                     <div className="flex items-baseline gap-1.5 mb-0.5 text-footnote font-semibold" style={{ color }}>
@@ -728,8 +741,8 @@ function ThreadView({ id, onBack, onNew }) {
                     {timeOf(m.createdAt)}
                     {/* Lesebestätigung: nur für Mitarbeitende (Server liefert sie Schülern/Eltern nicht). */}
                     {mine && m.read && (m.read.seen
-                      ? <span title={m.read.at ? `gelesen ${fmt(m.read.at)}` : 'gelesen'} className="inline-flex"><CheckCheck size={14} /></span>
-                      : <span title="noch nicht gelesen" className="inline-flex opacity-70"><Check size={14} /></span>)}
+                      ? <span role="img" aria-label={m.read.at ? `Gelesen am ${fmt(m.read.at)}` : "Gelesen"} title={m.read.at ? `gelesen ${fmt(m.read.at)}` : 'gelesen'} className="inline-flex"><CheckCheck size={14} /></span>
+                      : <span role="img" aria-label="Noch nicht gelesen" title="noch nicht gelesen" className="inline-flex opacity-70"><Check size={14} /></span>)}
                   </span>
                 </MessageBubble>
                 {m.broadcastId && !mine && !viewerIsStaff && !data.archived &&
@@ -835,8 +848,8 @@ function useVisualViewport() {
 function MessageBubble({ m, mine, className, onActions, children }) {
   const longPress = useLongPress(onActions, 450);
   return (
-    <div className={`group relative flex items-center gap-1 ${mine ? 'flex-row-reverse' : ''}`}>
-      <div {...(onActions ? longPress.handlers : {})} className={`rounded-[1.15rem] px-3 py-1.5 shadow-[0_1px_0.5px_rgba(0,0,0,0.08)] select-none sm:select-text ${className}`}>
+    <div className={`group relative flex min-w-0 max-w-full items-center gap-1 ${mine ? 'flex-row-reverse' : ''}`}>
+      <div {...(onActions ? longPress.handlers : {})} className={`min-w-0 rounded-[19px] px-[14px] py-2 select-none sm:select-text ${className}`}>
         {children}
       </div>
       {onActions && <ReactButton onClick={onActions} />}

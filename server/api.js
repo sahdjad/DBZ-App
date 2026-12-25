@@ -7755,7 +7755,14 @@ function upcomingFor(user, learners, days = 14, limit = 5) {
         time: ev.allDay ? '' : [ev.startTime, ev.endTime].filter(Boolean).join('–') });
     }
   }
-  return events.sort((a, b) => a.date.localeCompare(b.date) || (a.time || '').localeCompare(b.time || '')).slice(0, limit);
+  events.sort((a, b) => a.date.localeCompare(b.date) || (a.time || '').localeCompare(b.time || ''));
+  // Die nächste Stunde bleibt auch sichtbar, wenn vorher fünf Fristen anstehen.
+  const now = new Date();
+  const day = schoolDate.format(now);
+  const time = schoolTime.format(now);
+  const nextLesson = events.find(e => e.type === 'lesson' &&
+    (e.date > day || (e.date === day && e.time.split('–')[1] > time)));
+  return { upcoming: events.slice(0, limit), nextLesson: nextLesson || null };
 }
 
 function unreadMessagesFor(userId) {
@@ -7783,7 +7790,7 @@ router.get('/dashboard', requireAuth, (req, res) => {
     .slice(0, 3)
     .map((a) => announcementView(a, req.user));
   const learners = learningFor(req.user);
-  const upcoming = upcomingFor(req.user, learners);
+  const { upcoming, nextLesson } = upcomingFor(req.user, learners);
   const unreadMessages = unreadMessagesFor(req.user.id);
 
   const base = { user, notifications, unread, announcements, upcoming, unreadMessages, org: publicOrg(),
@@ -7804,7 +7811,12 @@ router.get('/dashboard', requireAuth, (req, res) => {
       // Klassensprecher-Karte (Protokoll) zeigen kann.
       role: req.user.role === ROLES.KLASSENSPRECHER ? 'klassensprecher' : 'schueler',
       attendance: attendanceStats(req.user.id),
-      openAssignments: open, reminders,
+      openAssignments: open, reminders, nextLesson,
+      learning: {
+        total: work.length,
+        passed: work.filter(a => a.studentStatus === 'passed').length,
+        missed: work.filter(a => a.studentStatus === 'missed').length,
+      },
       nextSession: nextSessionFor(req.user),
     });
   }
