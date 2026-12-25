@@ -131,7 +131,7 @@ export default function StudentProfil() {
         </Card>
       )}
 
-      {MANAGER.includes(user.role) && <FamilyCodeCard studentId={id} />}
+      {data.showFamilyCode && <FamilyCodeCard studentId={id} />}
 
       {/* Verhalten */}
       <Card className="p-4 sm:p-5 mt-4">

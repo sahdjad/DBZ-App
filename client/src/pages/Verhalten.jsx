@@ -189,10 +189,10 @@ function ManagerView() {
           <p className="text-caption text-sage-muted -mt-2">Eine kurze gesprochene Rückmeldung wirkt oft persönlicher, gerade wenn Eltern sie abends anhören.</p>
 
           <div className="flex flex-wrap gap-4 text-sm text-sage">
-            <label className="flex items-center gap-2">
+            <label className="flex min-h-11 items-center gap-2">
               <input type="checkbox" checked={form.visibleToStudent} onChange={(e) => setForm({ ...form, visibleToStudent: e.target.checked })} /> Für Schüler sichtbar
             </label>
-            <label className="flex items-center gap-2">
+            <label className="flex min-h-11 items-center gap-2">
               <input type="checkbox" checked={form.visibleToParent} onChange={(e) => setForm({ ...form, visibleToParent: e.target.checked })} /> Für Eltern sichtbar
             </label>
           </div>

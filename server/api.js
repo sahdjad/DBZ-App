@@ -38,6 +38,7 @@ import {
   verifyQrToken,
   audit,
   notify,
+  notifyBatch,
   markNotificationsRead,
   computeStanding,
   STANDING_WEIGHTS,
@@ -527,6 +528,17 @@ function requireAuth(req, res, next) {
   if (substituteExpired(user) && !OPEN_WHEN_EXPIRED.test(req.path))
     return res.status(403).json({ error: `Deine Vertretung ist am ${user.validUntil.split('-').reverse().join('.')} abgelaufen. Bitte wende dich an die Leitung.`, expired: true });
   req.user = user;
+  if (!inSandbox() && req.method === 'POST') {
+    const area = /^[/]threads(?:[/][^/]+[/]messages)?$|^[/]broadcasts$/.test(req.path) ? recent.messages
+      : /^[/]sessions[/][^/]+[/]attendance$/.test(req.path) ? recent.attendance : null;
+    if (area) {
+      const start = performance.now();
+      res.once('finish', () => {
+        area.push({ status: res.statusCode, ms: Math.round(performance.now() - start) });
+        if (area.length > 200) area.shift();
+      });
+    }
+  }
   touchLastSeen(user);
   next();
 }
@@ -1026,6 +1038,7 @@ router.post('/auth/register', async (req, res) => {
     email: email.trim(),
     passwordHash: await hashPassword(password),
     role: inv.intendedRole,
+    ...(inv.intendedRole === ROLES.VERTRETUNG ? { validUntil: todayIso() } : {}),
     classIds: inv.classId ? [inv.classId] : [],
     childIds: inv.childId ? [inv.childId] : [],
     profile: pr.profile,
@@ -1753,6 +1766,22 @@ router.delete('/classes/:id/backfill/:batch', requireAuth, requireRole(CLASS_MAN
 });
 
 // Live-Anwesenheit einer Sitzung (Verwalter).
+// Eine Erlaubnis ist noch kein Check-in. Beide Informationen separat führen.
+// Der Klassensprecher erhält nur den Typ, niemals einen Abwesenheitsgrund.
+function approvedFor(classId, date) {
+  const result = new Map();
+  for (const r of db.all('absence_requests')) {
+    if (r.classId !== classId || r.status !== 'approved' || (r.sessionDate || localDateKey(new Date(r.createdAt))) !== date) continue;
+    if (!result.has(r.studentId)) result.set(r.studentId, []);
+    result.get(r.studentId).push(r.requestType);
+  }
+  return result;
+}
+const attendanceVersion = r => r ? `${r.id}.${r.revision || 0}.${r.updatedAt || ''}` : 'open';
+function attendanceConflict(res) {
+  return res.status(409).json({ error: 'Der Eintrag wurde inzwischen geändert. Bitte den neuen Stand prüfen.' });
+}
+
 router.get('/sessions/:id/attendance', requireAuth, (req, res) => {
   const s = byId('sessions', req.params.id);
   if (!s) return res.status(404).json({ error: 'Sitzung nicht gefunden' });
@@ -1761,11 +1790,14 @@ router.get('/sessions/:id/attendance', requireAuth, (req, res) => {
     .all('users')
     .filter((u) => STUDENT_ROLES.includes(u.role) && (u.classIds || []).includes(s.classId));
   const records = db.all('attendance').filter((a) => a.sessionId === s.id);
+  const approved = approvedFor(s.classId, s.date);
   const list = students.map((st) => {
     const rec = records.find((a) => a.studentId === st.id);
     return {
       studentId: st.id,
       name: st.name,
+      version: attendanceVersion(rec),
+      approved: approved.get(st.id) || [],
       status: rec ? rec.status : 'open',
       minutesLate: rec ? rec.minutesLate : null,
       lateUnexcused: Boolean(rec?.lateUnexcused),
@@ -1798,6 +1830,9 @@ router.post('/sessions/:id/attendance', requireAuth, (req, res) => {
     if (!Number.isInteger(mins) || mins < 0 || mins > 600) return res.status(400).json({ error: 'Ungültige Minutenzahl' });
   }
   let rec = db.all('attendance').find((a) => a.sessionId === s.id && a.studentId === studentId);
+  const version = req.body?.version;
+  if (version != null ? version !== attendanceVersion(rec) : rec?.confirmedBy && rec.confirmedBy !== req.user.id)
+    return attendanceConflict(res);
   const before = rec ? { status: rec.status, minutesLate: rec.minutesLate } : null;
   if (!rec) {
     rec = {
@@ -1815,6 +1850,7 @@ router.post('/sessions/:id/attendance', requireAuth, (req, res) => {
     };
     db.insert('attendance', rec);
   } else {
+    rec.revision = (rec.revision || 0) + 1;
     rec.status = status;
     if (status === 'late') { if (req.body?.minutesLate !== undefined) rec.minutesLate = mins; } else rec.minutesLate = 0;
     rec.note = note !== undefined ? (note || null) : rec.note;
@@ -1845,6 +1881,7 @@ function attendanceStats(studentId, givenWin, opts = {}) {
   // Zusatzkurse zählen nicht in die Quote (opts.includeExtra: alles zeigen).
   const recs = db.all('attendance').filter((a) => a.studentId === studentId
     && (!opts.classId || a.classId === opts.classId)
+    && (!opts.classIds || opts.classIds.includes(a.classId))
     && (opts.includeExtra || countsForGrade(a.classId))
     && (!win || inWindow(dateOf(a), win)));
   const count = (st) => recs.filter((a) => a.status === st).length;
@@ -1886,6 +1923,7 @@ router.delete('/sessions/:id/attendance/:studentId', requireAuth, requireRole(CL
   const list = db.all('attendance');
   const idx = list.findIndex((a) => a.sessionId === s.id && a.studentId === req.params.studentId);
   if (idx < 0) return res.status(404).json({ error: 'Kein Eintrag vorhanden' });
+  if (req.query.version != null && req.query.version !== attendanceVersion(list[idx])) return attendanceConflict(res);
   const [removed] = list.splice(idx, 1);
   db.commit();
   audit(req.user.id, 'attendance.delete', 'attendance', removed.id, { status: removed.status, studentId: removed.studentId }, null);
@@ -2115,10 +2153,10 @@ router.get('/me/attendance', requireAuth, (req, res) => {
 
 // Zusammengeführtes Schüler-/Kind-Profil (Lehrer für Klassenschüler, Eltern für
 // eigene Kinder, Schüler für sich selbst). Sichtbarkeit serverseitig erzwungen.
-function studentAssignments(studentId) {
+function studentAssignments(studentId, classIds) {
   return db
     .all('assignments')
-    .filter((a) => targetsFor(a).includes(studentId))
+    .filter((a) => (!classIds || classIds.includes(a.classId)) && targetsFor(a).includes(studentId))
     .map((a) => {
       const sub = db.all('submissions').find((s) => s.assignmentId === a.id && s.studentId === studentId);
       const review = sub && sub.status !== 'submitted' ? db.all('reviews').find((r) => r.submissionId === sub.id) : null;
@@ -2146,7 +2184,11 @@ router.get('/students/:id/profile', requireAuth, (req, res) => {
     return res.status(404).json({ error: 'Schüler nicht gefunden' });
   if (!canViewStudent(req.user, student)) return res.status(403).json({ error: 'Kein Zugriff' });
 
-  let behavior = db.all('behavior_records').filter((r) => r.studentId === student.id);
+  const scoped = TEACHING_ROLES.includes(req.user.role);
+  const classes = (student.classIds || []).filter(id => !scoped || req.user.classIds?.includes(id));
+  const classIds = scoped ? classes : null;
+  let behavior = db.all('behavior_records').filter(r => r.studentId === student.id && (!scoped || classes.includes(r.classId)));
+  if (req.user.role === ROLES.VERTRETUNG) behavior = behavior.filter(r => r.createdBy === req.user.id);
   if (req.user.role === ROLES.ELTERN) behavior = behavior.filter((r) => r.visibleToParent);
   else if (req.user.id === student.id) behavior = behavior.filter((r) => r.visibleToStudent);
   behavior = behavior
@@ -2164,10 +2206,11 @@ router.get('/students/:id/profile', requireAuth, (req, res) => {
     student: {
       id: student.id,
       name: student.name,
-      classNames: (student.classIds || []).map((c) => findClass(c)?.name).filter(Boolean),
+      classNames: classes.map((c) => findClass(c)?.name).filter(Boolean),
     },
-    attendance: attendanceStats(student.id, null, { withRecords: true }),
-    assignments: studentAssignments(student.id),
+    showFamilyCode: isAdmin(req.user) || (req.user.role === ROLES.KLASSENLEHRER && classes.some(id => !isExtraClass(id))),
+    attendance: attendanceStats(student.id, null, { withRecords: true, classIds, includeExtra: scoped && classes.every(isExtraClass) }),
+    assignments: studentAssignments(student.id, classIds),
     behavior,
     viewerRole: req.user.role,
   });
@@ -2187,20 +2230,12 @@ router.get('/classes/:id/today-status', requireAuth, (req, res) => {
   const students = db.all('users').filter((u) => STUDENT_ROLES.includes(u.role) && (u.classIds || []).includes(klass.id));
   const session = db.all('sessions').find((s) => s.classId === klass.id && s.date === todayKey());
   const records = session ? db.all('attendance').filter((a) => a.sessionId === session.id) : [];
-  const today = todayKey();
-  const approvedSick = db
-    .all('absence_requests')
-    .filter((r) => r.status === 'approved' && (r.sessionDate || r.createdAt || '').slice(0, 10) === today);
-
-  const rows = students.map((s) => {
-    const rec = records.find((a) => a.studentId === s.id);
-    const sick = approvedSick.find((r) => r.studentId === s.id);
+  const approved = approvedFor(klass.id, todayKey());
+  const rows = students.map(s => {
+    const rec = records.find(a => a.studentId === s.id);
     return {
-      id: s.id,
-      name: s.name,
-      status: rec ? rec.status : sick ? 'excused' : 'open',
-      minutesLate: rec ? rec.minutesLate : null,
-      reasonCategory: sick ? sick.reasonCategory : null,
+      id: s.id, name: s.name, status: rec?.status || 'open',
+      minutesLate: rec?.minutesLate ?? null, approved: approved.get(s.id) || [],
     };
   });
   res.json({ hasSession: Boolean(session), rows });
@@ -2225,7 +2260,7 @@ router.get('/classes/:id/attendance-overview', requireAuth, (req, res) => {
   const students = db
     .all('users')
     .filter((u) => STUDENT_ROLES.includes(u.role) && (u.classIds || []).includes(klass.id));
-  const rows = students.map((s) => ({ id: s.id, name: s.name, role: s.role, ...attendanceStats(s.id) }));
+  const rows = students.map((s) => ({ id: s.id, name: s.name, role: s.role, ...attendanceStats(s.id, null, { classId: klass.id, includeExtra: true }) }));
   res.json({ rows });
 });
 
@@ -2240,14 +2275,14 @@ router.get('/classes/:id/roster', requireAuth, requireRole(CLASS_MANAGERS), (req
   const students = db
     .all('users')
     .filter((u) => STUDENT_ROLES.includes(u.role) && (u.classIds || []).includes(klass.id));
-  const assignments = db.all('assignments');
+  const assignments = db.all('assignments').filter(a => a.classId === klass.id);
   const submissions = db.all('submissions');
-  const penalties = db.all('penalties');
-  const behavior = db.all('behavior_records');
+  const penalties = db.all('penalties').filter(p => p.classId === klass.id);
+  const behavior = db.all('behavior_records').filter(b => b.classId === klass.id);
   const now = Date.now();
 
   const rows = students.map((s) => {
-    const att = attendanceStats(s.id);
+    const att = attendanceStats(s.id, null, { classId: klass.id, includeExtra: true });
     const attendanceRate = att.sessions ? Math.round(((att.present + att.late) / att.sessions) * 100) : null;
 
     let openAssignments = 0;
@@ -2357,6 +2392,18 @@ router.post('/students/:id/probation', requireAuth, requireRole(TEACHING_ROLES),
   res.json({ ok: true, probation: target.probation });
 });
 
+// Pro Prozess maximal 200 Messungen je Bereich. Keine Texte, Konten, URLs
+// oder IDs. Die Demo darf die Live-Messungen weder sehen noch verändern.
+const recent = { messages: [], attendance: [] };
+function serviceStats() {
+  if (inSandbox()) return null;
+  return Object.entries(recent).map(([name, rows]) => {
+    const times = rows.map(r => r.ms).sort((a,b) => a-b);
+    return { name, count: rows.length, conflicts: rows.filter(r => r.status === 409).length,
+      errors: rows.filter(r => r.status >= 500).length, p95: times[Math.ceil(times.length * 0.95)-1] ?? null };
+  });
+}
+
 // Schulweite Übersicht für die Leitung: Kennzahlen, offene Freigaben und eine
 // Aufstellung je Klasse. Bündelt Anwesenheit, Strafen und Registrierungen.
 router.get('/leadership/overview', requireAuth, requireRole(ROLES.SUPER_ADMIN, ROLES.LEITUNG), (_req, res) => {
@@ -2365,8 +2412,8 @@ router.get('/leadership/overview', requireAuth, requireRole(ROLES.SUPER_ADMIN, R
   const classes = db.all('classes');
   const penalties = db.all('penalties');
   const openPen = penalties.filter((p) => p.status === 'approved');
-  const rateOf = (s) => {
-    const a = attendanceStats(s.id);
+  const rateOf = (s, classId) => {
+    const a = attendanceStats(s.id, null, {classId, includeExtra: true});
     return a.sessions ? ((a.present + a.late) / a.sessions) * 100 : null;
   };
 
@@ -2391,9 +2438,9 @@ router.get('/leadership/overview', requireAuth, requireRole(ROLES.SUPER_ADMIN, R
   const classRows = classes
     .map((c) => {
       const cs = students.filter((s) => (s.classIds || []).includes(c.id));
-      const rates = cs.map(rateOf).filter((r) => r !== null);
+      const rates = cs.map(s => rateOf(s, c.id)).filter((r) => r !== null);
       const cids = new Set(cs.map((s) => s.id));
-      const cp = openPen.filter((p) => cids.has(p.studentId));
+      const cp = openPen.filter((p) => p.classId === c.id && cids.has(p.studentId));
       return {
         id: c.id,
         name: c.name,
@@ -2401,12 +2448,16 @@ router.get('/leadership/overview', requireAuth, requireRole(ROLES.SUPER_ADMIN, R
         attendanceRate: rates.length ? Math.round(rates.reduce((a, b) => a + b, 0) / rates.length) : null,
         openMoney: cp.filter((p) => p.type === 'money').reduce((x, p) => x + p.amount, 0),
         openPages: cp.filter((p) => p.type === 'pages').reduce((x, p) => x + p.amount, 0),
-        unexcused: cs.reduce((x, s) => x + attendanceStats(s.id).unexcused, 0),
+        unexcused: cs.reduce((x, s) => x + attendanceStats(s.id, null, {classId: c.id, includeExtra: true}).unexcused, 0),
       };
     })
     .sort((a, b) => a.name.localeCompare(b.name, 'de'));
 
-  res.json({ counts, penalties: penaltySummary, classes: classRows });
+  const coverage = {
+    unstaffed: classes.filter(c => c.active !== false && !boxMembers('klasse:' + c.id).length).map(c => c.name),
+    undated: users.filter(u => u.role === ROLES.VERTRETUNG && activeAccount(u) && !u.validUntil).length,
+  };
+  res.json({ counts, penalties: penaltySummary, classes: classRows, coverage, diagnostics: serviceStats() });
 });
 
 // =============================================================================
@@ -3618,7 +3669,7 @@ router.get('/submissions/:id/file/:fileId', requireAuth, async (req, res) => {
   const allowed =
     sub.studentId === req.user.id ||
     canManageClass(req.user, sub.classId) ||
-    canViewStudent(req.user, student);
+    (req.user.role === ROLES.ELTERN && canViewStudent(req.user, student));
   if (!allowed) return res.status(403).json({ error: 'Kein Zugriff' });
   const file = sub.files.find((f) => f.id === req.params.fileId);
   if (!file || file.deleted) return res.status(404).json({ error: 'Datei fehlt' });
@@ -4232,7 +4283,7 @@ router.get('/behavior', requireAuth, (req, res) => {
     const ids = childId ? [childId] : req.user.childIds || [];
     list = thisYearFor(req.user, all.filter((r) => ids.includes(r.studentId) && r.visibleToParent), (r) => r.createdAt);
   } else if (isClassManager(req.user)) {
-    list = all.filter((r) => canManageClass(req.user, r.classId));
+    list = all.filter(r => canSeeBehaviorRecord(req.user, r));
     if (req.query.studentId) list = list.filter((r) => r.studentId === req.query.studentId);
   } else {
     list = [];
@@ -4242,6 +4293,7 @@ router.get('/behavior', requireAuth, (req, res) => {
 });
 
 function canSeeBehaviorRecord(user, r) {
+  if (user.role === ROLES.VERTRETUNG && r.createdBy !== user.id) return false;
   if (isClassManager(user)) return canManageClass(user, r.classId);
   if (STUDENT_ROLES.includes(user.role)) return r.studentId === user.id && r.visibleToStudent;
   if (user.role === ROLES.ELTERN) return (user.childIds || []).includes(r.studentId) && r.visibleToParent;
@@ -5553,11 +5605,22 @@ const INBOXES = {
 const isFamily = (u) => STUDENT_ROLES.includes(u.role) || u.role === ROLES.ELTERN;
 const isStaff = (u) => CLASS_MANAGERS.includes(u.role);
 
+function activeAccount(u) {
+  return u?.status === 'active' && !substituteExpired(u) && (!u.roleOf || findUserById(u.roleOf)?.status === 'active');
+}
+const activeClass = id => {
+  const c = findClass(id);
+  return c && c.active !== false;
+};
+function contextsFor(family) {
+  const pupils = family.role === ROLES.ELTERN ? (family.childIds || []).map(findUserById) : [family];
+  return pupils.filter(u => activeAccount(u) && STUDENT_ROLES.includes(u.role)).flatMap(u =>
+    (u.classIds || []).filter(activeClass).map(classId => ({
+      classId, childId: u.id, className: findClass(classId).name, childName: u.name,
+    })));
+}
 function familyClassIds(family) {
-  if (STUDENT_ROLES.includes(family.role)) return family.classIds || [];
-  const set = new Set();
-  (family.childIds || []).forEach((ch) => (findUserById(ch)?.classIds || []).forEach((c) => set.add(c)));
-  return [...set];
+  return [...new Set(contextsFor(family).map(c => c.classId))];
 }
 
 // Alle Lehrkräfte (Klassenlehrer + Vertretung) der angegebenen Klassen.
@@ -5565,18 +5628,19 @@ function classManagersOfClasses(classIds) {
   const set = new Set(classIds);
   return db
     .all('users')
-    .filter((u) => u.status !== 'disabled' && TEACHING_ROLES.includes(u.role) && (u.classIds || []).some((c) => set.has(c)));
+    .filter((u) => activeAccount(u) && TEACHING_ROLES.includes(u.role) && (u.classIds || []).some((c) => set.has(c)));
 }
 
 // Postfach-Schlüssel: 'leitung' | 'system' | 'klasse:<classId>'
-// (bei Familien-Chats außerdem 'klasse' = Lehrkräfte aller Klassen der Familie).
+// Alte Klassenverläufe ohne eindeutige Zuordnung werden nicht neu verteilt.
 function boxLabel(key) {
   if (key === 'leitung' || key === 'system' || key === 'klasse') return INBOXES[key].label;
   if (String(key).startsWith('klasse:')) return `Klassenleitung ${findClass(key.slice(7))?.name || ''}`.trim();
   return 'DBZ';
 }
 function boxMembers(key) {
-  const active = db.all('users').filter((u) => u.status !== 'disabled');
+  if (String(key).startsWith('klasse:')) return activeClass(key.slice(7)) ? classManagersOfClasses([key.slice(7)]).map(u => u.id) : [];
+  const active = db.all('users').filter(activeAccount);
   if (key === 'system') {
     const admins = active.filter((u) => u.role === ROLES.SUPER_ADMIN);
     return (admins.length ? admins : active.filter((u) => u.role === ROLES.LEITUNG)).map((u) => u.id);
@@ -5585,24 +5649,18 @@ function boxMembers(key) {
     const leitung = active.filter((u) => u.role === ROLES.LEITUNG);
     return (leitung.length ? leitung : active.filter((u) => u.role === ROLES.SUPER_ADMIN)).map((u) => u.id);
   }
-  if (String(key).startsWith('klasse:')) return classManagersOfClasses([key.slice(7)]).map((u) => u.id);
   return [];
 }
 // Postfächer, für die eine mitarbeitende Person schreibt.
 function staffBoxes(u) {
+  if (!activeAccount(u)) return [];
   if (u.role === ROLES.SUPER_ADMIN) return ['system'];
   if (u.role === ROLES.LEITUNG) return ['leitung'];
-  if (TEACHING_ROLES.includes(u.role)) return (u.classIds || []).filter((c) => findClass(c)).map((c) => `klasse:${c}`);
+  if (TEACHING_ROLES.includes(u.role)) return (u.classIds || []).filter(activeClass).map((c) => `klasse:${c}`);
   return [];
 }
 // Familien-Postfach ('klasse' | 'leitung' | 'system') zu einem Mitarbeiter-Postfach.
 const familyInboxOfBox = (box) => (String(box).startsWith('klasse') ? 'klasse' : box);
-
-// Wer steht hinter einem Postfach eines Familien-Chats? (aktive Konten)
-function inboxMemberIds(inbox, family) {
-  if (inbox === 'klasse') return classManagersOfClasses(familyClassIds(family)).map((u) => u.id);
-  return boxMembers(inbox);
-}
 
 // Postfach eines Familien-Threads (gespeichert oder -- bei älteren Threads --
 // aus den Rollen der Mitarbeiterseite abgeleitet).
@@ -5624,30 +5682,35 @@ function threadFamily(t) {
 function familyInboxLabel(t) {
   const inbox = threadInbox(t);
   if (inbox !== 'klasse') return INBOXES[inbox]?.label || 'DBZ';
-  const fam = threadFamily(t);
-  const cls = fam ? familyClassIds(fam) : [];
-  return cls.length === 1 ? boxLabel(`klasse:${cls[0]}`) : INBOXES.klasse.label;
+  if (!t.context) return 'Früherer Klassenchat';
+  const { className, childName } = t.context;
+  return `Klassenleitung ${className}${t.parentChat && childName ? ' · ' + childName : ''}`;
 }
-
-// Postfächer, die eine Familie anschreiben darf.
 function familyInboxes(user) {
   if (!isFamily(user)) return [];
-  const hasClass = familyClassIds(user).length > 0;
-  let keys;
-  if (STUDENT_ROLES.includes(user.role)) keys = hasClass ? ['klasse'] : ['leitung', 'system'];
-  else keys = hasClass ? ['klasse', 'leitung'] : ['leitung', 'system'];
-  return keys
-    .filter((key) => inboxMemberIds(key, user).length > 0)
-    .map((key) => {
-      const cls = familyClassIds(user);
-      const name = key === 'klasse' && cls.length === 1 ? boxLabel(`klasse:${cls[0]}`) : INBOXES[key].label;
-      return { id: `inbox:${key}`, name, roleLabel: name, description: INBOXES[key].description };
-    });
+  const contexts = contextsFor(user);
+  const contacts = contexts.filter(c => boxMembers('klasse:' + c.classId).length).map(c => {
+    const name = 'Klassenleitung ' + c.className;
+    return {
+      id: contexts.length === 1 ? 'inbox:klasse' : 'inbox:klasse:' + c.classId + ':' + c.childId,
+      name, roleLabel: name, description: user.role === ROLES.ELTERN ? c.childName : 'Das zuständige Klassenteam liest mit.', ...c,
+    };
+  });
+  const keys = !contacts.length ? ['leitung', 'system'] : user.role === ROLES.ELTERN ? ['leitung'] : [];
+  return contacts.concat(keys.filter(k => boxMembers(k).length).map(k => ({
+    id: 'inbox:' + k, name: INBOXES[k].label, roleLabel: INBOXES[k].label, description: INBOXES[k].description,
+  })));
+}
+function contactFor(user, id) {
+  const items = familyInboxes(user);
+  // Ältere Clients dürfen nur bei eindeutiger Zuständigkeit direkt senden.
+  if (id === 'inbox:klasse') return contextsFor(user).length === 1 && items.find(x => x.classId);
+  return items.find(x => x.id === id);
 }
 
 // Schüler/Eltern, die eine mitarbeitende Person einzeln anschreiben darf.
 function reachablePeople(user) {
-  const users = db.all('users').filter((u) => u.status === 'active' && isFamily(u) && (!user.isDemo || u.isDemo));
+  const users = db.all('users').filter((u) => activeAccount(u) && isFamily(u) && (!user.isDemo || u.isDemo));
   if (isAdmin(user)) return users;
   if (!TEACHING_ROLES.includes(user.role)) return [];
   const mine = new Set(user.classIds || []);
@@ -5661,9 +5724,11 @@ function reachableBoxes(user) {
   return keys.filter((k) => !own.has(k) && boxMembers(k).length > 0);
 }
 // Rundnachricht-Ziele.
+// Gleiche Gruppengröße bedeutet nicht zwingend dieselben Empfänger.
+const recipientVersion = ids => sha256(JSON.stringify([...ids].sort()));
 function broadcastTargets(user) {
   const out = [];
-  const people = db.all('users').filter((u) => u.status === 'active' && (!user.isDemo || u.isDemo));
+  const people = db.all('users').filter((u) => activeAccount(u) && (!user.isDemo || u.isDemo));
   const students = (cid) => people.filter((u) => STUDENT_ROLES.includes(u.role) && (cid ? (u.classIds || []).includes(cid) : true));
   const parents = (cid) => people.filter((u) => u.role === ROLES.ELTERN && (cid ? familyClassIds(u).includes(cid) : true));
   if (isAdmin(user)) {
@@ -5673,7 +5738,7 @@ function broadcastTargets(user) {
   }
   const classes = isAdmin(user) ? db.all('classes') : db.all('classes').filter((c) => (user.classIds || []).includes(c.id));
   if (isAdmin(user) || TEACHING_ROLES.includes(user.role)) {
-    classes.forEach((c) => {
+    classes.filter(c => activeClass(c.id)).forEach((c) => {
       out.push({ id: `class:${c.id}:students`, name: `${c.name}: alle Schüler`, ids: students(c.id).map((u) => u.id) });
       out.push({ id: `class:${c.id}:parents`, name: `${c.name}: alle Eltern`, ids: parents(c.id).map((u) => u.id) });
     });
@@ -5681,30 +5746,67 @@ function broadcastTargets(user) {
   return out.filter((t) => t.ids.length > 0);
 }
 
-// Beteiligte eines Familien-Threads: die Familie + ALLE Mitglieder des
-// Postfachs (Klassenteam / Leitung / Systembetreuung) -- keine Isolation
-// einzelner Lehrkräfte mit einem Kind (Vermeidung von Fitna).
-function familyThreadParticipants(family, inbox, sender) {
-  const ids = [...new Set([family.id, ...inboxMemberIds(inbox, family), sender.id])];
-  const names = {};
-  ids.forEach((id) => { names[id] = findUserById(id)?.name || 'Unbekannt'; });
-  return { participantIds: ids, participantNames: names };
+// Teilnehmer werden beim Anlegen festgehalten. Ein Wechsel beginnt
+// einen neuen Verlauf. Frühere Inhalte werden nie an neue Konten verteilt.
+function threadBoxes(t) {
+  if (t.kind === 'staff') return t.boxes || [];
+  const inbox = threadInbox(t);
+  if (inbox === 'klasse') return t.context ? ['klasse:' + t.context.classId] : [];
+  return inbox ? [inbox] : [];
 }
-function staffThreadParticipants(boxes, sender) {
-  const ids = [...new Set([...boxes.flatMap(boxMembers), sender.id])];
-  const names = {};
-  ids.forEach((id) => { names[id] = findUserById(id)?.name || 'Unbekannt'; });
-  return { participantIds: ids, participantNames: names };
+function familyStillAssigned(t, family) {
+  if (!activeAccount(family) || !isFamily(family)) return false;
+  if (threadInbox(t) !== 'klasse') return true;
+  return !!t.context && contextsFor(family).some(c => c.classId === t.context.classId &&
+    (t.context.childId ? t.context.childId === c.childId : t.parentChat));
 }
-function findFamilyThread(familyId, inbox) {
-  return db.all('threads').find((x) => x.kind !== 'staff' && (x.familyId || threadFamily(x)?.id) === familyId && threadInbox(x) === inbox) || null;
+function mayReadThread(t, viewer) {
+  if (!t || !activeAccount(viewer) || !t.participantIds.includes(viewer.id)) return false;
+  if (isFamily(viewer)) return threadFamily(t)?.id === viewer.id;
+  if (!isStaff(viewer)) return false;
+  if (t.kind !== 'staff' && !familyStillAssigned(t, threadFamily(t))) return false;
+  return threadBoxes(t).some(k => boxMembers(k).includes(viewer.id) && (!t.members || t.members[k]?.includes(viewer.id)));
 }
-const sameBoxes = (a, b) => [...a].sort().join('|') === [...b].sort().join('|');
+function sameMembers(a, b) {
+  return a.length === b.length && a.every(id => b.includes(id));
+}
+function currentChat(t) {
+  if (!t.members || (t.kind !== 'staff' && !familyStillAssigned(t, threadFamily(t)))) return false;
+  return threadBoxes(t).every(k => t.members[k]?.length && sameMembers(t.members[k], boxMembers(k)));
+}
+function openChat({family, inbox, context, boxes}, createdAt) {
+  const meta = boxes ? {kind: 'staff', boxes} : {
+    familyId: family.id, parentChat: family.role === ROLES.ELTERN, inbox, context: context || null,
+  };
+  const chats = db.all('threads');
+  let t = chats.find(x => (boxes
+    ? x.kind === 'staff' && sameMembers(x.boxes || [], boxes)
+    : x.familyId === family.id && x.inbox === inbox &&
+      x.context?.classId === context?.classId && x.context?.childId === context?.childId)
+    && currentChat(x));
+  if (t) return t;
+  const members = Object.fromEntries(threadBoxes(meta).map(k => [k, boxMembers(k)]));
+  const participantIds = [...new Set([...Object.values(members).flat(), ...(family ? [family.id] : [])])];
+  t = { ...meta, id: newId('thread'), members, participantIds, messages: [], reads: {}, createdAt };
+  chats.push(t);
+  return t;
+}
+function visibleNote(n, user) {
+  return n.type !== 'message' || (n.groupId && mayReadThread(byId('threads', n.groupId), user));
+}
+function staffContext(recipient, from, childId, broadcast = false) {
+  const options = contextsFor(recipient).filter(c => 'klasse:' + c.classId === from);
+  if (childId) return options.find(c => c.childId === childId);
+  if (options.length === 1) return options[0];
+  // Ein Klassenbrief geht an ein Elternkonto nur einmal.
+  if (broadcast && options.length > 1) return {classId: options[0].classId, className: options[0].className};
+  return null;
+}
 
 // Postfach, für das `user` in diesem Thread spricht.
 function viewerBox(t, user) {
   if (t.kind === 'staff') return (t.boxes || []).find((b) => boxMembers(b).includes(user.id) || staffBoxes(user).includes(b)) || null;
-  if (isStaff(user)) return threadInbox(t);
+  if (isStaff(user)) return threadBoxes(t)[0] || null;
   return null;
 }
 
@@ -5717,7 +5819,7 @@ function threadTitle(t, viewer) {
   }
   if (isFamily(viewer)) return familyInboxLabel(t);
   const fam = threadFamily(t);
-  if (fam) return fam.name + (fam.role === ROLES.ELTERN ? ' (Eltern)' : '');
+  if (fam) return fam.name + (fam.role === ROLES.ELTERN ? (t.context?.childName ? ' · ' + t.context.childName : ' (Eltern)') : '');
   // Ältere Direktgespräche zwischen Mitarbeitenden: Postfach statt Name.
   const other = t.participantIds.map(findUserById).find((u) => u && u.id !== viewer.id);
   return other ? (staffBoxes(other)[0] ? boxLabel(staffBoxes(other)[0]) : other.name) : 'Unbekannt';
@@ -5744,7 +5846,7 @@ function msgPreview(m) {
 // Postfach; nur Kolleg(inn)en desselben Postfachs sehen zusätzlich den Namen.
 function senderLabel(m, t, viewer) {
   const sender = findUserById(m.senderId);
-  const staffSender = sender ? isStaff(sender) : Boolean(m.box);
+  const staffSender = Boolean(m.box) || (sender && isStaff(sender));
   if (!staffSender) return m.senderName;
   const box = m.box || (t?.kind === 'staff' ? staffBoxes(sender || {})[0] : threadInbox(t || {}));
   const label = t && t.kind !== 'staff' && familyInboxOfBox(box) === threadInbox(t) ? familyInboxLabel(t) : boxLabel(box);
@@ -5774,7 +5876,7 @@ function readInfo(m, t, viewer) {
 // Grobe Rolle des Absenders für die Darstellung (Farben im Chat).
 function senderKind(m) {
   const u = findUserById(m.senderId);
-  if (u ? isStaff(u) : Boolean(m.box)) return 'staff';
+  if (m.box || (u && isStaff(u))) return 'staff';
   if (u && u.role === ROLES.ELTERN) return 'parent';
   return 'student';
 }
@@ -5799,12 +5901,15 @@ function messageView(m, t = null, viewer = null) {
     reactions: m.reactions || {},
     recalled: false,
     broadcast: Boolean(m.broadcastId),
+    broadcastId: m.broadcastId || null,
+    replyToBroadcast: m.replyToBroadcast || null,
     ...(viewer && isStaff(viewer) ? { read: readInfo(m, t, viewer) } : {}),
   };
 }
 
 /** Baut eine neue Nachricht (inkl. optionaler Datei) aus dem Request. */
 async function buildMessage(req, box = null) {
+  if (req.file) await persistUpload(req.file);
   const now = new Date().toISOString();
   const msg = {
     id: newId('msg'),
@@ -5816,7 +5921,6 @@ async function buildMessage(req, box = null) {
     ...(box ? { box } : {}),
   };
   if (req.file) {
-    await persistUpload(req.file);
     msg.file = {
       filename: req.file.filename,
       originalName: req.file.originalname,
@@ -5833,13 +5937,13 @@ function threadListView(t, viewer) {
   const msgs = visibleMessages(t, userId);
   const last = msgs[msgs.length - 1] || null;
   const readAt = t.reads?.[userId] || '';
-  const unread = msgs.filter((m) => m.senderId !== userId && m.createdAt > readAt).length;
+  const unread = countThreadUnread(t, viewer, readAt);
   const staffView = isStaff(viewer);
   let inboxLabel = null;
   if (staffView) inboxLabel = t.kind === 'staff' ? `als ${boxLabel(viewerBox(t, viewer))}` : `an ${familyInboxLabel(t)}`;
   // Mitarbeitende sehen bei Familien-Chats die Klasse(n) – zum schnellen Einordnen.
   const fam = staffView && t.kind !== 'staff' ? threadFamily(t) : null;
-  const classNames = fam ? familyClassIds(fam).map((c) => findClass(c)?.name).filter(Boolean) : [];
+  const classNames = fam && t.context ? [t.context.className] : [];
   return {
     id: t.id,
     otherName: threadTitle(t, viewer),
@@ -5847,33 +5951,54 @@ function threadListView(t, viewer) {
     inboxLabel,
     group: t.participantIds.length > 2,
     ...(classNames.length ? { classNames } : {}),
-    lastBody: msgPreview(last),
+    lastBody: last?.recalled ? 'Nachricht zurückgerufen' : msgPreview(last),
+    archived: !currentChat(t),
     lastAt: t.lastMessageAt,
     unread,
   };
 }
 
-function notifyThreadMessage(t, msg, sender, only = null) {
-  t.participantIds
-    .filter((id) => id !== sender.id && (!only || only.includes(id)))
-    .forEach((id) => {
-      const viewer = findUserById(id);
-      const from = viewer ? senderLabel(msg, t, viewer) : boxLabel(msg.box);
-      notify(id, { type: 'message', level: 'info', title: from, body: msgPreview(msg).slice(0, 140), deepLink: `/nachrichten/${t.id}`, refId: msg.id, groupId: t.id });
-    });
+function threadNotes(t, msg, sender, only = null) {
+  return (only || t.participantIds).filter(id => id !== sender.id).map(id => ({
+    userId: id, type: 'message', level: 'info', title: senderLabel(msg, t, findUserById(id)),
+    body: msgPreview(msg), pushBody: 'Neue Nachricht im Postfach', deepLink: `/nachrichten/${t.id}`,
+    refId: msg.id, groupId: t.id,
+  }));
+}
+function appendMessage(t, msg) {
+  t.messages.push(msg);
+  t.lastMessageAt = msg.createdAt;
+  t.reads[msg.senderId] = msg.createdAt;
+  for (const n of db.all('notifications')) {
+    if (n.userId === msg.senderId && n.type === 'message' && n.groupId === t.id) n.read = true;
+  }
+}
+function countThreadUnread(t, viewer, readAt = t.reads?.[viewer.id] || '') {
+  const after = clearedAt(t, viewer.id);
+  return t.messages.filter(m => !m.recalled && m.senderId !== viewer.id &&
+    m.createdAt > readAt && m.createdAt > after && !(m.broadcastId && isStaff(viewer))).length;
 }
 
 router.get('/message-contacts', requireAuth, (req, res) => {
-  if (isFamily(req.user)) return res.json({ contacts: familyInboxes(req.user) });
+  if (isFamily(req.user)) {
+    const unavailable = contextsFor(req.user).filter(c => !boxMembers('klasse:' + c.classId).length);
+    return res.json({ contacts: familyInboxes(req.user), unavailable });
+  }
   if (!isStaff(req.user)) return res.json({ contacts: [] });
   const boxes = reachableBoxes(req.user).map((k) => ({
     id: `box:${k}`, name: boxLabel(k),
     description: k === 'leitung' ? 'Organisation, Schüler-Anliegen, Entscheidungen' : k === 'system' ? 'Technik, Konten, App-Probleme' : 'Lehrkräfte dieser Klasse',
   }));
   const people = reachablePeople(req.user)
-    .map((u) => ({ id: u.id, name: u.name, roleLabel: u.role === ROLES.ELTERN ? 'Eltern' : ROLE_LABELS[u.role], classNames: familyClassIds(u).map((c) => findClass(c)?.name).filter(Boolean) }))
+    .flatMap(u => {
+      const entry = { id: u.id, name: u.name, roleLabel: ROLE_LABELS[u.role] };
+      if (isAdmin(req.user)) return [{ ...entry, classNames: familyClassIds(u).map(c => findClass(c).name) }];
+      return contextsFor(u).filter(c => req.user.classIds.includes(c.classId)).map(c => ({
+        ...entry, ...c, classNames: [c.className], asBox: 'klasse:' + c.classId,
+      }));
+    })
     .sort((a, b) => a.name.localeCompare(b.name, 'de'));
-  const broadcasts = broadcastTargets(req.user).map(({ id, name, ids }) => ({ id: `bc:${id}`, name, count: ids.length }));
+  const broadcasts = broadcastTargets(req.user).map(({ id, name, ids }) => ({ id: `bc:${id}`, name, count: ids.length, version: recipientVersion(ids), asBox: isAdmin(req.user) ? staffBoxes(req.user)[0] : 'klasse:' + id.split(':')[1] }));
   const sendAs = staffBoxes(req.user).map((k) => ({ key: k, label: boxLabel(k) }));
   res.json({ contacts: [], boxes, people, broadcasts, sendAs });
 });
@@ -5889,7 +6014,7 @@ router.get('/threads', requireAuth, (req, res) => {
   const staffView = isStaff(req.user);
   const list = db
     .all('threads')
-    .filter((t) => t.participantIds.includes(req.user.id))
+    .filter((t) => mayReadThread(t, req.user))
     .filter((t) => {
       const msgs = visibleMessages(t, req.user.id);
       if (!msgs.length) return false;
@@ -5907,77 +6032,46 @@ router.get('/threads', requireAuth, (req, res) => {
 // Klassen wählt; sonst das einzige Postfach).
 function pickSenderBox(user, wanted) {
   const own = staffBoxes(user);
-  if (wanted && own.includes(wanted)) return wanted;
-  return own[0] || null;
+  if (wanted) return own.includes(wanted) ? wanted : null;
+  return own.length === 1 ? own[0] : null;
 }
 
 router.post('/threads', requireAuth, upload.single('file'), async (req, res) => {
   const recipientId = String(req.body?.recipientId || '');
   if (!(req.body?.body || '').trim() && !req.file) return res.status(400).json({ error: 'Nachricht darf nicht leer sein' });
-  const now = new Date().toISOString();
-  let t;
-  let msg;
-
-  if (recipientId.startsWith('inbox:')) {
-    // Familie -> Postfach
-    const inbox = recipientId.slice(6);
-    if (!INBOXES[inbox]) return res.status(404).json({ error: 'Empfänger nicht gefunden' });
-    if (!familyInboxes(req.user).some((c) => c.id === recipientId)) return res.status(403).json({ error: 'An dieses Postfach kannst du nicht schreiben' });
-    msg = await buildMessage(req);
-    const { participantIds, participantNames } = familyThreadParticipants(req.user, inbox, req.user);
-    t = findFamilyThread(req.user.id, inbox);
-    if (!t) {
-      t = { id: newId('thread'), participantIds, participantNames, inbox, familyId: req.user.id, messages: [], reads: {}, createdAt: now };
-      db.all('threads').push(t);
-    } else {
-      t.participantIds = participantIds;
-      t.participantNames = { ...t.participantNames, ...participantNames };
-      t.familyId = req.user.id;
+  const resolveTarget = () => {
+    if (!activeAccount(req.user)) return null;
+    if (recipientId.startsWith('inbox:')) {
+      const contact = contactFor(req.user, recipientId);
+      if (!contact || (req.body?.classId && contact.classId !== req.body.classId) ||
+          (req.body?.childId && contact.childId !== req.body.childId)) return null;
+      const { childId, childName, classId, className } = contact;
+      return { family: req.user, inbox: recipientId.split(':')[1],
+        context: classId ? { childId, childName, classId, className } : null };
     }
-  } else if (recipientId.startsWith('box:')) {
-    // Postfach -> Postfach (Mitarbeitende untereinander)
-    const target = recipientId.slice(4);
-    if (!reachableBoxes(req.user).includes(target)) return res.status(403).json({ error: 'An dieses Postfach kannst du nicht schreiben' });
     const from = pickSenderBox(req.user, req.body?.asBox);
-    if (!from) return res.status(403).json({ error: 'Kein Absender-Postfach' });
-    msg = await buildMessage(req, from);
-    const boxes = [from, target];
-    const { participantIds, participantNames } = staffThreadParticipants(boxes, req.user);
-    t = db.all('threads').find((x) => x.kind === 'staff' && sameBoxes(x.boxes || [], boxes));
-    if (!t) {
-      t = { id: newId('thread'), kind: 'staff', boxes, participantIds, participantNames, messages: [], reads: {}, createdAt: now };
-      db.all('threads').push(t);
-    } else {
-      t.participantIds = participantIds;
-      t.participantNames = { ...t.participantNames, ...participantNames };
+    if (!from) return null;
+    if (recipientId.startsWith('box:')) {
+      const to = recipientId.slice(4);
+      return reachableBoxes(req.user).includes(to) ? { boxes: [from, to], from } : null;
     }
-  } else {
-    // Mitarbeitende -> einzelne(r) Schüler/Eltern
-    const recipient = findUserById(recipientId);
-    if (!recipient) return res.status(404).json({ error: 'Empfänger nicht gefunden' });
-    if (isFamily(req.user)) return res.status(403).json({ error: 'Bitte ein Postfach auswählen' });
-    if (!reachablePeople(req.user).some((u) => u.id === recipient.id)) return res.status(403).json({ error: 'Nachricht an diese Person ist nicht erlaubt' });
-    const from = pickSenderBox(req.user, req.body?.asBox);
-    if (!from) return res.status(403).json({ error: 'Kein Absender-Postfach' });
+    const family = reachablePeople(req.user).find(u => u.id === recipientId);
+    if (!family || !activeAccount(family)) return null;
     const inbox = familyInboxOfBox(from);
-    msg = await buildMessage(req, from);
-    const { participantIds, participantNames } = familyThreadParticipants(recipient, inbox, req.user);
-    t = findFamilyThread(recipient.id, inbox);
-    if (!t) {
-      t = { id: newId('thread'), participantIds, participantNames, inbox, familyId: recipient.id, messages: [], reads: {}, createdAt: now };
-      db.all('threads').push(t);
-    } else {
-      t.participantIds = participantIds;
-      t.participantNames = { ...t.participantNames, ...participantNames };
-      t.familyId = recipient.id;
-    }
-  }
-  t.messages.push(msg);
-  t.lastMessageAt = now;
-  t.reads = t.reads || {};
-  t.reads[req.user.id] = now;
-  db.commit();
-  notifyThreadMessage(t, msg, req.user);
+    const context = inbox === 'klasse' ? staffContext(family, from, req.body?.childId) : null;
+    if (inbox === 'klasse' && !context) return null;
+    return { family, inbox, context, from };
+  };
+  const initial = resolveTarget();
+  if (!initial) return res.status(403).json({ error: 'Diese Auswahl ist nicht verfügbar. Bitte Kind und Postfach erneut wählen.' });
+  const msg = await buildMessage(req, initial.from);
+  const target = resolveTarget();
+  if (!target || target.from !== initial.from || target.context?.classId !== initial.context?.classId ||
+      target.context?.childId !== initial.context?.childId)
+    return res.status(409).json({ error: 'Die Zuständigkeit hat sich geändert. Bitte neu auswählen.' });
+  const t = openChat(target, msg.createdAt);
+  appendMessage(t, msg);
+  notifyBatch(threadNotes(t, msg, req.user));
   res.json({ threadId: t.id });
 });
 
@@ -5991,41 +6085,41 @@ router.post('/broadcasts', requireAuth, requireRole(CLASS_MANAGERS), upload.sing
   if (!target) return res.status(403).json({ error: 'Diese Empfängergruppe ist nicht erlaubt' });
   if (!(req.body?.body || '').trim() && !req.file) return res.status(400).json({ error: 'Nachricht darf nicht leer sein' });
   const from = pickSenderBox(req.user, req.body?.asBox);
-  if (!from) return res.status(403).json({ error: 'Kein Absender-Postfach' });
+  if (!from || (!isAdmin(req.user) && from !== 'klasse:' + target.id.split(':')[1]))
+    return res.status(403).json({ error: 'Dieses Postfach passt nicht zur Empfängergruppe.' });
+  if ((req.body?.expectedCount != null && Number(req.body.expectedCount) !== target.ids.length) ||
+      (req.body?.recipientVersion && req.body.recipientVersion !== recipientVersion(target.ids)))
+    return res.status(409).json({ error: 'Die Gruppe hat sich geändert. Bitte neu auswählen.' });
   const inbox = familyInboxOfBox(from);
   const base = await buildMessage(req, from);
+  const current = broadcastTargets(req.user).find(x => x.id === targetId);
+  if (!current || !sameMembers(target.ids, current.ids) || !staffBoxes(req.user).includes(from))
+    return res.status(409).json({ error: 'Die Gruppe hat sich geändert. Bitte neu auswählen.' });
   const bc = {
+    team: boxMembers(from),
     id: newId('bcast'), box: from, senderId: req.user.id, senderName: req.user.name,
     target: target.id, targetLabel: target.name, body: base.body, file: base.file || null,
     recipientIds: target.ids, threadIds: {}, createdAt: base.createdAt,
   };
-  const threads = db.all('threads');
+  const notes = [];
   for (const rid of target.ids) {
-    const recipient = findUserById(rid);
-    if (!recipient) continue;
-    const { participantIds, participantNames } = familyThreadParticipants(recipient, inbox, req.user);
-    let t = findFamilyThread(rid, inbox);
-    if (!t) {
-      t = { id: newId('thread'), participantIds, participantNames, inbox, familyId: rid, messages: [], reads: {}, createdAt: base.createdAt };
-      threads.push(t);
-    } else {
-      t.participantIds = participantIds;
-      t.participantNames = { ...t.participantNames, ...participantNames };
-    }
+    const family = findUserById(rid);
+    const context = inbox === 'klasse' ? staffContext(family, from, null, true) : null;
+    const t = openChat({ family, inbox, context }, base.createdAt);
     const m = { ...base, id: newId('msg'), reactions: {}, broadcastId: bc.id };
-    t.messages.push(m);
-    t.lastMessageAt = base.createdAt;
-    t.reads = t.reads || {};
-    t.reads[req.user.id] = base.createdAt;
+    appendMessage(t, m);
     bc.threadIds[rid] = t.id;
-    // Nur die Empfänger(innen) benachrichtigen, nicht jedes Mal das ganze Postfach.
-    notifyThreadMessage(t, m, req.user, [rid]);
+    notes.push(...threadNotes(t, m, req.user, [rid]));
   }
-  db.insert('broadcasts', bc);
+  db.all('broadcasts').push(bc);
+  notifyBatch(notes);
   audit(req.user.id, 'message.broadcast', 'broadcast', bc.id, null, { target: target.id, count: target.ids.length });
   res.json({ broadcast: broadcastView(bc) });
 });
 
+function mayViewBroadcast(bc, user) {
+  return staffBoxes(user).includes(bc.box) && (bc.team || [bc.senderId]).includes(user.id);
+}
 function broadcastView(bc) {
   const read = bc.recipientIds.filter((rid) => {
     const t = byId('threads', bc.threadIds?.[rid]);
@@ -6033,7 +6127,7 @@ function broadcastView(bc) {
   }).length;
   const replies = bc.recipientIds.filter((rid) => {
     const t = byId('threads', bc.threadIds?.[rid]);
-    return t && t.messages.some((m) => m.senderId === rid && m.createdAt > bc.createdAt);
+    return t && t.messages.some((m) => m.senderId === rid && m.replyToBroadcast === bc.id && !m.recalled);
   }).length;
   return {
     id: bc.id, fromLabel: boxLabel(bc.box), senderName: bc.senderName, targetLabel: bc.targetLabel,
@@ -6042,20 +6136,19 @@ function broadcastView(bc) {
   };
 }
 router.get('/broadcasts', requireAuth, requireRole(CLASS_MANAGERS), (req, res) => {
-  const mine = new Set(staffBoxes(req.user));
-  const list = db.all('broadcasts').filter((b) => mine.has(b.box) || b.senderId === req.user.id)
+  const list = db.all('broadcasts').filter((b) => mayViewBroadcast(b, req.user))
     .sort((a, b) => b.createdAt.localeCompare(a.createdAt)).slice(0, 50).map(broadcastView);
   res.json({ broadcasts: list });
 });
 // Wer hat eine Rundnachricht gelesen? (Namen nur für das Absender-Postfach)
 router.get('/broadcasts/:id', requireAuth, requireRole(CLASS_MANAGERS), (req, res) => {
   const bc = byId('broadcasts', req.params.id);
-  if (!bc || !(staffBoxes(req.user).includes(bc.box) || bc.senderId === req.user.id)) return res.status(404).json({ error: 'Nicht gefunden' });
+  if (!bc || !mayViewBroadcast(bc, req.user)) return res.status(404).json({ error: 'Nicht gefunden' });
   const rows = bc.recipientIds.map((rid) => {
     const u = findUserById(rid);
     const t = byId('threads', bc.threadIds?.[rid]);
     const at = t?.reads?.[rid];
-    return { id: rid, name: u?.name || 'Gelöschtes Konto', roleLabel: u?.role === ROLES.ELTERN ? 'Eltern' : 'Schüler', readAt: at && at >= bc.createdAt ? at : null, threadId: t?.id || null, lastSeenAt: u?.lastSeenAt || null };
+    return { id: rid, name: u?.name || 'Gelöschtes Konto', roleLabel: u?.role === ROLES.ELTERN ? 'Eltern' : 'Schüler', readAt: at && at >= bc.createdAt ? at : null, threadId: mayReadThread(t, req.user) ? t.id : null, lastSeenAt: mayReadThread(t, req.user) ? u?.lastSeenAt || null : null };
   }).sort((a, b) => (a.readAt ? 1 : 0) - (b.readAt ? 1 : 0) || a.name.localeCompare(b.name, 'de'));
   res.json({ broadcast: broadcastView(bc), recipients: rows });
 });
@@ -6071,7 +6164,7 @@ router.post('/threads/bulk', requireAuth, (req, res) => {
   const wanted = new Set(ids.map(String));
   let changed = 0;
   for (const t of db.all('threads')) {
-    if (!wanted.has(t.id) || !t.participantIds.includes(req.user.id)) continue;
+    if (!wanted.has(t.id) || !mayReadThread(t, req.user)) continue;
     t.reads = t.reads || {};
     t.reads[req.user.id] = now;
     if (action === 'delete') { t.clearedAt = t.clearedAt || {}; t.clearedAt[req.user.id] = now; }
@@ -6084,7 +6177,7 @@ router.post('/threads/bulk', requireAuth, (req, res) => {
 
 router.get('/threads/:id', requireAuth, (req, res) => {
   const t = byId('threads', req.params.id);
-  if (!t || !t.participantIds.includes(req.user.id)) return res.status(403).json({ error: 'Kein Zugriff' });
+  if (!t || !mayReadThread(t, req.user)) return res.status(403).json({ error: 'Kein Zugriff' });
   // ?peek=1: Vorschau (langes Drücken in der Liste) – markiert nichts als gelesen.
   const peekOnly = req.query.peek === '1';
   if (!peekOnly) {
@@ -6098,13 +6191,14 @@ router.get('/threads/:id', requireAuth, (req, res) => {
   const fam = threadFamily(t);
   let subtitle = null;
   if (t.kind === 'staff') subtitle = `Du schreibst als ${boxLabel(viewerBox(t, req.user))}`;
-  else if (staffView) subtitle = `Postfach ${familyInboxLabel(t)} · alle im Postfach lesen mit`;
+  else if (staffView) subtitle = `${t.context?.className || familyInboxLabel(t)} · Team liest mit`;
   else subtitle = 'Wird vom ganzen Team gelesen';
   res.json({
     thread: {
       id: t.id,
       otherName: threadTitle(t, req.user),
       subtitle,
+      archived: !currentChat(t),
       group: t.participantIds.length > 2,
       messages: visibleMessages(t, req.user.id).map((m) => messageView(m, t, req.user)),
       meId: req.user.id,
@@ -6116,30 +6210,27 @@ router.get('/threads/:id', requireAuth, (req, res) => {
 
 router.post('/threads/:id/messages', requireAuth, upload.single('file'), async (req, res) => {
   const t = byId('threads', req.params.id);
-  if (!t || !t.participantIds.includes(req.user.id)) return res.status(403).json({ error: 'Kein Zugriff' });
+  if (!t || !mayReadThread(t, req.user)) return res.status(403).json({ error: 'Kein Zugriff' });
   if (!(req.body?.body || '').trim() && !req.file) return res.status(400).json({ error: 'Nachricht darf nicht leer sein' });
-  const msg = await buildMessage(req, isStaff(req.user) ? (viewerBox(t, req.user) || staffBoxes(req.user)[0] || null) : null);
-  // Teilnehmer aktuell halten (z. B. neue Lehrkraft in der Klasse, neue Leitung).
-  const fam = threadFamily(t);
-  if (t.kind === 'staff') Object.assign(t, staffThreadParticipants(t.boxes || [], req.user), { participantNames: { ...t.participantNames, ...staffThreadParticipants(t.boxes || [], req.user).participantNames } });
-  else if (fam && threadInbox(t)) {
-    const p = familyThreadParticipants(fam, threadInbox(t), req.user);
-    t.participantIds = [...new Set([...p.participantIds])];
-    t.participantNames = { ...t.participantNames, ...p.participantNames };
+  const msg = await buildMessage(req, isStaff(req.user) ? viewerBox(t, req.user) : null);
+  if (!mayReadThread(t, req.user) || !currentChat(t))
+    return res.status(409).json({ error: 'Die Zuständigkeit hat sich geändert. Bitte eine neue Nachricht beginnen.' });
+  if (req.body?.lastMessageId && req.body.lastMessageId !== t.messages.at(-1)?.id && isStaff(req.user))
+    return res.status(409).json({ error: 'Inzwischen gibt es eine neue Nachricht. Bitte lies sie vor dem Senden.' });
+  if (req.body?.replyToBroadcast) {
+    const b = t.messages.find(m => m.broadcastId === req.body.replyToBroadcast && !m.recalled);
+    if (!b || t.familyId !== req.user.id) return res.status(400).json({ error: 'Die Rundnachricht ist nicht mehr verfügbar.' });
+    msg.replyToBroadcast = b.broadcastId;
   }
-  t.messages.push(msg);
-  t.lastMessageAt = msg.createdAt;
-  t.reads = t.reads || {};
-  t.reads[req.user.id] = msg.createdAt;
-  db.commit();
-  notifyThreadMessage(t, msg, req.user);
+  appendMessage(t, msg);
+  notifyBatch(threadNotes(t, msg, req.user));
   res.json({ message: messageView(msg, t, req.user) });
 });
 
 // Anhang einer Nachricht herunterladen (nur Thread-Teilnehmer).
 router.get('/threads/:id/messages/:mid/file', requireAuth, async (req, res) => {
   const t = byId('threads', req.params.id);
-  if (!t || !t.participantIds.includes(req.user.id)) return res.status(403).json({ error: 'Kein Zugriff' });
+  if (!t || !mayReadThread(t, req.user)) return res.status(403).json({ error: 'Kein Zugriff' });
   const m = t.messages.find((x) => x.id === req.params.mid);
   if (!m || !m.file) return res.status(404).json({ error: 'Anhang fehlt' });
   const buf = await readFile(m.file.filename);
@@ -6150,7 +6241,8 @@ router.get('/threads/:id/messages/:mid/file', requireAuth, async (req, res) => {
 // Reaktion auf eine Nachricht setzen/entfernen (umschalten).
 router.post('/threads/:id/messages/:mid/react', requireAuth, (req, res) => {
   const t = byId('threads', req.params.id);
-  if (!t || !t.participantIds.includes(req.user.id)) return res.status(403).json({ error: 'Kein Zugriff' });
+  if (!t || !mayReadThread(t, req.user)) return res.status(403).json({ error: 'Kein Zugriff' });
+  if (!currentChat(t)) return res.status(409).json({ error: 'Dieser Verlauf ist archiviert.' });
   const emoji = String(req.body?.emoji || '');
   if (!MSG_REACTIONS.includes(emoji)) return res.status(400).json({ error: 'Ungültige Reaktion' });
   const m = t.messages.find((x) => x.id === req.params.mid);
@@ -6170,9 +6262,10 @@ router.post('/threads/:id/messages/:mid/react', requireAuth, (req, res) => {
 // neutralen Hinweis ersetzt und offene Zähler/Badges der Empfänger aktualisiert.
 router.post('/threads/:id/messages/:mid/recall', requireAuth, requireRole(CLASS_MANAGERS), (req, res) => {
   const t = byId('threads', req.params.id);
-  if (!t || !t.participantIds.includes(req.user.id)) return res.status(403).json({ error: 'Kein Zugriff' });
+  if (!t || !mayReadThread(t, req.user)) return res.status(403).json({ error: 'Kein Zugriff' });
   const m = t.messages.find((x) => x.id === req.params.mid);
   if (!m) return res.status(404).json({ error: 'Nachricht nicht gefunden' });
+  if (!currentChat(t)) return res.status(409).json({ error: 'Dieser Verlauf ist archiviert.' });
   if (m.recalled) return res.json({ message: messageView(m) });
   if (m.senderId !== req.user.id && !isAdmin(req.user)) return res.status(403).json({ error: 'Nur eigene Nachrichten können zurückgerufen werden' });
   m.recalled = true;
@@ -6195,7 +6288,7 @@ const OWN_READ_ROUTES = ['/nachrichten', '/ankuendigungen'];
 
 // Ungelesen-Zähler je Kategorie (für Navigations-Badges + App-Symbol-Badge).
 router.get('/badges', requireAuth, (req, res) => {
-  const mine = db.all('notifications').filter((n) => n.userId === req.user.id && !n.read);
+  const mine = db.all('notifications').filter((n) => n.userId === req.user.id && !n.read && visibleNote(n, req.user));
   // Verknüpfte Konten: deren Ungelesen-Zähler mitliefern, damit Home-Ansicht und
   // App-Symbol-Badge ALLE Konten der Person abbilden (nicht nur das aktive).
   const linked = (req.user.linkedAccountIds || [])
@@ -6204,7 +6297,7 @@ router.get('/badges', requireAuth, (req, res) => {
     .map((u) => ({ id: u.id, name: u.name, roleLabel: ROLE_LABELS[u.role] || u.role, unread: unreadCountFor(u.id) }));
   const linkedTotal = linked.reduce((s, a) => s + a.unread, 0);
   res.json({
-    messages: mine.filter((n) => n.type === 'message').length,
+    messages: unreadMessagesFor(req.user.id),
     announcements: mine.filter((n) => n.type === 'announcement').length,
     total: mine.length,
     // Ungelesene je Bereich (Korrektur, Aufgaben, Protokolle …) für die Zahlen
@@ -6971,7 +7064,7 @@ router.get('/students/:id/family-code', requireAuth, (req, res) => {
   const student = findUserById(req.params.id);
   if (!student || !LINKABLE_ROLES.includes(student.role))
     return res.status(404).json({ error: 'Schüler nicht gefunden' });
-  const managesClass = (student.classIds || []).some((c) => canManageClass(req.user, c));
+  const managesClass = req.user.role === ROLES.KLASSENLEHRER && (student.classIds || []).some(c => !isExtraClass(c) && canManageClass(req.user, c));
   if (!(req.user.id === student.id || isAdmin(req.user) || managesClass))
     return res.status(403).json({ error: 'Kein Zugriff' });
   res.json({ code: ensureFamilyCode(student), studentName: student.name });
@@ -7042,7 +7135,8 @@ router.post('/family/unlink', requireAuth, requireRole(ROLES.ELTERN), (req, res)
 // =============================================================================
 
 function unreadCountFor(userId) {
-  return db.all('notifications').filter((n) => n.userId === userId && !n.read).length;
+  const user = findUserById(userId);
+  return db.all('notifications').filter((n) => n.userId === userId && !n.read && visibleNote(n, user)).length;
 }
 
 function linkedAccountView(u) {
@@ -7176,6 +7270,7 @@ function roleAccountView(u) {
     id: u.id,
     role: u.role,
     roleLabel: ROLE_LABELS[u.role] || u.role,
+    validUntil: u.validUntil,
     classIds: u.classIds || [],
     classNames: (u.classIds || []).map((c) => findClass(c)?.name).filter(Boolean),
     childNames: (u.childIds || []).map((c) => findUserById(c)?.name).filter(Boolean),
@@ -7213,6 +7308,8 @@ router.post('/admin/users/:id/roles', requireAuth, requireRole(ROLES.SUPER_ADMIN
   if (!canGrantRole(req.user, role)) return res.status(403).json({ error: 'Die DBZ-Leitung kann höchstens die Rolle „DBZ-Leitung" vergeben' });
   const accounts = personAccounts(u);
   const main = accounts.find((a) => a.email) || u;
+  const validUntil = parseValidUntil(req.body?.validUntil) ?? todayIso();
+  if (validUntil === false) return res.status(400).json({ error: 'Ungültiges Enddatum' });
   const classIds = cleanRoleClassIds(role, req.body?.classIds);
   const existing = accounts.find((a) => a.role === role || (STUDENT_ROLES.includes(role) && STUDENT_ROLES.includes(a.role)));
   let account;
@@ -7221,6 +7318,7 @@ router.post('/admin/users/:id/roles', requireAuth, requireRole(ROLES.SUPER_ADMIN
     // Früher entzogene Rolle wieder aktivieren (alte Daten bleiben erhalten).
     existing.status = 'active';
     existing.role = role;
+    if (role === ROLES.VERTRETUNG) existing.validUntil = validUntil;
     existing.classIds = classIds;
     existing.name = main.name;
     account = existing;
@@ -7235,6 +7333,7 @@ router.post('/admin/users/:id/roles', requireAuth, requireRole(ROLES.SUPER_ADMIN
       childIds: [],
       status: 'active',
       roleOf: main.id,
+      ...(role === ROLES.VERTRETUNG ? { validUntil } : {}),
       isDemo: Boolean(u.isDemo),
       consentAt: main.consentAt || null,
       createdAt: new Date().toISOString(),
@@ -7486,7 +7585,7 @@ router.delete('/announcements/:id', requireAuth, (req, res) => {
 router.get('/notifications', requireAuth, (req, res) => {
   const items = db
     .all('notifications')
-    .filter((n) => n.userId === req.user.id)
+    .filter((n) => n.userId === req.user.id && visibleNote(n, req.user))
     .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   // Höchstens die 200 neuesten ausliefern (die Zahl der ungelesenen bleibt vollständig).
   const unread = items.filter(n => !n.read);
@@ -7660,15 +7759,8 @@ function upcomingFor(user, learners, days = 14, limit = 5) {
 }
 
 function unreadMessagesFor(userId) {
-  let total = 0;
-  for (const t of db.all('threads')) {
-    if (!t.participantIds.includes(userId)) continue;
-    const readAt = t.reads?.[userId] || '';
-    const cleared = clearedAt(t, userId);
-    const after = readAt > cleared ? readAt : cleared;
-    for (const m of t.messages) if (m.senderId !== userId && m.createdAt > after) total++;
-  }
-  return total;
+  const viewer = findUserById(userId);
+  return db.all('threads').reduce((n,t) => n + (mayReadThread(t, viewer) ? countThreadUnread(t, viewer) : 0), 0);
 }
 
 router.get('/dashboard', requireAuth, (req, res) => {
@@ -7676,7 +7768,7 @@ router.get('/dashboard', requireAuth, (req, res) => {
   const notifications = [];
   let unread = 0;
   for (const n of db.all('notifications')) {
-    if (n.userId !== req.user.id) continue;
+    if (n.userId !== req.user.id || !visibleNote(n, req.user)) continue;
     if (!n.read) unread++;
     // Nur die sechs aktuellsten Einträge für die Startseite vorhalten.
     if (notifications.length === 6 && notifications[5].createdAt >= n.createdAt) continue;
@@ -7694,7 +7786,9 @@ router.get('/dashboard', requireAuth, (req, res) => {
   const upcoming = upcomingFor(req.user, learners);
   const unreadMessages = unreadMessagesFor(req.user.id);
 
-  const base = { user, notifications, unread, announcements, upcoming, unreadMessages, org: publicOrg() };
+  const base = { user, notifications, unread, announcements, upcoming, unreadMessages, org: publicOrg(),
+    classLabels: (req.user.classIds || []).map(id => findClass(id)?.name).filter(Boolean),
+  };
   if (isAdmin(req.user) && !inSandbox() && lastPersistError) base.storageWarning = true;
 
   if (STUDENT_ROLES.includes(req.user.role)) {
@@ -8210,7 +8304,7 @@ router.post('/admin/users', requireAuth, requireRole(ROLES.SUPER_ADMIN, ROLES.LE
   const { name, email, password, role, classIds, childIds } = req.body || {};
   if (!name || !email || !password) return res.status(400).json({ error: 'Name, E-Mail, Passwort erforderlich' });
   if (password.length < MIN_PASSWORD) return res.status(400).json({ error: `Das Passwort muss mindestens ${MIN_PASSWORD} Zeichen lang sein` });
-  const validUntil = parseValidUntil(req.body?.validUntil);
+  const validUntil = parseValidUntil(req.body?.validUntil) ?? (role === ROLES.VERTRETUNG ? todayIso() : null);
   if (validUntil === false) return res.status(400).json({ error: 'Ungültiges Enddatum' });
   if (!ALL_ROLES.includes(role)) return res.status(400).json({ error: 'Ungültige Rolle' });
   if (role === ROLES.SUPER_ADMIN && req.user.role !== ROLES.SUPER_ADMIN)
@@ -8240,7 +8334,7 @@ router.post('/admin/users', requireAuth, requireRole(ROLES.SUPER_ADMIN, ROLES.LE
 /** Enddatum prüfen: gültiges JJJJ-MM-TT -> Text, leer/null -> null, sonst false. */
 function parseValidUntil(v) {
   if (v === undefined || v === null || v === '') return null;
-  if (typeof v !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(v) || Number.isNaN(new Date(`${v}T00:00:00Z`).getTime())) return false;
+  if (typeof v !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(v) || Number.isNaN(new Date(`${v}T00:00:00Z`).getTime()) || new Date(v).toISOString().slice(0, 10) !== v) return false;
   return v;
 }
 
@@ -8358,11 +8452,12 @@ router.patch('/admin/users/:id', requireAuth, requireRole(ROLES.SUPER_ADMIN, ROL
     u.role = role;
   }
 
-  // Enddatum der Vertretung (JJJJ-MM-TT) setzen oder mit null/'' entfernen.
+  // Neue Vertretungen laufen ohne explizites Datum am Ende des Schultags aus.
+  if (role === ROLES.VERTRETUNG && before.role !== role) u.validUntil = todayIso();
   if (req.body?.validUntil !== undefined) {
     const until = parseValidUntil(req.body.validUntil);
     if (until === false) return res.status(400).json({ error: 'Ungültiges Enddatum' });
-    if (until) u.validUntil = until; else delete u.validUntil;
+    if (u.role === ROLES.VERTRETUNG) u.validUntil = until || todayIso();
   }
   if (u.role !== ROLES.VERTRETUNG) delete u.validUntil;
   if (Array.isArray(classIds)) {

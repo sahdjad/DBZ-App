@@ -1,3 +1,4 @@
+import AttendanceNote from '../components/AttendanceNote.jsx';
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { CalendarCheck, Download, Users2 } from 'lucide-react';
@@ -40,10 +41,10 @@ function TodayStatus({ classId }) {
   }, [classId]);
 
   if (!data) return <Spinner />;
-  const green = ['present', 'excused'];
+  const green = ['present'];
   return (
     <Card className="p-0 overflow-hidden">
-      <CardHeader title="Heute" subtitle={data.hasSession ? 'Wer ist da, wer nicht' : 'Noch kein Check-in geöffnet'} icon={Users2} />
+      <CardHeader title="Heute" subtitle={data.hasSession ? 'Meldungen und tatsächlicher Check-in' : 'Noch kein Check-in geöffnet'} icon={Users2} />
       <ul className="divide-y divide-line px-1">
         {data.rows.length === 0 ? (
           <p className="p-4 text-sage-muted text-sm">Keine Schüler in dieser Klasse.</p>
@@ -51,7 +52,7 @@ function TodayStatus({ classId }) {
           <li key={r.id} className="py-2.5 px-3 flex items-center justify-between gap-3">
             <span className="text-ivory text-sm flex items-center gap-2">
               <span className={`h-2.5 w-2.5 rounded-full shrink-0 ${green.includes(r.status) ? 'bg-status-present' : r.status === 'open' ? 'bg-subtle border border-line' : 'bg-status-absent'}`} />
-              {r.name}
+              <span>{r.name}<AttendanceNote row={r} /></span>
             </span>
             <span className="flex items-center gap-2">
               {r.minutesLate > 0 && <span className="font-mono text-status-late text-xs">{r.minutesLate} Min</span>}
@@ -201,7 +202,7 @@ function ManagerView() {
               <tbody>
                 {rows.map((r) => (
                   <tr key={r.id} className="border-b border-line">
-                    <td className="p-3"><Link to={`/profil/${r.id}`} className="inline-flex items-center min-h-8 -my-1.5 text-ivory hover:text-mint-light hover:underline">{r.name}</Link></td>
+                    <td className="p-3"><Link to={`/profil/${r.id}`} className="inline-flex items-center min-h-11 min-w-11 -my-2.5 text-ivory hover:text-mint-light hover:underline">{r.name}</Link></td>
                     <td className="p-3 font-mono">{rate(r)}%</td>
                     <td className="p-3">{r.present}</td>
                     <td className="p-3">{r.late}</td>

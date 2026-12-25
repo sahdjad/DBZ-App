@@ -7,7 +7,7 @@ import LoadError from '../components/LoadError.jsx';
 import AppLayout from '../components/AppLayout.jsx';
 import { api, peek } from '../lib/api.js';
 import { useAuth } from '../lib/AuthContext.jsx';
-import { Card, CardHeader, Button, Avatar, Spinner, useToast, ImageAttachment, FileAttachment, useSelection, useLongPress, SelectCheck, SelectionBar, Segmented, EmptyState, useBackToClose } from '../components/ui.jsx';
+import { Card, CardHeader, Button, Avatar, Spinner, useToast, ImageAttachment, FileAttachment, useSelection, useLongPress, SelectCheck, SelectionBar, EmptyState, useBackToClose } from '../components/ui.jsx';
 import { layoutMessages, nameColor, timeOf, initials } from '../lib/chat.js';
 import { dayLabel } from '../lib/reviewQueue.js';
 import { lastSeenLabel } from '../lib/format.js';
@@ -125,7 +125,7 @@ export default function Nachrichten() {
               <Avatar name={t.otherName} size={44} />
               <div className="min-w-0 flex-1">
                 <div className="flex items-baseline justify-between gap-2">
-                  <span className={`text-body truncate ${t.unread > 0 ? 'font-semibold text-ivory' : 'text-ivory'}`} data-noi18n>{t.otherName}</span>
+                  <span className={`text-body truncate ${t.unread > 0 ? 'font-semibold text-ivory' : 'text-ivory'}`} data-noi18n>{t.archived && 'Archiv · '}{t.otherName}</span>
                   <span className={`text-caption shrink-0 ${t.unread > 0 ? 'text-mint-light dark:text-mint font-semibold' : 'text-sage-muted'}`}>{t.lastAt ? fmtShort(t.lastAt) : ''}</span>
                 </div>
                 {(t.classNames?.length > 0 || t.inboxLabel) && (
@@ -161,7 +161,7 @@ export default function Nachrichten() {
     : view === 'broadcast'
       ? <BroadcastDetail id={broadcastId} onBack={backToList} onOpenThread={openThread} />
       : view === 'thread'
-        ? <ThreadView key={activeId} id={activeId} onBack={backToList} />
+        ? <ThreadView key={activeId} id={activeId} onBack={backToList} onNew={() => setView('new')} />
         : null;
 
   // iPhone: Liste ODER Gespräch. iPad/Mac: Liste links, Gespräch rechts.
@@ -258,10 +258,23 @@ function ChatPeek({ t, onClose, onOpen, onRead, onSelect }) {
 }
 
 // --- Eingabezeile (Text + Bild/Datei + Sprachnachricht) -----------------------
-function Composer({ onSend, autoFocus }) {
+function Composer({ onSend, autoFocus, draft, onDraft, group, lastId, onBusy }) {
   const toast = useToast();
-  const [body, setBody] = useState('');
-  const [file, setFile] = useState(null);
+  const [body, setText] = useState(draft?.body || '');
+  const [file, setAttachment] = useState(draft?.file || null);
+  const [startedAt, setStartedAt] = useState(null);
+  const [confirm, setConfirm] = useState(false);
+  const changed = Boolean(startedAt && lastId && startedAt !== lastId && (body || file));
+  const edit = (body, file) => {
+    setText(body);
+    setAttachment(file);
+    onDraft?.({ body, file });
+    setConfirm(false);
+    if (!body && !file) setStartedAt(null);
+    else if (!startedAt) setStartedAt(lastId);
+  };
+  const setBody = value => edit(value, file);
+  const setFile = value => edit(body, value);
   const [busy, setBusy] = useState(false);
   const fileInput = useRef(null);
   const rec = useRecorder((f, err) => {
@@ -272,27 +285,33 @@ function Composer({ onSend, autoFocus }) {
   const pickKind = (f) => (f?.type?.startsWith('image') ? 'image' : f?.type?.startsWith('audio') ? 'audio' : 'file');
 
   const submit = async () => {
-    if (!body.trim() && !file) return;
+    if (busy || changed || (!body.trim() && !file)) return;
+    if (group && !confirm) { setConfirm(true); return; }
     setBusy(true);
+    onBusy?.(true);
     try {
-      await onSend({ body: body.trim(), file });
-      setBody('');
-      setFile(null);
+      await onSend({ body: body.trim(), file, lastMessageId: startedAt || lastId });
+      edit('', null);
     } catch (err) {
       toast.push(err.message, 'error');
     } finally {
       setBusy(false);
+      onBusy?.(false);
     }
   };
 
   return (
-    <div className="px-2.5 py-2 border-t border-line/70">
+    <div className="p-3 border-t border-line/70">
+      {changed && <div role="status" className="pb-2 text-sm text-sage">
+        <p>Neue Nachricht im Chat. Dein Entwurf bleibt erhalten.</p>
+        <button type="button" className="block min-h-11 font-semibold text-mint-light dark:text-mint" onClick={() => setStartedAt(lastId)}>Gelesen, weiter bearbeiten</button>
+      </div>}
       {file && (
         <div className="mb-2 flex items-center gap-2 text-sm bg-subtle rounded-lg px-3 py-2">
-          <span className="text-sage">
+          <span className="min-w-0 truncate text-sage">
             {pickKind(file) === 'image' ? '📷 Bild' : pickKind(file) === 'audio' ? '🎤 Sprachnachricht' : `📎 ${file.name}`}
           </span>
-          <button className="ml-auto text-sage-muted hover:text-status-absent" onClick={() => setFile(null)} aria-label="Anhang entfernen"><X size={16} /></button>
+          <button disabled={busy} className="ml-auto shrink-0 grid place-items-center w-11 h-11 -my-2 text-sage-muted hover:text-status-absent" onClick={() => setFile(null)} aria-label="Anhang entfernen"><X size={16} /></button>
         </div>
       )}
 
@@ -305,134 +324,148 @@ function Composer({ onSend, autoFocus }) {
           <Button size="sm" onClick={rec.stop}><Square size={16} /> Fertig</Button>
         </div>
       ) : (
-        <div className="flex items-end gap-2">
-          <input ref={fileInput} type="file" accept="image/*,audio/*,application/pdf" className="hidden"
-            onChange={(e) => { const f = e.target.files?.[0]; if (f) setFile(f); e.target.value = ''; }} />
-          <button className="p-2 min-w-11 min-h-11 grid place-items-center text-sage hover:text-ivory" onClick={() => fileInput.current?.click()} aria-label="Datei anhängen" title="Bild/Datei anhängen"><Paperclip size={20} /></button>
-          <button className="p-2 min-w-11 min-h-11 grid place-items-center text-sage hover:text-ivory" onClick={rec.start} aria-label="Sprachnachricht aufnehmen" title="Sprachnachricht"><Mic size={20} /></button>
-          <textarea aria-label="Nachricht" className="input chat-input min-w-0 flex-1 resize-none" rows={1} placeholder="Nachricht …" value={body} autoFocus={autoFocus}
+        <div className="space-y-2">
+          <textarea aria-label="Nachricht" className="input chat-input !rounded-xl min-w-0 resize-none" rows={onDraft ? 3 : 1}
+            placeholder="Nachricht …" value={body} autoFocus={autoFocus} disabled={busy}
             onChange={(e) => setBody(e.target.value)}
-            onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); submit(); } }} />
-          <Button onClick={submit} disabled={busy || (!body.trim() && !file)} aria-label="Nachricht senden" title="Senden" className="!rounded-full !px-0 !min-h-0 h-11 w-11 shrink-0"><Send size={18} /></Button>
+            onKeyDown={(e) => { if (!group && e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); submit(); } }} />
+          <div className="flex items-center gap-1">
+            <input ref={fileInput} type="file" accept="image/*,audio/*,application/pdf" className="hidden"
+              onChange={(e) => { const f = e.target.files?.[0]; if (f) setFile(f); e.target.value = ''; }} />
+            <button type="button" disabled={busy} className="h-11 w-11 grid place-items-center text-sage" onClick={() => fileInput.current?.click()} aria-label="Datei anhängen"><Paperclip size={21} /></button>
+            <button type="button" disabled={busy} className="h-11 w-11 grid place-items-center text-sage" onClick={rec.start} aria-label="Sprachnachricht aufnehmen"><Mic size={21} /></button>
+            <div className="flex-1" />
+            {!confirm && <Button onClick={submit} disabled={busy || changed || (!body.trim() && !file)} aria-label={group ? 'Versand prüfen' : 'Nachricht senden'} className="!rounded-full !px-3">
+              {group ? 'Prüfen' : <><Send size={17} />{onDraft && 'Senden'}</>}
+            </Button>}
+          </div>
+          {confirm && group && <div className="border-t border-line pt-3" role="group" aria-label="Versand bestätigen">
+            <p className="font-semibold text-sm text-ivory">{group.name}</p>
+            <p className="text-sm text-sage mb-3">Absender · {group.from}</p>
+            <Button className="w-full" onClick={submit} disabled={busy}>An {group.count} {group.count === 1 ? 'Person' : 'Personen'} senden</Button>
+            <Button className="w-full" variant="ghost" onClick={() => setConfirm(false)} disabled={busy}>Abbrechen</Button>
+          </div>}
         </div>
       )}
     </div>
   );
 }
 
+// Ein Entwurf bleibt im lokalen Fenster an Versandart, Absender und Ziel
+// gebunden. Beim Verlassen des Fensters werden auch die Anhänge verworfen.
 function NewThread({ onCancel, onOpen, onBroadcast }) {
   const toast = useToast();
   const [data, setData] = useState(null);
-  const [recipientId, setRecipientId] = useState('');
-  const [mode, setMode] = useState('box'); // box | person | broadcast (nur Mitarbeitende)
+  const [chosen, setChosen] = useState(null);
+  const [mode, setMode] = useState('box');
   const [asBox, setAsBox] = useState('');
   const [q, setQ] = useState('');
-
+  const [busy, setBusy] = useState(false);
+  const drafts = useRef(new Map());
   const [error, setError] = useState(null);
-  const load = () => api.get('/message-contacts').then((d) => {
-      setError(null);
-      setData(d);
-      if (d.contacts?.length) setRecipientId(d.contacts[0].id);
-      else if (d.boxes?.length) setRecipientId(d.boxes[0].id);
-      setAsBox(d.sendAs?.[0]?.key || '');
-    }).catch(setError);
+  const load = () => api.get('/message-contacts').then(d => {
+    setError(null);
+    setChosen(null);
+    setData(d);
+    setAsBox(d.sendAs?.[0]?.key || '');
+  }).catch(setError);
   useEffect(() => { load(); }, []);
 
-  const staff = Boolean(data?.sendAs);
+  if (error) return <LoadError error={error} retry={load} />;
+  if (!data) return <Spinner />;
+  const staff = Boolean(data.sendAs);
+  const query = q.trim().toLocaleLowerCase();
+  const people = (data.people || []).filter(p => !query ||
+    [p.name, p.childName, ...(p.classNames || [])].some(v => v?.toLocaleLowerCase().includes(query)));
+  const list = !staff ? data.contacts : mode === 'person' ? people : mode === 'broadcast' ? data.broadcasts : data.boxes;
+  const from = chosen?.asBox || asBox;
+  const sender = data.sendAs?.find(x => x.key === from)?.label;
+  const keyOf = c => [mode, c.id, c.childId, c.classId, c.asBox || asBox].join('|');
+  const selected = chosen && list.includes(chosen) ? chosen : null;
+  const key = selected && keyOf(selected);
+  const extra = c => mode === 'person' ? [c.roleLabel, c.childName !== c.name && c.childName, ...(c.classNames || [])].filter(Boolean).join(' · ')
+    : mode === 'broadcast' ? `${c.count} ${c.count === 1 ? 'Person' : 'Personen'}` : c.description;
   const send = async ({ body, file }) => {
+    if (!selected || (staff && !sender)) throw new Error('Bitte das Ziel neu auswählen.');
     const fd = new FormData();
     if (body) fd.set('body', body);
     if (file) fd.set('file', file, file.name || 'anhang');
-    if (asBox) fd.set('asBox', asBox);
-    if (mode === 'broadcast' && staff) {
-      if (!recipientId.startsWith('bc:')) throw new Error('Bitte eine Empfängergruppe wählen');
-      fd.set('target', recipientId);
-      const { broadcast } = await api.upload('/broadcasts', fd);
-      toast.push(`Rundnachricht an ${broadcast.total} Personen gesendet`, 'success');
+    if (from) fd.set('asBox', from);
+    if (selected.childId) fd.set('childId', selected.childId);
+    if (selected.classId) fd.set('classId', selected.classId);
+    if (mode === 'broadcast') {
+      fd.set('target', selected.id);
+      fd.set('expectedCount', String(selected.count));
+      if (selected.version) fd.set('recipientVersion', selected.version);
+      const { broadcast } = await api.upload('/broadcasts', fd).catch(err => {
+        if (err.status === 409) load();
+        throw err;
+      });
+      toast.push(`An ${broadcast.total} Personen gesendet`, 'success');
       onBroadcast(broadcast.id);
-      return;
+    } else {
+      fd.set('recipientId', selected.id);
+      const { threadId } = await api.upload('/threads', fd);
+      onOpen(threadId);
     }
-    if (!recipientId) throw new Error('Bitte einen Empfänger wählen');
-    fd.set('recipientId', recipientId);
-    const { threadId } = await api.upload('/threads', fd);
-    onOpen(threadId);
   };
-  const switchMode = (m) => {
-    setMode(m);
-    const first = m === 'box' ? data.boxes[0]?.id : m === 'broadcast' ? data.broadcasts[0]?.id : '';
-    setRecipientId(first || '');
-  };
-
-  const people = (data?.people || []).filter((p) => !q.trim() || [p.name, ...(p.classNames || [])].some((x) => x.toLowerCase().includes(q.trim().toLowerCase())));
-  const Choice = ({ c, extra }) => (
-    <label className={`flex items-start gap-3 rounded-xl border p-3 cursor-pointer transition ${recipientId === c.id ? 'border-mint bg-mint/5' : 'border-line hover:bg-hover'}`}>
-      <input type="radio" name="recipient" className="mt-1" checked={recipientId === c.id} onChange={() => setRecipientId(c.id)} />
-      <span className="min-w-0">
-        <span className="block text-ivory font-medium">{c.name}</span>
-        {(c.description || extra) && <span className="block text-xs text-sage-muted mt-0.5">{c.description || extra}</span>}
-      </span>
-    </label>
-  );
-
+  const modes = [['box', 'Postfach', 'Postfach'], ['person', 'Person', 'Schüler / Eltern']];
+  if (data.broadcasts?.length) modes.push(['broadcast', 'Gruppe', 'Rundnachricht']);
   return (
     <Card className="overflow-hidden">
-      <div className="p-4 border-b border-line flex items-center gap-3">
-        <button onClick={onCancel} className="text-sage hover:text-ivory" aria-label="Abbrechen"><ArrowLeft size={20} /></button>
-        <span className="text-ivory">Neue Nachricht</span>
+      <div className="px-3 pt-2 pb-1 flex items-center gap-1">
+        <button type="button" disabled={busy} onClick={onCancel} className="h-11 w-11 grid place-items-center text-sage" aria-label="Abbrechen"><ArrowLeft size={20} /></button>
+        <h2 className="font-semibold text-ivory">Neue Nachricht</h2>
       </div>
-      <div className="p-4 space-y-3">
-        {error ? <LoadError error={error} retry={load} /> : !data ? <Spinner /> : !staff ? (
-          data.contacts.length === 0 ? (
-            <p className="text-sage-muted text-sm">Gerade ist niemand erreichbar.</p>
-          ) : (
-            // Schüler/Eltern: Rollen-Postfächer mit Zuständigkeit, damit klar
-            // ist, wen man für welches Anliegen anschreibt.
-            <fieldset>
-              <legend className="text-sm text-sage mb-2">An wen möchtest du schreiben?</legend>
-              <div className="grid gap-2">{data.contacts.map((c) => <Choice key={c.id} c={c} />)}</div>
-            </fieldset>
-          )
-        ) : (
-          <>
-            <Segmented className="w-full" value={mode} onChange={switchMode}
-              options={[['box', 'Postfach'], ['person', 'Schüler / Eltern'], ...(data.broadcasts.length > 0 ? [['broadcast', 'Rundnachricht']] : [])]} />
-            {data.sendAs.length > 1 && (
-              <label className="block">
-                <span className="text-sm text-sage">Absender</span>
-                <select className="input mt-1" value={asBox} onChange={(e) => setAsBox(e.target.value)}>
-                  {data.sendAs.map((x) => <option key={x.key} value={x.key}>{x.label}</option>)}
-                </select>
+      <fieldset disabled={busy} className="min-w-0 px-3 pb-3 space-y-3">
+        {staff && <div className="flex p-1 bg-subtle rounded-xl" role="tablist" aria-label="Versandart">
+          {modes.map(([value, name, label]) => (
+            <button key={value} type="button" role="tab" aria-label={label} aria-selected={mode === value}
+              className="flex-1 min-w-0 min-h-11 px-1 text-[0.8125rem] font-medium text-sage rounded-[0.625rem] aria-selected:text-ivory aria-selected:bg-card aria-selected:shadow-sm [overflow-wrap:anywhere]"
+              onClick={() => { if (mode !== value) { setMode(value); setChosen(null); setQ(''); } }}>{name}</button>
+          ))}
+        </div>}
+        {data.unavailable?.map(c => <p role="status" key={c.classId + c.childId} className="text-sm text-sage">
+          {c.childName} · {c.className} hat gerade kein aktives Klassenteam. Bitte wende dich an die Leitung.
+        </p>)}
+        {mode === 'person' && <label className="relative block">
+          <Search size={17} className="absolute left-3 top-1/2 -translate-y-1/2 text-sage-muted" />
+          <input type="search" className="input !pl-10" aria-label="Name oder Klasse suchen" placeholder="Name oder Klasse suchen …" value={q}
+            onChange={e => { setQ(e.target.value); setChosen(null); }} />
+        </label>}
+        {mode === 'box' && data.sendAs?.length > 1 && <label className="block text-footnote text-sage">
+          Absender<select className="input mt-1" value={asBox} onChange={e => { setAsBox(e.target.value); setChosen(null); }}>
+            {data.sendAs.map(x => <option key={x.key} value={x.key}>{x.label}</option>)}
+          </select>
+        </label>}
+        <div>
+          <div className="px-1 pb-1.5 text-footnote font-medium text-sage">{mode === 'broadcast' ? 'Rundnachricht an' : mode === 'person' ? 'Schüler oder Eltern wählen' : 'Postfach wählen'}</div>
+          <div className="divide-y divide-line/70 max-h-[34dvh] overflow-y-auto dbz-scroll">
+            {list.map(c => (
+              <label key={keyOf(c)} className="flex items-center py-3 px-1 gap-3 cursor-pointer">
+                <input type="radio" name="recipient" className="shrink-0 !w-5 !h-5 accent-mint" checked={selected === c} onChange={() => setChosen(c)} />
+                <span className="min-w-0 [overflow-wrap:anywhere]">
+                  <span className="block text-ivory font-medium">{c.name}</span>
+                  <span className="block text-footnote text-sage-muted mt-0.5">{extra(c)}</span>
+                </span>
               </label>
-            )}
-            <p className="text-xs text-sage-muted">Du schreibst als <b>{data.sendAs.find((x) => x.key === asBox)?.label || 'Postfach'}</b> – Empfänger sehen nicht deinen Namen, nur das Postfach.</p>
-            {mode === 'box' && <div className="grid gap-2 sm:grid-cols-2">{data.boxes.map((c) => <Choice key={c.id} c={c} />)}</div>}
-            {mode === 'person' && (
-              <div className="space-y-2">
-                <div className="relative">
-                  <Search size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-sage-muted" />
-                  <input className="input pl-9" placeholder="Name oder Klasse suchen …" value={q} onChange={(e) => setQ(e.target.value)} />
-                </div>
-                <div className="grid gap-2 sm:grid-cols-2 max-h-72 overflow-y-auto dbz-scroll">
-                  {people.slice(0, 200).map((c) => <Choice key={c.id} c={c} extra={[c.roleLabel, ...(c.classNames || [])].join(' · ')} />)}
-                  {people.length === 0 && <p className="text-sm text-sage-muted">Niemand gefunden.</p>}
-                </div>
-              </div>
-            )}
-            {mode === 'broadcast' && (
-              <div className="space-y-2">
-                <p className="text-xs text-sage-muted">Jede Person bekommt die Nachricht einzeln – Antworten kommen als eigener Chat zurück, niemand sieht die Antworten der anderen.</p>
-                <div className="grid gap-2 sm:grid-cols-2">{data.broadcasts.map((c) => <Choice key={c.id} c={c} extra={`${c.count} Empfänger`} />)}</div>
-              </div>
-            )}
-          </>
-        )}
-      </div>
-      {data && (data.contacts.length > 0 || staff) && <Composer onSend={send} autoFocus={!staff} />}
+            ))}
+            {!list.length && <p className="py-2 text-sage-muted text-sm">{mode === 'person' ? 'Keine passenden Kontakte.' : 'Kein Ziel verfügbar.'}</p>}
+          </div>
+        </div>
+      </fieldset>
+      {selected && <>
+        <div aria-live="polite" className="px-4 py-3 bg-mint/[0.065] [overflow-wrap:anywhere]">
+          <div className="text-subhead font-semibold text-ivory">An {selected.name}{mode === 'broadcast' ? ' · ' + extra(selected) : ''}</div>
+          <div className="text-footnote text-sage">{[selected.childName && selected.childName !== selected.name && selected.childName, sender && 'Von ' + sender].filter(Boolean).join(' · ')}</div>
+        </div>
+        <Composer key={key} draft={drafts.current.get(key)} onDraft={d => drafts.current.set(key, d)}
+          onBusy={setBusy} onSend={send} group={mode === 'broadcast' ? { ...selected, from: sender } : null} />
+      </>}
     </Card>
   );
 }
 
-// Gesendete Rundnachrichten (nur Mitarbeitende) mit Lese-Zähler.
 function BroadcastList({ onOpen }) {
   const [list, setList] = useState(() => peek('/broadcasts')?.broadcasts ?? null);
   const [open, setOpen] = useState(false);
@@ -518,7 +551,7 @@ function Attachment({ threadId, m }) {
   );
 }
 
-function ThreadView({ id, onBack }) {
+function ThreadView({ id, onBack, onNew }) {
   const phone = usePhone();
   const vv = useVisualViewport();
   // Tastatur offen = sichtbare Fläche deutlich kleiner als die größte bisher
@@ -529,6 +562,7 @@ function ThreadView({ id, onBack }) {
   const { user } = useAuth();
   const canRecall = RECALL_ROLES.includes(user?.role);
   const [data, setData] = useState(null);
+  const [reply, setReply] = useState(null);
   const [picker, setPicker] = useState(null); // messageId, für Reaktions-Auswahl
   const bottomRef = useRef(null);
 
@@ -546,7 +580,10 @@ function ThreadView({ id, onBack }) {
       setData(d.thread);
       refreshBadges();
     } catch (err) {
-      if (request.current === current) setError(err);
+      if (request.current === current) {
+        if ([401,403,404].includes(err.status)) setData(null);
+        setError(err);
+      }
     } finally {
       if (request.current === current) pending.current = false;
     }
@@ -566,16 +603,19 @@ function ThreadView({ id, onBack }) {
   }, [data?.messages?.length]);
   useEffect(() => { const el = listRef.current; if (el) el.scrollTop = el.scrollHeight; }, [vv.height]);
 
-  const send = async ({ body, file }) => {
-    if (file) {
-      const fd = new FormData();
-      if (body) fd.set('body', body);
-      fd.set('file', file, file.name || 'anhang');
-      await api.upload(`/threads/${id}/messages`, fd);
-    } else {
-      await api.post(`/threads/${id}/messages`, { body });
-    }
-    load();
+  const send = async ({ body, file, lastMessageId }) => {
+    const payload = { body, lastMessageId, replyToBroadcast: reply?.broadcastId };
+    try {
+      if (file) {
+        const fd = new FormData();
+        Object.entries(payload).forEach(([k,v]) => { if (v) fd.set(k,v); });
+        fd.set('file', file, file.name || 'anhang');
+        await api.upload(`/threads/${id}/messages`, fd);
+      } else {
+        await api.post(`/threads/${id}/messages`, payload);
+      }
+      setReply(null);
+    } finally { load(); }
   };
 
   const react = async (mid, emoji) => {
@@ -607,7 +647,7 @@ function ThreadView({ id, onBack }) {
   // mitschreiben – der Schüler bzw. die Familie ist schon oben genannt und wird
   // nicht über jeder Nachricht wiederholt (wie bei WhatsApp).
   const viewerIsStaff = STAFF_ROLES.includes(user?.role);
-  const nameFor = (m) => viewerIsStaff && m.senderRole === 'staff' && m.senderId !== meId && otherSenders.size > 1;
+  const nameFor = (m) => viewerIsStaff && m.senderRole === 'staff' && m.senderId !== meId && (otherSenders.size > 1 || data.group);
   const hasColleagues = data.messages.some(nameFor);
   const items = layoutMessages(data.messages, meId);
   const ROLE = { staff: 'Lehrkraft', student: 'Schüler', parent: 'Eltern' };
@@ -622,8 +662,8 @@ function ThreadView({ id, onBack }) {
           <Avatar name={data.otherName} size={36} light />
           <div className="min-w-0 flex-1">
             <div className="text-body font-semibold text-ivory truncate" data-noi18n>{data.otherName}</div>
-            <div className="text-caption text-ivory/70 truncate">
-              {'lastSeenAt' in data ? `zuletzt online: ${lastSeenLabel(data.lastSeenAt)}` : data.subtitle}
+            <div className="text-caption text-ivory/70 [overflow-wrap:anywhere]">
+              {data.archived ? 'Archiv · nur lesen' : data.subtitle}
             </div>
           </div>
         </div>
@@ -633,7 +673,7 @@ function ThreadView({ id, onBack }) {
           <div className="min-w-0">
             <div className="text-body font-semibold text-ivory truncate" data-noi18n>{data.otherName}</div>
             <div className="text-caption text-sage-muted truncate">
-              {'lastSeenAt' in data ? `zuletzt online: ${lastSeenLabel(data.lastSeenAt)} · ` : ''}{data.subtitle}
+              {data.archived ? 'Archiv · nur lesen' : <>{data.subtitle}{'lastSeenAt' in data && ` · zuletzt online: ${lastSeenLabel(data.lastSeenAt)}`}</>}
             </div>
           </div>
         </div>
@@ -673,7 +713,7 @@ function ThreadView({ id, onBack }) {
                 </span>
               )}
               <div className={`flex flex-col max-w-[80%] sm:max-w-[70%] ${mine ? 'items-end' : 'items-start'}`}>
-                <MessageBubble m={m} mine={mine} className={`${bubbleTone} ${corner}`} onActions={() => setPicker(m.id)}>
+                <MessageBubble m={m} mine={mine} className={`${bubbleTone} ${corner}`} onActions={data.archived ? null : () => setPicker(m.id)}>
                   {labelled && first && (
                     <div className="flex items-baseline gap-1.5 mb-0.5 text-footnote font-semibold" style={{ color }}>
                       <span data-noi18n className="truncate">{m.senderName}</span>
@@ -681,6 +721,7 @@ function ThreadView({ id, onBack }) {
                     </div>
                   )}
                   {m.broadcast && <div className="text-[0.625rem] opacity-75 mb-0.5 inline-flex items-center gap-1"><Megaphone size={11} /> Rundnachricht</div>}
+                  {m.replyToBroadcast && <div className="text-caption opacity-80 truncate">Antwort auf „{data.messages.find(x => x.broadcastId === m.replyToBroadcast)?.body?.slice(0,40) || 'Rundnachricht'}“</div>}
                   {m.body && <span data-noi18n className="text-body leading-snug whitespace-pre-line [overflow-wrap:anywhere]">{m.body}</span>}
                   <Attachment threadId={id} m={m} />
                   <span className={`float-right ml-2 mt-1.5 -mb-0.5 inline-flex items-center gap-0.5 text-[0.6875rem] leading-none tabular-nums ${mine ? 'text-onaccent/70' : 'text-sage-muted'}`}>
@@ -691,10 +732,12 @@ function ThreadView({ id, onBack }) {
                       : <span title="noch nicht gelesen" className="inline-flex opacity-70"><Check size={14} /></span>)}
                   </span>
                 </MessageBubble>
+                {m.broadcastId && !mine && !viewerIsStaff && !data.archived &&
+                  <button className="min-h-11 px-2 text-footnote text-mint-light dark:text-mint font-medium" onClick={() => setReply(m)}>Auf Rundnachricht antworten</button>}
                 {reactionEntries.length > 0 && (
                   <div className={`flex gap-1 mt-0.5 ${mine ? 'mr-2' : 'ml-2'}`}>
                     {reactionEntries.map(([e, ids]) => (
-                      <button key={e} onClick={() => react(m.id, e)}
+                      <button key={e} disabled={data.archived} onClick={() => react(m.id, e)}
                         className={['text-xs px-1.5 py-0.5 rounded-full border shadow-sm', ids.includes(meId) ? 'bg-mint/15 border-mint/40 text-mint-light dark:text-mint' : 'bg-card border-line text-sage-muted'].join(' ')}>
                         {e}{ids.length > 1 ? ` ${ids.length}` : ''}
                       </button>
@@ -708,7 +751,7 @@ function ThreadView({ id, onBack }) {
         <div ref={bottomRef} />
       </div>
 
-      {picker && (() => {
+      {picker && !data.archived && (() => {
         const m = data.messages.find((x) => x.id === picker);
         if (!m) return null;
         return (
@@ -720,7 +763,18 @@ function ThreadView({ id, onBack }) {
         );
       })()}
 
-      <div className={phone ? `shrink-0 bg-card dark:bg-elevated ${keyboardOpen ? '' : 'pb-[env(safe-area-inset-bottom)]'}` : 'shrink-0'}><Composer onSend={send} /></div>
+      <div className={phone ? `shrink-0 bg-card dark:bg-elevated ${keyboardOpen ? '' : 'pb-[env(safe-area-inset-bottom)]'}` : 'shrink-0'}>{data.archived ? (
+        <div className="text-center p-3 border-t border-line">
+          <p className="text-footnote text-sage">Dieser Verlauf ist archiviert. Neue Nachrichten beginnen in einem eigenen Chat.</p>
+          <Button variant="ghost" onClick={onNew}>Neue Nachricht</Button>
+        </div>
+      ) : <>
+        {reply && <div className="flex items-center px-3 text-footnote text-sage border-t border-line">
+          <span className="truncate">Antwort auf „{reply.body || 'Rundnachricht'}“</span>
+          <button type="button" aria-label="Antwortbezug entfernen" className="ml-auto w-11 h-11 grid place-items-center" onClick={() => setReply(null)}><X size={17}/></button>
+        </div>}
+        <Composer onSend={send} lastId={viewerIsStaff ? data.messages.at(-1)?.id : null} />
+      </>}</div>
     </ChatFrame>
   );
 }
@@ -782,10 +836,10 @@ function MessageBubble({ m, mine, className, onActions, children }) {
   const longPress = useLongPress(onActions, 450);
   return (
     <div className={`group relative flex items-center gap-1 ${mine ? 'flex-row-reverse' : ''}`}>
-      <div {...longPress.handlers} className={`rounded-[1.15rem] px-3 py-1.5 shadow-[0_1px_0.5px_rgba(0,0,0,0.08)] select-none sm:select-text ${className}`}>
+      <div {...(onActions ? longPress.handlers : {})} className={`rounded-[1.15rem] px-3 py-1.5 shadow-[0_1px_0.5px_rgba(0,0,0,0.08)] select-none sm:select-text ${className}`}>
         {children}
       </div>
-      <ReactButton onClick={onActions} />
+      {onActions && <ReactButton onClick={onActions} />}
     </div>
   );
 }

@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Users, GraduationCap, UserCheck, Scale } from 'lucide-react';
+import LoadError from '../components/LoadError.jsx';
 import AppLayout from '../components/AppLayout.jsx';
 import { api, peek } from '../lib/api.js';
 import { Card, Spinner, Section, ListGroup, ListRow, Stat } from '../components/ui.jsx';
@@ -16,7 +17,10 @@ export default function Leitung() {
   const navigate = useNavigate();
   const [d, setD] = useState(() => peek('/leadership/overview'));
 
-  useEffect(() => { api.get('/leadership/overview').then(setD).catch(() => setD(null)); }, []);
+  const [error,setError] = useState(null);
+  const load = () => api.get('/leadership/overview').then(value => { setD(value); setError(null); }).catch(setError);
+  useEffect(() => { load(); }, []);
+  if (error) return <AppLayout title="Leitung" wide><LoadError error={error} retry={load} /></AppLayout>;
 
   if (!d) return <AppLayout title="Leitung" wide><Spinner /></AppLayout>;
   const { counts, penalties, classes } = d;
@@ -53,12 +57,36 @@ export default function Leitung() {
           <ListRow onClick={() => navigate('/admin?tab=users&rolle=klassenlehrer')} icon={Users} title="Lehrkräfte" value={counts.teachers} chevron />
         </ListGroup>
         {counts.unassignedStudents > 0 && (
-          <button type="button" onClick={() => navigate('/admin?tab=users&rolle=schueler&ohneKlasse=1')} className="mt-2 px-1 text-footnote text-status-late font-medium">
+          <button type="button" onClick={() => navigate('/admin?tab=users&rolle=schueler&ohneKlasse=1')} className="mt-1 px-2 min-h-11 text-subhead text-status-late font-semibold text-left">
             {counts.unassignedStudents} Schüler ohne Klasse zuordnen →
           </button>
         )}
       </Section>
 
+      {d.coverage && <Section title="Zuständigkeiten" className="md:mt-0">
+        <Card className="px-4 divide-y divide-line">
+          <button type="button" className="min-h-11 py-3 w-full text-left" onClick={() => navigate('/admin?tab=classes')}>
+            <span className="block font-medium text-ivory">Klassenteams</span>
+            <span className={d.coverage.unstaffed.length ? 'text-footnote text-status-late' : 'text-footnote text-sage-muted'}>
+              {d.coverage.unstaffed.length ? 'Ohne aktives Team · ' + d.coverage.unstaffed.join(', ') : 'Alle aktiven Klassen sind besetzt'}
+            </span>
+          </button>
+          <button type="button" className="min-h-11 py-3 w-full text-left" onClick={() => navigate('/admin?tab=users&rolle=vertretung')}>
+            <span className="block font-medium text-ivory">Vertretungen</span>
+            <span className="text-footnote text-sage-muted">{d.coverage.undated ? `${d.coverage.undated} ohne Enddatum · bitte prüfen` : 'Keine offenen Enddaten'}</span>
+          </button>
+          {d.diagnostics && <details className="py-1">
+            <summary className="cursor-pointer min-h-11 py-2.5 font-medium text-ivory">Fehlerdiagnose</summary>
+            {d.diagnostics.map(item => <div key={item.name} className="mb-3 text-footnote text-sage">
+              <strong>{item.name === 'messages' ? 'Nachrichten' : 'Anwesenheit'}</strong>
+              <p>{item.count} Vorgänge · {item.conflicts} Konflikte · {item.errors} Serverfehler</p>
+              {item.p95 != null && <p>95 % innerhalb von {item.p95} ms</p>}
+            </div>)}
+            <p className="text-caption text-sage-muted mb-2">Jeweils die letzten 200 Schreibvorgänge seit dem Serverstart. Ohne Namen und Inhalte.</p>
+            <button type="button" className="min-h-11 font-medium text-mint-light dark:text-mint" onClick={load}>Aktualisieren</button>
+          </details>}
+        </Card>
+      </Section>}
       <Section title="Strafen" className="md:mt-0" action={<button type="button" onClick={() => navigate('/strafen')} className="text-subhead text-mint-light dark:text-mint font-medium">Öffnen</button>}>
         <Card className="p-5 grid grid-cols-3 gap-4">
           <Stat label="Geldstrafen offen" value={`${penalties.openMoney} €`} tone={penalties.openMoney ? 'late' : undefined} />

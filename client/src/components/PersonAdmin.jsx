@@ -104,7 +104,7 @@ export function RoleEditor({ user, classes, isSuperAdmin, onChanged }) {
         )}
         {role === 'vertretung' && (
           <label className="block">
-            <span className="text-xs text-sage-muted">Vertretung endet am (leer = ohne Enddatum)</span>
+            <span className="text-xs text-sage-muted">Vertretung bis einschließlich (leer beim Speichern = heute)</span>
             <input type="date" className="input mt-1" value={until} onChange={(e) => setUntil(e.target.value)} />
             <span className="block text-caption text-sage-muted mt-1">Danach ist die Klasse für diese Person gesperrt. Vertretungen ändern weder Klassenliste noch Einstellungen und geben Berichte und Strafen nicht frei.</span>
           </label>
@@ -122,6 +122,7 @@ export function PersonRolesCard({ userId, classes, onChanged }) {
   const navigate = useNavigate();
   const [data, setData] = useState(null);
   const [role, setRole] = useState('');
+  const [endDate, setEndDate] = useState('');
   const [cls, setCls] = useState([]);
   const [busy, setBusy] = useState(false);
   const load = () => api.get(`/admin/users/${userId}/roles`).then(setData).catch((e) => toast.push(e.message, 'error'));
@@ -136,9 +137,9 @@ export function PersonRolesCard({ userId, classes, onChanged }) {
     if (!role) return;
     setBusy(true);
     try {
-      await api.post(`/admin/users/${userId}/roles`, { role, classIds: cls });
+      await api.post(`/admin/users/${userId}/roles`, { role, classIds: cls, validUntil: role === 'vertretung' ? endDate : undefined });
       toast.push('Rolle hinzugefügt', 'success');
-      setRole(''); setCls([]);
+      setRole(''); setCls([]); setEndDate('');
       load(); onChanged?.();
     } catch (err) { toast.push(err.message, 'error'); } finally { setBusy(false); }
   };
@@ -155,6 +156,7 @@ export function PersonRolesCard({ userId, classes, onChanged }) {
         {data.accounts.map((a) => (
           <li key={a.id} className={`flex items-center gap-2 text-sm ${a.status === 'disabled' ? 'opacity-50' : ''}`}>
             <Badge tone={a.status === 'disabled' ? 'neutral' : 'mint'}>{a.roleLabel}</Badge>
+            {a.role === 'vertretung' && <span className="text-caption text-sage">{a.validUntil ? 'bis ' + a.validUntil.split('-').reverse().join('.') : 'Enddatum fehlt'}</span>}
             <span className="text-sage-muted truncate flex-1">{a.classNames.join(', ') || (['schueler', 'klassensprecher'].includes(a.role) ? 'noch ohne Klasse' : '')}{a.status === 'disabled' ? ' · entzogen' : ''}</span>
             {a.id !== userId && a.status !== 'disabled' && <Button size="sm" variant="ghost" onClick={() => navigate(`/person/${a.id}`)}>Öffnen</Button>}
             {!a.login && a.status !== 'disabled' && <Button size="sm" variant="ghost" onClick={() => remove(a)}>Entziehen</Button>}
@@ -171,6 +173,10 @@ export function PersonRolesCard({ userId, classes, onChanged }) {
             </select>
           </label>
           <Button onClick={add} disabled={!role || busy}><Plus size={16} /> Hinzufügen</Button>
+          {role === 'vertretung' && <label className="block sm:col-span-2 text-sm text-sage">
+            Vertretung bis einschließlich (leer = heute)
+            <input className="input mt-1" type="date" value={endDate} onChange={e => setEndDate(e.target.value)} />
+          </label>}
           {needsClass && (
             <div className="sm:col-span-2 flex flex-wrap gap-2">
               <span className="text-xs text-sage-muted w-full">{multi ? 'Klassen der Lehrkraft' : 'Klasse (optional – kann später zugewiesen werden)'}</span>

@@ -480,7 +480,7 @@ export default function Klassenliste() {
                         <Link
                           to={`/profil/${r.id}`}
                           onClick={(e) => e.stopPropagation()}
-                          className="inline-flex items-center min-h-8 -my-1.5 hover:underline rounded"
+                          className="inline-flex items-center min-h-11 min-w-11 -my-2.5 hover:underline rounded"
                         >
                           {r.name}
                         </Link>
