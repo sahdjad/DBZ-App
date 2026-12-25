@@ -1,11 +1,13 @@
 import { useSyncExternalStore } from 'react';
-import { isNativeShell } from './nativeTabBar.js';
+import { isNativeShell, preferSimpleMode } from './nativeTabBar.js';
 
 const key = 'dbz-simple-ios';
 let enabled = false;
 let tabFallback = false;
 if (isNativeShell()) {
-  try { enabled = localStorage.getItem(key) === '1'; } catch { /* nur für diese Sitzung */ }
+  let saved;
+  try { saved = localStorage.getItem(key); } catch { /* nur für diese Sitzung */ }
+  enabled = preferSimpleMode(window, saved);
   document.documentElement.classList.toggle(key, enabled);
 }
 const listeners = new Set();

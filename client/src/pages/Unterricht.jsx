@@ -1,3 +1,4 @@
+import { useSearchParams } from 'react-router-dom';
 import AttendanceNote from '../components/AttendanceNote.jsx';
 import { useEffect, useState, useCallback, useRef } from 'react';
 import { useAuth } from '../lib/AuthContext.jsx';
@@ -64,6 +65,8 @@ const CHIP_ON = {
 };
 
 export default function Unterricht() {
+  const [params, setParams] = useSearchParams();
+  const requested = params.get('sitzung');
   const { user } = useAuth();
   // Leitung/Admin führen keinen Klassenunterricht: Tagesüberblick + gemeinsamer Schultag.
   if (user?.role === 'leitung' || user?.role === 'super_admin') {
@@ -74,14 +77,18 @@ export default function Unterricht() {
       </AppLayout>
     );
   }
-  return <TeacherUnterricht />;
+  return <TeacherUnterricht key={requested} requested={requested} selectSession={id => setParams(id ? { sitzung: id } : {}, { replace: true })} />;
 }
 
-function TeacherUnterricht() {
+function TeacherUnterricht({ requested, selectSession }) {
   const [historyRev, setHistoryRev] = useState(0); // Tagesliste nach Sammel-Nachtrag neu laden
   const toast = useToast();
   // Zuletzt geladener Stand sofort zeigen (lädt im Hintergrund neu).
-  const [cached] = useState(() => { const t = peek('/sessions/today'); const id = t?.sessions?.[0]?.id; return { t, id, att: id ? peek(`/sessions/${id}/attendance`) : null }; });
+  const [cached] = useState(() => {
+    const t = peek('/sessions/today');
+    const id = requested ? t?.sessions?.find(s => s.id === requested)?.id : t?.sessions?.[0]?.id;
+    return { t: id ? t : null, id, att: id ? peek(`/sessions/${id}/attendance`) : null };
+  });
   const [sessions, setSessions] = useState(cached.t?.sessions ?? null);
   const [active, setActive] = useState(cached.id ?? null); // session id
   const [conflict, setConflict] = useState(null);
@@ -98,7 +105,8 @@ function TeacherUnterricht() {
   const loadSessions = () => api.get('/sessions/today').then((d) => {
     setSessionError(null);
     setSessions(d.sessions);
-    setActive((sid) => d.sessions.some((s) => s.id === sid) ? sid : d.sessions[0]?.id ?? null);
+    setActive(sid => d.sessions.some(s => s.id === sid) ? sid
+      : requested ? d.sessions.find(s => s.id === requested)?.id ?? null : d.sessions[0]?.id ?? null);
   }).catch(setSessionError);
   useEffect(() => { loadSessions(); }, []);
 
@@ -216,6 +224,12 @@ function TeacherUnterricht() {
   if (sessionError || (active && attendanceError)) return <AppLayout title="Unterricht">
     <LoadError error={sessionError || attendanceError} retry={sessionError ? loadSessions : () => loadAttendance(active)} />
   </AppLayout>;
+  if (sessions && requested && !active) return <AppLayout title="Unterricht">
+    <Card className="p-5">
+      <p className="text-ivory">Diese Stunde ist heute nicht mehr verfügbar.</p>
+      <Button className="mt-4" onClick={() => selectSession(null)}>Heutige Stunden anzeigen</Button>
+    </Card>
+  </AppLayout>;
   if (!sessions || (sessions.length > 0 && session?.id !== active)) return <AppLayout title="Unterricht"><Spinner /></AppLayout>;
   if (!sessions.length) return <AppLayout title="Unterricht"><Card><EmptyState icon={Users2} title="Heute kein Unterricht" text="Heute ist keine Sitzung für deine Klassen geplant." /></Card></AppLayout>;
 
@@ -228,7 +242,7 @@ function TeacherUnterricht() {
     <AppLayout title="Unterricht">
       <SchoolDayBanner />
       {sessions.length > 1 && (
-        <Segmented className="w-full mb-4" options={sessions.map((s) => [s.id, s.className])} value={active} onChange={(id) => { setActive(id); setQr(null); setDoor(null); }} />
+        <Segmented className="w-full mb-4" options={sessions.map((s) => [s.id, s.className])} value={active} onChange={selectSession} />
       )}
 
       {/* Sitzung */}

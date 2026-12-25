@@ -56,3 +56,11 @@ async function call(method, options = {}) {
 /** Bereiche an die native Leiste geben; liefert die belegte Höhe (Punkte). */
 export const setNativeTabs = (payload) => call('setTabs', payload);
 export const hideNativeTabs = () => call('hide');
+
+// Nur die native App auf älteren iPhones. Persönliche Wahl übersteht auch ein iOS-Update.
+export function preferSimpleMode(win, saved) {
+  if (!isNativeShell(win)) return false;
+  if (saved === '0' || saved === '1') return saved === '1';
+  const major = /iPhone OS (\d+)(?:[_.]|\b)/i.exec(win.navigator?.userAgent || '')?.[1];
+  return Number(major) > 0 && Number(major) <= 16;
+}

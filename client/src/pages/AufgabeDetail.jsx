@@ -1,3 +1,4 @@
+import PendingAudio from '../components/PendingAudio.jsx';
 import { useEffect, useRef, useState } from 'react';
 import { useParams, Link } from 'react-router-dom';
 import { Mic, Square, Upload, ArrowLeft, Pause, Camera, AlertTriangle, Info, Trash2, Pencil, FolderOpen, Lock } from 'lucide-react';
@@ -263,17 +264,6 @@ export default function AufgabeDetail() {
       )}
     </AppLayout>
   );
-}
-
-// Vorschau einer noch nicht abgegebenen Aufnahme (anhören vor dem Abgeben).
-function PendingAudio({ file }) {
-  const [url, setUrl] = useState(null);
-  useEffect(() => {
-    const u = URL.createObjectURL(file);
-    setUrl(u);
-    return () => URL.revokeObjectURL(u);
-  }, [file]);
-  return url ? <audio controls src={url} className="w-full h-10" preload="metadata" /> : null;
 }
 
 // Aufnahme-Bereich: starten, pausieren, beenden; darunter alle noch nicht
