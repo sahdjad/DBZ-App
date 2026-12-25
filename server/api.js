@@ -5932,6 +5932,17 @@ async function buildMessage(req, box = null) {
   return msg;
 }
 
+// Klasse und Kind für schmale Ansichten getrennt liefern. Keine Namen aus
+// anderen Zuordnungen ergänzen und bei einem Klassenbrief kein Kind erraten.
+function classChatLabel(t, viewer) {
+  if (threadInbox(t) !== 'klasse' || !t.context) return null;
+  return {
+    contact: isFamily(viewer) ? 'Klassenleitung' : threadFamily(t)?.name,
+    className: t.context.className,
+    childName: t.parentChat ? t.context.childName || null : null,
+  };
+}
+
 function threadListView(t, viewer) {
   const userId = viewer.id;
   const msgs = visibleMessages(t, userId);
@@ -5947,6 +5958,7 @@ function threadListView(t, viewer) {
   return {
     id: t.id,
     otherName: threadTitle(t, viewer),
+    classChat: classChatLabel(t, viewer),
     kind: t.kind === 'staff' ? 'staff' : 'family',
     inboxLabel,
     group: t.participantIds.length > 2,
@@ -6197,6 +6209,7 @@ router.get('/threads/:id', requireAuth, (req, res) => {
     thread: {
       id: t.id,
       otherName: threadTitle(t, req.user),
+      classChat: classChatLabel(t, req.user),
       subtitle,
       archived: !currentChat(t),
       group: t.participantIds.length > 2,

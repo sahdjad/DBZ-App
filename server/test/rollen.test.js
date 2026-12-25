@@ -138,6 +138,10 @@ test('Eltern wählen das Kind auch bei zwei Geschwistern in derselben Klasse', a
   const b = await start('family', targets.find((x) => x.childId === 'user_amina').id, 'Frage B');
   const d = await start('family', targets.find((x) => x.childId === 'sibling').id, 'Frage C');
   assert.equal(new Set([a, b, d]).size, 3);
+  const parentRow = (await get('family', '/threads')).threads.find((t) => t.id === b);
+  const teacherPeek = (await get('lehrer', '/threads/' + b + '?peek=1')).thread;
+  assert.deepEqual(parentRow.classChat, { contact: 'Klassenleitung', childName: 'Amina', className: 'Klasse 3' });
+  assert.deepEqual(teacherPeek.classChat, { contact: 'family', childName: 'Amina', className: 'Klasse 3' });
   assert.equal(await sees('other', a), false);
   assert.equal(await sees('other', d), true);
   assert.equal(await sees('lehrer', d), false);
@@ -147,6 +151,9 @@ test('Eltern wählen das Kind auch bei zwei Geschwistern in derselben Klasse', a
     (await messages('family', b)).map((m) => m.body),
     ['Frage B'],
   );
+  assert.equal((await post('lehrer', '/threads/' + b + '/messages', { body: 'Nur für Amina' })).status, 200);
+  assert.equal((await messages('family', b)).at(-1).body, 'Nur für Amina');
+  for (const id of [a, d]) assert.ok(!(await messages('family', id)).some((m) => m.body === 'Nur für Amina'));
   assert.equal((await post('lehrer', '/threads', { recipientId: 'family', body: 'Ohne Kind' })).status, 403);
 });
 
@@ -352,6 +359,7 @@ test('Alte Klassenchats ohne Kontext bleiben für die Familie lesbar und sind ge
   const archived = (await get('schueler', '/threads/' + id)).thread;
   assert.equal(archived.archived, true);
   assert.equal(archived.otherName, 'Früherer Klassenchat');
+  assert.equal(archived.classChat, null);
   assert.equal(archived.messages[0].body, 'Frühere Nachricht');
   assert.equal((await post('schueler', '/threads/' + id + '/messages', { body: 'Nachfrage' })).status, 409);
   assert.equal(await sees('lehrer', id), false);

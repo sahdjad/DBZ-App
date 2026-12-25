@@ -729,6 +729,82 @@ try {
     } finally { await p.context().close(); }
   });
 
+  await run('Geschwister bleiben bei Direktlink, Chatwechsel, Neuladen und Antworten getrennt', async () => {
+    const parent = await pageFor('eltern', 320);
+    const teacher = await pageFor('lehrer', 1024);
+    try {
+      const { contacts } = await get(parent, 'message-contacts');
+      const start = async (childId, body) => {
+        const contact = contacts.find(c => c.childId === childId && c.classId === 'class_3');
+        assert.ok(contact, 'Klassenpostfach für ' + childId);
+        const res = await parent.request.post(base + '/api/threads', {
+          data: { recipientId: contact.id, classId: contact.classId, childId, body },
+        });
+        assert.ok(res.ok());
+        return (await res.json()).threadId;
+      };
+      const a = await start('user_yusuf', 'Wann beginnt der Unterricht?');
+      const b = await start('user_amina', 'Kann ich das Heft morgen mitgeben?');
+      assert.notEqual(a, b);
+      const label = 'Amina · Klasse 3';
+      const row = p => p.locator('main [role="button"]').filter({ hasText: label });
+      const fits = async el => {
+        await el.waitFor();
+        assert.ok(await el.evaluate(node => node.scrollWidth <= node.clientWidth + 1));
+      };
+      await go(parent, 'nachrichten');
+      await fits(row(parent).getByText(label, { exact: true }));
+      await row(parent).click();
+      await parent.waitForURL('**/nachrichten/' + b);
+      await fits(parent.locator('[data-dbz-fullscreen] .nav-glass').getByText(label, { exact: true }));
+      await click(parent, 'Zurück zur Übersicht');
+      await row(parent).waitFor();
+
+      await go(teacher, 'nachrichten/' + a);
+      await teacher.locator('.chat-surface').getByText('Wann beginnt der Unterricht?').waitFor();
+      await row(teacher).click();
+      await teacher.waitForURL('**/nachrichten/' + b);
+      await teacher.reload();
+      await teacher.locator('.chat-surface').getByText('Kann ich das Heft morgen mitgeben?').waitFor();
+      const reply = 'Ja, bitte morgen mitgeben.';
+      await teacher.getByRole('textbox', { name: 'Nachricht', exact: true }).fill(reply);
+      // Erst speichern, die Bestätigung aber erst nach dem Wechsel zu Yusuf
+      // zustellen. Inzwischen geht im alten Chat eine weitere Frage ein.
+      const threadUrl = base + '/api/threads/' + b;
+      let release, stored;
+      const delayed = new Promise(resolve => { release = resolve; });
+      const posted = new Promise(resolve => { stored = resolve; });
+      await teacher.route(threadUrl + '/messages', async route => {
+        const response = await route.fetch().catch(() => null);
+        if (!response) { stored(false); return route.abort(); }
+        stored(response.ok());
+        await delayed;
+        await route.fulfill({ response });
+      }, { times: 1 });
+      try {
+        await Promise.all([teacher.waitForRequest(threadUrl + '/messages'), click(teacher, 'Nachricht senden')]);
+        assert.ok(await posted);
+        await teacher.locator('main [role="button"]').filter({ hasText: 'Yusuf · Klasse 3' }).click();
+        await teacher.locator('.chat-surface').getByText('Wann beginnt der Unterricht?').waitFor();
+        const next = await parent.request.post(threadUrl + '/messages', { data: { body: 'Und den Stift?' } });
+        assert.ok(next.ok());
+        const confirmation = teacher.waitForResponse(threadUrl + '/messages');
+        let reopened = false;
+        teacher.on('request', r => { if (r.url() === threadUrl) reopened = true; });
+        release();
+        await (await confirmation).finished();
+        await teacher.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+        assert.equal(reopened, false);
+        assert.equal((await get(teacher, 'threads')).threads.find(t => t.id === b).unread, 1);
+      } finally { release(); }
+      const received = async id => (await get(parent, 'threads/' + id + '?peek=1')).thread.messages.some(m => m.body === reply);
+      assert.equal(await received(b), true);
+      assert.equal(await received(a), false);
+    } finally {
+      await parent.context().close();
+      await teacher.context().close();
+    }
+  });
   await run('Keine unerwarteten Browserfehler', () => assert.deepEqual(errors, []));
   console.log(`${results.filter(Boolean).length}/${results.length} Abläufe bestanden`);
 } finally {

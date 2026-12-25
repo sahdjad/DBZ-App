@@ -2,7 +2,7 @@ import PendingAudio from '../components/PendingAudio.jsx';
 import { useRecorder } from '../lib/recorder.js';
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { useParams, useNavigate } from 'react-router-dom';
+import { useParams, useNavigate, useLocation } from 'react-router-dom';
 import { MessagesSquare, Plus, Send, ArrowLeft, ChevronLeft, Paperclip, Mic, Square, X, SmilePlus, FileText, Undo2, CheckCheck, Check, Trash2, ListChecks, Megaphone, Users, Inbox, Search, Copy, MessageCircle } from 'lucide-react';
 import LoadError from '../components/LoadError.jsx';
 import AppLayout from '../components/AppLayout.jsx';
@@ -30,25 +30,62 @@ const STAFF_ROLES = RECALL_ROLES;
 // Badges/Zähler in der Navigation neu berechnen lassen.
 const refreshBadges = () => window.dispatchEvent(new Event('dbz:notifications'));
 
+function useMounted() {
+  const mounted = useRef(false);
+  useEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
+  return mounted;
+}
+
+function ChatIdentity({ thread, onDark = false, archived = false, time }) {
+  const box = thread.classChat;
+  const context = box ? [box.childName, box.className].filter(Boolean).join(' · ')
+    : thread.inboxLabel || thread.classNames?.join(' · ');
+  return (
+    <>
+      <div className="flex items-baseline gap-2">
+        <span className="min-w-0 text-body font-semibold text-ivory [overflow-wrap:anywhere]" data-noi18n={box?.contact === 'Klassenleitung' ? undefined : ''}>
+          {archived && 'Archiv · '}{box?.contact || thread.otherName}
+        </span>
+        {time}
+      </div>
+      {context && <div className={`text-footnote [overflow-wrap:anywhere] ${onDark ? 'text-ivory/90' : 'text-sage-muted'}`} data-noi18n>
+        {context}
+      </div>}
+    </>
+  );
+}
+
 export default function Nachrichten() {
-  const { threadId } = useParams();
+  const { threadId: activeId } = useParams();
   const navigate = useNavigate();
-  const [view, setView] = useState(threadId ? 'thread' : 'list'); // list | thread | new
-  const [threads, setThreads] = useState(() => peek('/threads')?.threads ?? null);
-  const [activeId, setActiveId] = useState(threadId || null);
+  const { state } = useLocation();
   const { user } = useAuth();
   const isStaff = STAFF_ROLES.includes(user?.role);
-  const [broadcastId, setBroadcastId] = useState(null);
+  const broadcastId = isStaff && state?.broadcastId;
+  // Nur die Route bestimmt den aktiven Chat, auch nach Zurück, Vor und Neuladen.
+  const view = activeId ? 'thread' : broadcastId ? 'broadcast' : state?.compose ? 'new' : 'list';
+  const mounted = useMounted();
+  const [threads, setThreads] = useState(() => peek('/threads')?.threads ?? null);
+  const readThrough = useRef(new Map());
+  const applyRead = t => t.unread && readThrough.current.get(t.id) >= t.lastAt ? { ...t, unread: 0 } : t;
+  const markRead = (id, through) => {
+    if (!through || readThrough.current.get(id) >= through) return;
+    readThrough.current.set(id, through);
+    setThreads(list => list?.map(applyRead) ?? null);
+  };
 
   const [listError, setListError] = useState(null);
   const loadThreads = (silent = false) => api.get('/threads').then((d) => {
     setListError(null);
-    setThreads(d.threads);
+    setThreads(d.threads.map(applyRead));
     if (!silent) refreshBadges();
   }).catch(setListError);
+  const update = () => { if (mounted.current && !document.hidden) loadThreads(true); };
   useEffect(() => {
     loadThreads();
-    const update = () => { if (!document.hidden) loadThreads(true); };
     const timer = setInterval(update, 12000);
     window.addEventListener('focus', update);
     window.addEventListener('online', update);
@@ -60,10 +97,22 @@ export default function Nachrichten() {
       document.removeEventListener('visibilitychange', update);
     };
   }, []);
-  // Deep-Link aus einer Push-Benachrichtigung: direkt den Thread öffnen.
-  useEffect(() => { if (threadId) { setActiveId(threadId); setView('thread'); } }, [threadId]);
-
-  const openThread = (id) => { setActiveId(id); setView('thread'); };
+  // Von der Übersicht aus einen Eintrag anlegen. Beim Wechsel in der
+  // geteilten Ansicht nur das Ziel ersetzen, damit Zurück zur Liste führt.
+  const openDetail = (to, extra = {}) => navigate(to, {
+    replace: view !== 'list' || Boolean(window.history.state?.dbzOverlay),
+    state: { fromMailbox: view === 'list' || Boolean(state?.fromMailbox), ...extra },
+  });
+  const openThread = id => openDetail(`/nachrichten/${encodeURIComponent(id)}`);
+  const compose = () => openDetail('/nachrichten', { compose: true });
+  const openBroadcast = id => openDetail('/nachrichten', { broadcastId: id });
+  const backToList = () => {
+    if (state?.fromMailbox && window.history.state?.idx > 0) navigate(-1);
+    else navigate('/nachrichten', { replace: true });
+  };
+  useEffect(() => {
+    if (view === 'list' && readThrough.current.size) loadThreads();
+  }, [view]);
   const toast = useToast();
   const selection = useSelection();
   const bulk = async (action) => {
@@ -73,6 +122,7 @@ export default function Nachrichten() {
       await api.post('/threads/bulk', { ids, action });
       toast.push(action === 'read' ? 'Als gelesen markiert' : 'Chats gelöscht', 'success');
       selection.clear();
+      if (action === 'delete' && ids.includes(activeId)) backToList();
       loadThreads();
     } catch (err) { toast.push(err.message, 'error'); }
   };
@@ -84,7 +134,6 @@ export default function Nachrichten() {
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [selection.active, selection.clear]);
-  const backToList = () => { setView('list'); setBroadcastId(null); loadThreads(); if (threadId) navigate('/nachrichten'); };
 
   const [query, setQuery] = useState('');
   const [unreadOnly, setUnreadOnly] = useState(false);
@@ -102,12 +151,12 @@ export default function Nachrichten() {
       ) : (
         <div className="flex flex-wrap justify-between gap-2 mb-3">
           {threads?.length > 0 && (
-            <Button variant="ghost" disabled={!visibleThreads.length} onClick={() => selection.start()} aria-label="Auswählen" title="Auswählen"><ListChecks size={18} /> <span className="md:hidden lg:inline">Auswählen</span></Button>
+            <Button variant="ghost" disabled={!visibleThreads.length} onClick={() => selection.start()} aria-label="Auswählen" title="Auswählen"><ListChecks size={18} /> <span className="max-[359px]:hidden md:hidden lg:inline">Auswählen</span></Button>
           )}
-          <Button className="!rounded-full ml-auto" onClick={() => setView('new')}><Plus size={18} /> <span className="md:hidden lg:inline">Neue Nachricht</span><span className="hidden md:inline lg:hidden">Neu</span></Button>
+          <Button className="!rounded-full ml-auto" onClick={compose}><Plus size={18} /> <span className="md:hidden lg:inline">Neue Nachricht</span><span className="hidden md:inline lg:hidden">Neu</span></Button>
         </div>
       )}
-      {isStaff && <BroadcastList onOpen={(id) => { setBroadcastId(id); setView('broadcast'); }} />}
+      {isStaff && <BroadcastList onOpen={openBroadcast} />}
       {threads?.length > 0 && <div className="flex items-center gap-2 mb-4">
         <label className="relative min-w-0 flex-1">
           <Search size={17} className="absolute left-3 top-1/2 -translate-y-1/2 text-sage-muted"/>
@@ -125,13 +174,10 @@ export default function Nachrichten() {
             <ThreadRow key={t.id} t={t} selection={selection} active={view === 'thread' && activeId === t.id} onOpen={() => openThread(t.id)} onPeek={() => setPeekId(t.id)}>
               <Avatar name={t.otherName} size={44} />
               <div className="min-w-0 flex-1">
-                <div className="flex items-baseline gap-2 mb-1">
-                  <span className="text-body font-semibold text-ivory truncate" data-noi18n>{t.archived && 'Archiv · '}{t.otherName}</span>
-                  {t.classNames?.length > 0 && <span className="text-caption text-sage-muted truncate max-w-[43%]" data-noi18n>{t.classNames.join(' · ')}</span>}
+                <ChatIdentity thread={t} archived={t.archived} time={
                   <span className={`ml-auto text-caption shrink-0 ${t.unread > 0 ? 'text-mint-light dark:text-mint font-semibold' : 'text-sage-muted'}`}>{t.lastAt ? fmtShort(t.lastAt) : ''}</span>
-                </div>
-                {t.inboxLabel && !(t.classNames?.length === 1 && t.inboxLabel.endsWith(t.classNames[0])) && <div className="text-caption text-sage-muted truncate">{t.inboxLabel}</div>}
-                <div className="flex items-center gap-2">
+                } />
+                <div className="flex items-center gap-2 mt-1">
                   <span className={`text-subhead truncate flex-1 ${t.unread > 0 ? 'text-sage' : 'text-sage-muted'}`} data-noi18n>{t.lastBody}</span>
                   {t.unread > 0 && <span className="min-w-[1.25rem] h-5 px-1.5 grid place-items-center rounded-full bg-mint text-onaccent text-caption font-semibold font-mono shrink-0">{t.unread}<span className="sr-only"> ungelesen</span></span>}
                 </div>
@@ -153,11 +199,11 @@ export default function Nachrichten() {
   );
 
   const detail = view === 'new'
-    ? <NewThread onCancel={() => setView('list')} onOpen={(id) => { loadThreads(); openThread(id); }} onBroadcast={(id) => { setBroadcastId(id); setView('broadcast'); }} />
+    ? <NewThread onCancel={backToList} onOpen={(id) => { loadThreads(); openThread(id); }} onBroadcast={openBroadcast} />
     : view === 'broadcast'
-      ? <BroadcastDetail id={broadcastId} onBack={backToList} onOpenThread={openThread} />
+      ? <BroadcastDetail key={broadcastId} id={broadcastId} onBack={backToList} onOpenThread={openThread} />
       : view === 'thread'
-        ? <ThreadView key={activeId} id={activeId} onBack={backToList} onNew={() => setView('new')} />
+        ? <ThreadView key={activeId} id={activeId} onBack={backToList} onNew={compose} onRead={markRead} onListChange={update} />
         : null;
 
   // iPhone: Liste ODER Gespräch. iPad/Mac: Liste links, Gespräch rechts.
@@ -222,8 +268,7 @@ function ChatPeek({ t, onClose, onOpen, onRead, onSelect }) {
           <div className="flex items-center gap-3 px-4 py-3 border-b border-line/60">
             <Avatar name={t.otherName} size={36} />
             <div className="min-w-0 flex-1">
-              <div className="text-body font-semibold text-ivory truncate" data-noi18n>{t.otherName}</div>
-              {t.classNames?.length > 0 && <div className="text-caption text-sage-muted" data-noi18n>{t.classNames.join(', ')}</div>}
+              <ChatIdentity thread={t} archived={t.archived} />
             </div>
           </div>
           <div ref={boxRef} className="chat-surface max-h-[45dvh] overflow-y-auto px-3 py-3 space-y-1.5">
@@ -375,6 +420,7 @@ function NewThread({ onCancel, onOpen, onBroadcast }) {
   const [q, setQ] = useState('');
   const [busy, setBusy] = useState(false);
   const drafts = useRef(new Map());
+  const mounted = useMounted();
   const [error, setError] = useState(null);
   const load = () => api.get('/message-contacts').then(d => {
     setError(null);
@@ -414,12 +460,13 @@ function NewThread({ onCancel, onOpen, onBroadcast }) {
         if (err.status === 409) load();
         throw err;
       });
+      if (!mounted.current) return;
       toast.push(`An ${broadcast.total} Personen gesendet`, 'success');
       onBroadcast(broadcast.id);
     } else {
       fd.set('recipientId', selected.id);
       const { threadId } = await api.upload('/threads', fd);
-      onOpen(threadId);
+      if (mounted.current) onOpen(threadId);
     }
   };
   const modes = [['box', 'Postfach', 'Postfach'], ['person', 'Person', 'Schüler / Eltern']];
@@ -564,7 +611,7 @@ function Attachment({ threadId, m }) {
   );
 }
 
-function ThreadView({ id, onBack, onNew }) {
+function ThreadView({ id, onBack, onNew, onRead, onListChange }) {
   const phone = usePhone();
   const vv = useVisualViewport();
   // Tastatur offen = sichtbare Fläche deutlich kleiner als die größte bisher
@@ -581,9 +628,13 @@ function ThreadView({ id, onBack, onNew }) {
 
   // Das Öffnen markiert den Thread als gelesen -> Zähler/Badges aktualisieren.
   const [error, setError] = useState(null);
+  const mounted = useMounted();
   const request = useRef(0);
   const pending = useRef(false);
   const load = async () => {
+    // Eine späte Sendebestätigung darf den inzwischen geschlossenen Chat
+    // nicht erneut abrufen. Schon der Abruf setzt den Lesestand am Server.
+    if (!mounted.current || document.hidden) return;
     const current = ++request.current;
     pending.current = true;
     try {
@@ -591,6 +642,7 @@ function ThreadView({ id, onBack, onNew }) {
       if (request.current !== current) return;
       setError(null);
       setData(d.thread);
+      onRead(id, d.thread.messages.at(-1)?.createdAt);
       refreshBadges();
     } catch (err) {
       if (request.current === current) {
@@ -603,8 +655,14 @@ function ThreadView({ id, onBack, onNew }) {
   };
   useEffect(() => {
     load();
-    const t = setInterval(() => { if (!document.hidden && !pending.current) load(); }, 6000); // leichte Live-Aktualisierung
-    return () => clearInterval(t);
+    const refresh = () => { if (!pending.current) load(); };
+    const t = setInterval(refresh, 6000);
+    document.addEventListener('visibilitychange', refresh);
+    return () => {
+      clearInterval(t);
+      document.removeEventListener('visibilitychange', refresh);
+      request.current++;
+    };
     // eslint-disable-next-line
   }, [id]);
   // Immer zur neuesten Nachricht – auch wenn die Tastatur aufgeht (nur der
@@ -628,6 +686,9 @@ function ThreadView({ id, onBack, onNew }) {
         await api.post(`/threads/${id}/messages`, payload);
       }
       setReply(null);
+      // Auf dem Tablet bleibt die Vorschau neben dem Chat sichtbar. Auf
+      // dem Handy lädt die Liste erst beim Zurückgehen neu.
+      if (!phone || !mounted.current) onListChange();
     } finally { load(); }
   };
 
@@ -645,6 +706,7 @@ function ThreadView({ id, onBack, onNew }) {
     if (!window.confirm('Diese Nachricht wirklich zurückrufen? Empfänger sehen dann nur einen Hinweis.')) return;
     try {
       await api.post(`/threads/${id}/messages/${mid}/recall`, {});
+      if (!phone || !mounted.current) onListChange();
       load();
     } catch (err) {
       toast.push(err.message, 'error');
@@ -674,9 +736,9 @@ function ThreadView({ id, onBack, onNew }) {
           <button onClick={onBack} className="grid place-items-center h-11 w-11 shrink-0 text-ivory active:opacity-50" aria-label="Zurück zur Übersicht"><ChevronLeft size={28} strokeWidth={2.2} /></button>
           <Avatar name={data.otherName} size={36} light />
           <div className="min-w-0 flex-1">
-            <div className="text-body font-semibold text-ivory truncate" data-noi18n>{data.otherName}</div>
+            <ChatIdentity thread={data} onDark />
             <div className="text-caption text-ivory/70 [overflow-wrap:anywhere]">
-              {data.archived ? 'Archiv · nur lesen' : data.subtitle}
+              {data.archived ? 'Archiv · nur lesen' : data.classChat ? 'Team liest mit' : data.subtitle}
             </div>
           </div>
         </div>
@@ -684,9 +746,9 @@ function ThreadView({ id, onBack, onNew }) {
         <div className="flex items-center gap-3 px-3 py-2.5 border-b border-line/60 bg-card/90 backdrop-blur">
           <Avatar name={data.otherName} size={38} />
           <div className="min-w-0">
-            <div className="text-body font-semibold text-ivory truncate" data-noi18n>{data.otherName}</div>
-            <div className="text-caption text-sage-muted truncate">
-              {data.archived ? 'Archiv · nur lesen' : <>{data.subtitle}{'lastSeenAt' in data && ` · zuletzt online: ${lastSeenLabel(data.lastSeenAt)}`}</>}
+            <ChatIdentity thread={data} />
+            <div className="text-caption text-sage-muted [overflow-wrap:anywhere]">
+              {data.archived ? 'Archiv · nur lesen' : <>{data.classChat ? 'Team liest mit' : data.subtitle}{'lastSeenAt' in data && ` · zuletzt online: ${lastSeenLabel(data.lastSeenAt)}`}</>}
             </div>
           </div>
         </div>
