@@ -38,7 +38,7 @@ export function digestCategory(type) {
   if (t === 'announcement') return 'Ankündigungen';
   if (t.startsWith('event') || t === 'lesson' || t === 'checkin_open') return 'Termine und Unterricht';
   if (t.startsWith('assignment') || t.startsWith('submission') || t.startsWith('review') || t === 'deadline'
-    || t === 'extension_granted' || t === 'material_new') return 'Hausaufgaben';
+    || t === 'family_review' || t === 'extension_granted' || t === 'material_new') return 'Hausaufgaben';
   if (t.startsWith('exam') || t === 'report_released') return 'Prüfungen und Berichte';
   if (t.startsWith('hifz')) return 'Hifz';
   if (t.startsWith('absence')) return 'Abwesenheit';

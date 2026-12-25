@@ -142,6 +142,7 @@ test('Frist um 00:15 Berliner Zeit bleibt in Kalender, Startseite und iCal am se
   const row = (await parent('GET', '/assignments')).data.assignments.find((a) => a.id === assignment.id);
   assert.equal(row.childName, 'Yusuf');
   assert.equal(row.readOnly, true);
+  assert.equal(row.dueSoon, true);
   assert.equal((await parent('GET', '/assignments/' + row.id)).status, 403);
   const events = (await student('GET', '/calendar?from=' + day + '&to=' + day)).data.events;
   for (const list of [events, (await student('GET', '/dashboard')).data.upcoming]) {
@@ -384,4 +385,88 @@ test('Auch ältere ungelesene Mitteilungen werden im Filter gefunden', async () 
   assert.ok(data.items.every(n => !n.read && n.userId === 'user_yusuf'));
   assert.ok(data.items.some(n => n.id==='older0'));
   assert.equal(data.total, data.unread);
+});
+
+test('Familie mit fünf Kindern trennt Rückmeldung, Freigabe und Lesestatus pro Kind', async () => {
+  const { db } = await import('../store.js');
+  const [teacher, parent, yusuf, amina] = await Promise.all(['lehrer', 'eltern', 'schueler', 'amina'].map(user));
+  const family = db.all('users').find(u => u.id === 'user_eltern');
+  const original = family.childIds;
+  const siblings = ['kind3', 'kind4', 'kind5'].map(id => ({
+    id, name: id, role: 'schueler', status: 'active', classIds: ['class_3'],
+  }));
+  db.all('users').push(...siblings);
+  family.childIds = ['user_yusuf', 'user_amina', ...siblings.map(s => s.id)];
+  try {
+    const { assignment: task } = (await teacher('POST', '/assignments', {
+      title: 'Gemeinsame Übung', classId: 'class_3', type: 'text',
+    })).data;
+    const path = '/assignments/' + task.id;
+    const submit = async who => (await who('POST', path + '/submit', { text: 'Persönliche Antwort' })).data.submission;
+    const review = async (sub, fields) => {
+      const r = await teacher('POST', '/submissions/' + sub.id + '/review', {
+        revision: sub.revision ?? 0, outcome: 'revision', gradeLabel: 'Üben', ...fields,
+      });
+      assert.equal(r.status, 200);
+      return r.data.revision;
+    };
+    const rows = async () => (await parent('GET', '/assignments')).data.assignments.filter(r => r.id === task.id);
+    const notes = async () => (await parent('GET', '/notifications')).data.items.filter(n => n.refId === task.id);
+    const a = await submit(amina), y = await submit(yusuf);
+    await review(y, { feedbackText: 'Nur für Yusuf', shareWithParents: 'true' });
+    const revision = await review(a, { feedbackText: 'Letzte Ayah wiederholen', shareWithParents: true });
+    const list = await rows();
+    assert.equal(list.length, 5);
+    assert.ok(list.every(r => r.open && !r.dueSoon));
+    assert.deepEqual(list.filter(r => r.feedbackText).map(r => [r.childName, r.feedbackText]), [['Amina', 'Letzte Ayah wiederholen']]);
+    assert.ok(!JSON.stringify(list).includes('Persönliche Antwort'));
+    assert.equal((await parent('GET', path)).status, 403);
+    const inbox = await notes();
+    assert.equal(inbox.length, 2);
+    assert.ok(!JSON.stringify(inbox).includes('Letzte Ayah'));
+    const route = '/aufgaben?kind=user_amina&aufgabe=' + task.id;
+    assert.ok(inbox.some(n => n.deepLink === route));
+    await parent('POST', '/notifications/read-route', { route: '/aufgaben' });
+    assert.equal((await notes()).filter(n => n.read).length, 0);
+    await parent('POST', '/notifications/read-route', { route });
+    assert.deepEqual((await notes()).filter(n => !n.read).map(n => n.groupId), ['user_yusuf']);
+    family.childIds = family.childIds.filter(id => id !== 'user_amina');
+    assert.equal((await notes()).length, 1);
+    assert.ok(!(await rows()).some(r => r.childId === 'user_amina'));
+    family.childIds.push('user_amina');
+    await review({ ...a, revision }, { feedbackText: 'Nun privat' });
+    assert.ok((await rows()).every(r => !r.feedbackText));
+    const retry = await submit(amina);
+    assert.equal((await rows()).find(r => r.childId === 'user_amina').gradeLabel, null);
+    assert.equal((await notes()).length, 1);
+    await review(retry, { outcome: 'passed', feedbackText: 'Geschafft' });
+    assert.equal((await rows()).find(r => r.childId === 'user_amina').studentStatus, 'passed');
+    assert.equal((await notes()).length, 2);
+  } finally {
+    family.childIds = original;
+    for (const student of siblings) db.all('users').splice(db.all('users').indexOf(student), 1);
+  }
+});
+
+test('Archivierte Fristen verschwinden für Familie, Schüler und Kalender bis zur Wiederherstellung', async () => {
+  const [teacher, parent, student] = await Promise.all(['lehrer', 'eltern', 'schueler'].map(user));
+  const day = schoolDay(new Date(Date.now() + 86400000));
+  const title = 'Archivprobe';
+  const { assignment: a } = (await teacher('POST', '/assignments', {
+    classId: 'class_3', title, dueAt: day + 'T13:00:00Z',
+  })).data;
+  const token = (await parent('GET', '/me/calendar-token')).data;
+  for (const action of ['archive', 'unarchive']) {
+    await teacher('POST', '/assignments/bulk', { action, ids: [a.id] });
+    const visible = action === 'unarchive';
+    for (const who of [parent, student]) {
+      assert.equal((await who('GET', '/assignments')).data.assignments.some(x => x.id === a.id), visible);
+      assert.equal((await who('GET', '/calendar?from=' + day + '&to=' + day)).data.events.some(e => e.title.includes(title)), visible);
+    }
+    const profile = (await parent('GET', '/students/user_yusuf/profile')).data;
+    assert.equal(profile.assignments.some(x => x.id === a.id), visible);
+    const ics = await (await fetch(base + new URL(token.url).pathname)).text();
+    assert.equal(ics.includes(title), visible);
+    if (!visible) assert.equal((await student('POST', '/assignments/' + a.id + '/submit', { text: 'Kein Nachtrag' })).status, 409);
+  }
 });

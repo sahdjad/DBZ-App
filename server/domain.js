@@ -92,7 +92,10 @@ export function notifyBatch(deliveries) {
   const counts = new Map();
   for (const n of notes) if (!n.read) counts.set(n.userId, (counts.get(n.userId) || 0) + 1);
   added.forEach(({ userId, title, body, deepLink, type }, i) => {
-    pushToUser(userId, { title: type === 'message' ? 'DBZ' : title, body: deliveries[i].pushBody ?? body ?? '', url: deepLink || null, tag: type, badge: counts.get(userId) || 0 }).catch(() => {});
+    pushToUser(userId, {
+      title: type === 'message' ? 'DBZ' : title, body: deliveries[i].pushBody ?? body ?? '',
+      url: deepLink || null, tag: deliveries[i].pushTag || type, badge: counts.get(userId) || 0,
+    }).catch(() => {});
   });
   return added;
 }

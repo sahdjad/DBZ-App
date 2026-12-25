@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
+import FamilyChildren, { familyTasks } from '../components/FamilyChildren.jsx';
 import {
   QrCode,
   ClipboardCheck,
@@ -33,6 +34,7 @@ const fmtDue = (iso) => (iso ? new Date(iso).toLocaleString('de-DE', { weekday: 
 const hm = (iso) => new Date(iso).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' });
 
 export default function Dashboard() {
+  const [params, setParams] = useSearchParams();
   const [data, setData] = useState(() => peek('/dashboard'));
   const [error, setError] = useState(null);
 
@@ -55,19 +57,26 @@ export default function Dashboard() {
 
   const context = data.classLabels?.join(' · ');
   const role = data.user.role;
+  const picked = data.children?.find(c => c.id === params.get('kind'));
+  const selectChild = id => {
+    const next = new URLSearchParams(params);
+    if (id) next.set('kind', id);
+    else next.delete('kind');
+    setParams(next, { replace: true });
+  };
   const subtitle = [data.user.roleLabel === data.user.name ? null : data.user.roleLabel, context].filter(Boolean).join(' · ');
   return (
     <AppLayout title="Start" wide>
       {problem}
       {data.storageWarning && <p role="alert" className="mb-4 p-4 bg-card rounded-xl border border-status-absent text-ivory">Der letzte Speicherversuch ist fehlgeschlagen. Der Server versucht es erneut. Änderungen sind möglicherweise noch nicht dauerhaft gespeichert.</p>}
       <DayHero name={data.user.name} subtitle={subtitle} />
-      <QuickActions role={role} />
+      <QuickActions role={role} childId={picked?.id} />
       <div className="home-columns">
         <div className="min-w-0">
           {data.role === 'schueler' && <StudentHome d={data} />}
           {data.role === 'klassensprecher' && <StudentHome d={data} rep />}
           {data.role === 'lehrer' && <TeacherHome d={data} />}
-          {data.role === 'eltern' && <ParentHome d={data} />}
+          {data.role === 'eltern' && <ParentHome d={data} child={picked} onSelect={selectChild} />}
           {data.role === 'admin' && <AdminHome d={data} />}
         </div>
 
@@ -265,7 +274,7 @@ function Reminders({ data, studentId }) {
   if (!data || !(data.today || data.tomorrow || data.absences.length)) return null;
   return (
     <div className="mt-3 text-sm text-mint-light dark:text-mint">
-      {(data.today > 0 || data.tomorrow > 0) && <Link to="/aufgaben" className="flex items-center gap-2 min-h-11">
+      {(data.today > 0 || data.tomorrow > 0) && <Link to={studentId ? familyTasks(studentId, null, 'faellig') : "/aufgaben"} className="flex items-center gap-2 min-h-11">
         <Clock size={17} aria-hidden="true" /> <span>Fällige Aufgaben</span>
         <span>{data.today > 0 && <>{data.today} heute</>}{data.today > 0 && data.tomorrow > 0 && ' · '}{data.tomorrow > 0 && <>{data.tomorrow} morgen</>}</span>
         <ChevronRight className="ml-auto" size={16} aria-hidden="true" />
@@ -278,12 +287,12 @@ function Reminders({ data, studentId }) {
   );
 }
 
-function FamilyWeek({ students }) {
+function FamilyWeek({ students, childId }) {
   const [offset, setOffset] = useState(1);
   const range = students[0]?.weeks?.[offset];
   if (!range) return null;
   return (
-    <Section title="Wochenübersicht" className="mt-7" action={<Link to="/aufgaben" className="text-sm text-mint-light dark:text-mint">Aufgaben</Link>}>
+    <Section title="Wochenübersicht" className="mt-7" action={<Link to={familyTasks(childId)} className="text-sm text-mint-light dark:text-mint">Aufgaben</Link>}>
       <Segmented className="w-full" options={[[0,'Vorwoche'],[1,'Aktuell'],[2,'Nächste']]} value={offset} onChange={setOffset} />
       <p className="my-3 text-footnote text-sage-muted" aria-live="polite">{schoolDay(range.from)} – {schoolDay(range.to)}</p>
       <div className="space-y-3">
@@ -298,12 +307,14 @@ function FamilyWeek({ students }) {
               <h3 className="font-semibold text-ivory break-words" data-noi18n>{child.name}</h3>
               {offset !== 2 && <p className="mt-1 text-sm text-sage">{summary.length ? summary.map(([n, label], index) => <span key={label}>{index > 0 && ' · '}{n} <span>{label}</span></span>) : 'Keine Anwesenheit erfasst'}</p>}
               {week.assignments.length ? <ul className="mt-2 divide-y divide-line/70">
-                {week.assignments.map(task => <li key={task.id} className="flex flex-wrap gap-2 items-center justify-between py-2">
-                  <div className="flex-1 min-w-[8rem]">
-                    <div className="text-sm font-medium text-ivory break-words" data-noi18n>{task.title}</div>
-                    <time className="text-caption text-sage-muted" dateTime={task.dueAt}>{schoolDay(task.dueAt)} · {new Date(task.dueAt).toLocaleTimeString('de-DE',{ timeZone:'Europe/Berlin', hour:'2-digit', minute:'2-digit' })}</time>
-                  </div>
-                  <StatusBadge status={task.studentStatus} />
+                {week.assignments.map(task => <li key={task.id}>
+                  <Link to={familyTasks(child.id, task.id)} className="flex flex-wrap gap-2 items-center justify-between py-2 min-h-11">
+                    <div className="flex-1 min-w-[8rem]">
+                      <div className="text-sm font-medium text-ivory break-words" data-noi18n>{task.title}</div>
+                      <time className="text-caption text-sage-muted" dateTime={task.dueAt}>{schoolDay(task.dueAt)} · {new Date(task.dueAt).toLocaleTimeString('de-DE',{ timeZone:'Europe/Berlin', hour:'2-digit', minute:'2-digit' })}</time>
+                    </div>
+                    <StatusBadge status={task.studentStatus} />
+                  </Link>
                 </li>)}
               </ul> : <p className="mt-2 text-sm text-sage-muted">Keine Abgabefrist in dieser Woche.</p>}
             </Card>
@@ -314,17 +325,12 @@ function FamilyWeek({ students }) {
   );
 }
 
-function ParentHome({ d }) {
-  const [picked, setPicked] = useState('');
-  const child = d.children.find(c => c.id === picked);
+function ParentHome({ d, child, onSelect }) {
   const showing = child ? [child] : d.children;
   return (
     <>
     <Section title="Meine Kinder" className="mt-0">
-      {d.children.length > 1 && <div className="home-children" role="group" aria-label="Kind anzeigen">
-        <button aria-pressed={!child} onClick={() => setPicked('')}>Alle</button>
-        {d.children.map(c => <button key={c.id} data-noi18n aria-pressed={child?.id === c.id} onClick={() => setPicked(c.id)}>{c.name}</button>)}
-      </div>}
+      <FamilyChildren students={d.children} selected={child?.id} onSelect={onSelect} />
       {d.children.length === 0 ? (
         <Card><EmptyState icon={Users2} title="Keine verknüpften Kinder" text="Die DBZ-Leitung verknüpft dein Konto mit deinen Kindern." /></Card>
       ) : (
@@ -357,7 +363,7 @@ function ParentHome({ d }) {
         </div>
       )}
     </Section>
-    <FamilyWeek students={showing} />
+    <FamilyWeek students={showing} childId={child?.id} />
     </>
   );
 }
@@ -543,12 +549,12 @@ const actions = {
   super_admin: [['/admin?tab=users', Users2, 'Konten'], ['/admin?tab=invites', UserPlus, 'Einladen'], ['/leitung', GraduationCap, 'Leitung']],
 };
 
-function QuickActions({ role }) {
+function QuickActions({ role, childId }) {
   if (!actions[role]) return null;
   return (
     <nav aria-label="Schnellzugriff" className="home-actions">
       {actions[role].map(([to, Icon, label]) => (
-        <Link key={to} to={to}><Icon size={23} strokeWidth={1.8} aria-hidden="true" /><span>{label}</span></Link>
+        <Link key={to} to={to === '/aufgaben' && childId ? familyTasks(childId) : to}><Icon size={23} strokeWidth={1.8} aria-hidden="true" /><span>{label}</span></Link>
       ))}
     </nav>
   );

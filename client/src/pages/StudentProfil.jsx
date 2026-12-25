@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
-import { useParams, useNavigate } from 'react-router-dom';
+import { Link, useParams, useNavigate } from 'react-router-dom';
+import { familyTasks } from '../components/FamilyChildren.jsx';
 import { ArrowLeft, CalendarCheck, BookOpen, Sparkles, ThumbsUp, AlertTriangle, Users, Scale } from 'lucide-react';
 import AppLayout from '../components/AppLayout.jsx';
 import { api } from '../lib/api.js';
@@ -41,8 +42,12 @@ export default function StudentProfil() {
   const [tab, setTab] = useState('steckbrief');
 
   useEffect(() => {
+    let active = true;
+    setError(null);
     setData(null);
-    api.get(`/students/${id}/profile`).then(setData).catch((e) => setError(e.message));
+    api.get(`/students/${id}/profile`).then(d => { if (active) setData(d); })
+      .catch(e => { if (active) setError(e.message); });
+    return () => { active = false; };
   }, [id]);
 
   if (error)
@@ -51,7 +56,7 @@ export default function StudentProfil() {
         <Card className="p-6 text-status-absent">{error}</Card>
       </AppLayout>
     );
-  if (!data) return <AppLayout title="Profil"><Spinner /></AppLayout>;
+  if (!data || data.student.id !== id) return <AppLayout title="Profil"><Spinner /></AppLayout>;
 
   const a = data.attendance;
   return (
@@ -92,9 +97,11 @@ export default function StudentProfil() {
               <p className="p-4 text-sage-muted text-sm">Keine Aufgaben.</p>
             ) : (
               data.assignments.map((asg) => (
-                <div key={asg.id} className="py-3 flex items-center justify-between gap-3">
+                <div key={asg.id} className="relative py-3 flex items-center justify-between gap-3">
                   <div className="min-w-0">
-                    <div className="text-ivory truncate">{asg.title}</div>
+                    {user.role === 'eltern'
+                      ? <Link className="block text-mint-light dark:text-mint font-medium py-1 [overflow-wrap:anywhere] after:absolute after:inset-0" data-noi18n to={familyTasks(id, asg.id)}>{asg.title}</Link>
+                      : <div className="text-ivory truncate" data-noi18n>{asg.title}</div>}
                     <div className="text-xs text-sage-muted">
                       {asg.subjectName || 'Aufgabe'} · Frist {fmt(asg.dueAt)}
                       {asg.gradeLabel ? ` · ${asg.gradeLabel}` : ''}
