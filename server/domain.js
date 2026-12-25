@@ -75,27 +75,26 @@ export function audit(actorId, action, entityType, entityId, before, after) {
 /** Legt eine In-App-Benachrichtigung an (DBZ-Inbox = Quelle der Wahrheit).
  *  Zusätzlich wird – falls das Gerät ein Push-Abo hat – eine Browser-
  *  Benachrichtigung ausgelöst (bestleistungsbasiert, blockiert nie). */
-export function notify(userId, { type, level = 'info', title, body, pushBody = null, deepLink = null, refId = null, groupId = null }) {
-  const note = db.insert('notifications', {
-    id: newId('note'),
-    userId,
-    type,
-    level,
-    title,
-    body,
-    deepLink,
-    refId, // konkretes Objekt (z. B. Nachrichten-ID, Ankündigungs-ID)
-    groupId, // Gruppierung (z. B. Thread-ID) – zum gemeinsamen „gelesen" markieren
-    read: false,
+export function notify(userId, fields) {
+  return notifyBatch([{ ...fields, userId }])[0];
+}
+
+// Eine Zustellung ist ein Speichervorgang, unabhängig von der Teamgröße.
+// Push erst nach dem gemeinsamen Commit. Keine asynchrone Lücke beim Einfügen.
+export function notifyBatch(deliveries) {
+  const notes = db.all('notifications');
+  const added = deliveries.map(({ userId, type, level = 'info', title, body, deepLink = null, refId = null, groupId = null }) => ({
+    id: newId('note'), userId, type, level, title, body, deepLink, refId, groupId, read: false,
     createdAt: new Date().toISOString(),
+  }));
+  notes.push(...added);
+  db.commit();
+  const counts = new Map();
+  for (const n of notes) if (!n.read) counts.set(n.userId, (counts.get(n.userId) || 0) + 1);
+  added.forEach(({ userId, title, body, deepLink, type }, i) => {
+    pushToUser(userId, { title: type === 'message' ? 'DBZ' : title, body: deliveries[i].pushBody ?? body ?? '', url: deepLink || null, tag: type, badge: counts.get(userId) || 0 }).catch(() => {});
   });
-  // Ungelesen-Gesamtzahl dieses Nutzers -> App-Symbol-Badge im Push.
-  const badge = db.all('notifications').filter((n) => n.userId === userId && !n.read).length;
-  // Fire-and-forget: Push nie im Anfrage-Pfad abwarten.
-  // pushBody: neutraler Ersatztext für den Sperrbildschirm, wenn der eigentliche
-  // Inhalt vertraulich ist (er steht dann nur in der App).
-  pushToUser(userId, { title, body: pushBody ?? body ?? '', url: deepLink || null, tag: type, badge }).catch(() => {});
-  return note;
+  return added;
 }
 
 // =============================================================================

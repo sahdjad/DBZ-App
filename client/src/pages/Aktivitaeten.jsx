@@ -114,7 +114,7 @@ function ManagerView() {
               <label htmlFor="akt-notiz" className="sr-only">Notiz (optional)</label>
               <input id="akt-notiz" className="input" placeholder="Notiz (optional)" value={form.note} onChange={(e) => setForm({ ...form, note: e.target.value })} />
             </div>
-            <label className="flex items-center gap-2 text-sm text-sage">
+            <label className="flex min-h-11 items-center gap-2 text-sm text-sage">
               <input type="checkbox" checked={form.countsForGrade} onChange={(e) => setForm({ ...form, countsForGrade: e.target.checked })} />
               Zählt zur Note (abwählen, z. B. für Freizeit/nicht Unterrichtsrelevantes)
             </label>

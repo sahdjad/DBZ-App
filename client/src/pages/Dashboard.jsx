@@ -55,11 +55,16 @@ export default function Dashboard() {
   if (error && !data) return <AppLayout title="Start">{problem}</AppLayout>;
   if (!data) return <AppLayout title="Start"><Spinner /></AppLayout>;
 
+  const context = data.role === 'eltern'
+    ? data.children?.map(child => child.name).join(', ')
+    : data.classLabels?.join(' · ');
+  const until = data.user.role === 'vertretung' && data.user.validUntil
+    ? 'bis ' + data.user.validUntil.split('-').reverse().join('.') : '';
   return (
     <AppLayout title="Start" wide>
       {problem}
       {data.storageWarning && <p role="alert" className="mb-4 p-4 bg-card rounded-xl border border-status-absent text-ivory">Der letzte Speicherversuch ist fehlgeschlagen. Der Server versucht es erneut. Änderungen sind möglicherweise noch nicht dauerhaft gespeichert.</p>}
-      <DayHero name={data.user.name} subtitle={[data.user.roleLabel, data.org?.name].filter(Boolean).join(' · ')} />
+      <DayHero name={data.user.name} subtitle={[data.user.roleLabel, context || data.org?.name, until].filter(Boolean).join(' · ')} />
       <QuickTiles role={data.role} unread={data.unreadMessages} />
 
       <div className="mt-6 md:mt-7 grid grid-cols-1 gap-x-8 md:grid-cols-[minmax(0,1fr)_minmax(0,20rem)] xl:grid-cols-[minmax(0,1fr)_minmax(0,24rem)] items-start">

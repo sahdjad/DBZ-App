@@ -1,3 +1,4 @@
+import AttendanceNote from '../components/AttendanceNote.jsx';
 import { useEffect, useState, useCallback, useRef } from 'react';
 import { useAuth } from '../lib/AuthContext.jsx';
 import { Play, Square, QrCode, RefreshCw, Users2, DoorOpen, Printer, Clock, Trash2, ListChecks, RotateCcw, ChevronDown, MoreHorizontal } from 'lucide-react';
@@ -24,11 +25,12 @@ const ROW_TINT = {
   excused: 'border-status-excused bg-status-excused/[0.07]',
   unexcused: 'border-status-absent bg-status-absent/[0.07]',
 };
-const rowTint = (status) => ROW_TINT[status] || 'border-status-absent bg-status-absent/[0.05]';
+const rowTint = (status) => ROW_TINT[status] || 'border-line';
 const DOT = { present: 'bg-status-present', late: 'bg-status-late', left_early: 'bg-status-late', excused: 'bg-status-excused', unexcused: 'bg-status-absent' };
 const checkInfo = (r) => [
   r.checkInAt ? `Check-in ${new Date(r.checkInAt).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' })}` : 'Kein Check-in',
   r.minutesLate ? `${r.minutesLate} Min verspätet${r.lateUnexcused ? ' (unentschuldigt)' : ''}` : null,
+  ({ remote: 'Online', other: 'Sonstiges' })[r.status],
   r.source ? (r.source === 'qr' ? 'QR' : 'manuell') : null,
 ].filter(Boolean).join(' · ');
 
@@ -38,7 +40,7 @@ function RowMenu({ r, onEarly, onDelete }) {
   return (
     <div className="relative">
       <button type="button" onClick={() => setOpen((v) => !v)} aria-expanded={open} aria-label={`Weitere Aktionen für ${r.name}`}
-        className="grid place-items-center h-9 w-9 rounded-full text-sage-muted hover:bg-hover"><MoreHorizontal size={18} /></button>
+        className="grid place-items-center h-11 w-11 rounded-full text-sage-muted hover:bg-hover"><MoreHorizontal size={18} /></button>
       {open && (
         <>
           <div className="fixed inset-0 z-30" onClick={() => setOpen(false)} />
@@ -82,6 +84,7 @@ function TeacherUnterricht() {
   const [cached] = useState(() => { const t = peek('/sessions/today'); const id = t?.sessions?.[0]?.id; return { t, id, att: id ? peek(`/sessions/${id}/attendance`) : null }; });
   const [sessions, setSessions] = useState(cached.t?.sessions ?? null);
   const [active, setActive] = useState(cached.id ?? null); // session id
+  const [conflict, setConflict] = useState(null);
   const [attendance, setAttendance] = useState(cached.att?.attendance ?? null);
   const [session, setSession] = useState(cached.att?.session ?? null);
   const [qr, setQr] = useState(null);
@@ -173,8 +176,15 @@ function TeacherUnterricht() {
     }
   };
   const setStatus = async (studentId, status) => {
-    await api.post(`/sessions/${active}/attendance`, { studentId, status });
-    loadAttendance(active);
+    const row = attendance?.find(r => r.studentId === studentId);
+    if (!row || session?.id !== active) return;
+    try {
+      await api.post(`/sessions/${active}/attendance`, { studentId, status, version: row.version });
+      setConflict(null);
+    } catch (err) {
+      if (err.status === 409) setConflict({ studentId, status, sessionId: active });
+      else toast.push(err.message, 'error');
+    } finally { loadAttendance(active); }
   };
   const selection = useSelection();
   const hasEntry = (r) => Boolean(r.source) || STATUSES.some(([v]) => v === r.status);
@@ -182,7 +192,9 @@ function TeacherUnterricht() {
     if (!window.confirm(`${ids.length} Anwesenheitseintrag/-einträge löschen? Die Schüler haben für diese Sitzung dann keinen Eintrag mehr.`)) return;
     let ok = 0;
     for (const sid of ids) {
-      try { await api.del(`/sessions/${active}/attendance/${sid}`); ok++; } catch { /* kein Eintrag */ }
+      const version = attendance.find(r => r.studentId === sid)?.version;
+      try { await api.del(`/sessions/${active}/attendance/${sid}?version=${encodeURIComponent(version)}`); ok++; }
+      catch (err) { toast.push(err.message, 'error'); }
     }
     toast.push(`${ok} Eintrag/Einträge gelöscht`, 'success');
     selection.clear();
@@ -207,7 +219,9 @@ function TeacherUnterricht() {
   if (!sessions || (sessions.length > 0 && session?.id !== active)) return <AppLayout title="Unterricht"><Spinner /></AppLayout>;
   if (!sessions.length) return <AppLayout title="Unterricht"><Card><EmptyState icon={Users2} title="Heute kein Unterricht" text="Heute ist keine Sitzung für deine Klassen geplant." /></Card></AppLayout>;
 
-  const counts = (attendance || []).reduce((m, r) => { const k = ['present', 'late', 'excused'].includes(r.status) ? r.status : 'absent'; m[k] = (m[k] || 0) + 1; return m; }, {});
+  const counts = (attendance || []).reduce((m, r) => { m[r.status] = (m[r.status] || 0) + 1; return m; }, {});
+  const changed = conflict?.sessionId === active && attendance?.find(r => r.studentId === conflict.studentId);
+  const describe = status => STATUSES.find(([k]) => k === status)?.[1] || ({ remote: 'Online', other: 'Sonstiges' })[status] || 'Offen';
   const statusLabel = session?.status === 'active' ? 'Läuft' : session?.status === 'ended' ? 'Beendet' : 'Geplant';
 
   return (
@@ -265,8 +279,9 @@ function TeacherUnterricht() {
         footer="Automatisch per Check-in – tippe einen Status an, um ihn zu korrigieren."
       >
         {attendance && (
-          <Card className="grid grid-cols-4 divide-x divide-line/70 mb-3">
-            {[['present', 'Da', 'text-status-present'], ['late', 'Spät', 'text-status-late'], ['excused', 'Entsch.', 'text-status-excused'], ['absent', 'Fehlt', 'text-status-absent']].map(([k, l, c]) => (
+          <Card className="grid grid-cols-3 gap-y-1 mb-3">
+            {[['open', 'Offen', 'text-sage-muted'], ['present', 'Da', 'text-status-present'], ['late', 'Spät', 'text-status-late'], ['excused', 'Entschuldigt', 'text-status-excused'], ['left_early', 'Früher', 'text-sage'], ['unexcused', 'Fehlt', 'text-status-absent'],
+              ['remote', 'Online', 'text-sage'], ['other', 'Sonstiges', 'text-sage']].filter(([k]) => !['remote', 'other'].includes(k) || counts[k]).map(([k, l, c]) => (
               <div key={k} className="py-3 text-center">
                 <div className={`text-title2 font-semibold font-mono leading-none ${c}`}>{counts[k] || 0}</div>
                 <div className="text-caption text-sage-muted mt-1">{l}</div>
@@ -274,6 +289,12 @@ function TeacherUnterricht() {
             ))}
           </Card>
         )}
+        {changed && <div className="mb-3 p-3 bg-card border-l-4 border-status-late rounded-lg text-sm" role="alert">
+          <strong>{changed.name} · Inzwischen geändert</strong>
+          <p>Aktuell {describe(changed.status)}{changed.minutesLate ? ` (${changed.minutesLate} Min.)` : ''}. Deine Auswahl war „{describe(conflict.status)}“.</p>
+          <Button variant="ghost" onClick={() => setConflict(null)}>Stand behalten</Button>
+          <Button variant="outline" onClick={() => setStatus(changed.studentId, conflict.status)}>Auswahl übernehmen</Button>
+        </div>}
         {!attendance ? <SkeletonRows rows={4} /> : (
           <>
             {/* Handy: Zeile mit 4 Hauptzuständen, Seltenes im „…“-Menü */}
@@ -287,7 +308,7 @@ function TeacherUnterricht() {
                     <span className={`h-2.5 w-2.5 rounded-full shrink-0 ${DOT[r.status] || 'bg-sage-muted/30'}`} aria-hidden="true" />
                     <div className="min-w-0 flex-1">
                       <div className="text-body font-medium text-ivory truncate" data-noi18n>{r.name}</div>
-                      <div className="text-footnote text-sage-muted">{checkInfo(r)}</div>
+                      <div className="text-footnote text-sage-muted">{checkInfo(r)}<AttendanceNote row={r} /></div>
                     </div>
                     {!selection.active && <RowMenu r={r} onEarly={() => setStatus(r.studentId, 'left_early')} onDelete={hasEntry(r) ? () => deleteEntries([r.studentId]) : null} />}
                   </div>
@@ -297,7 +318,7 @@ function TeacherUnterricht() {
                         const on = r.status === v;
                         return (
                           <button key={v} type="button" role="radio" aria-checked={on} onClick={() => !on && setStatus(r.studentId, v)}
-                            className={`min-h-[2.25rem] rounded-lg text-footnote font-semibold px-1 transition-colors active:scale-[0.97] ${on ? CHIP_ON[v] : 'bg-subtle text-sage hover:text-ivory'}`}>
+                            className={`min-h-11 rounded-lg text-footnote [overflow-wrap:anywhere] font-semibold px-1 transition-colors active:scale-[0.97] ${on ? CHIP_ON[v] : 'bg-subtle text-sage hover:text-ivory'}`}>
                             {SHORT[v] || l}
                           </button>
                         );
@@ -330,7 +351,7 @@ function TeacherUnterricht() {
                       <td className="py-2.5 px-4">
                         <div className="flex items-center gap-3">
                           <span className={`h-2.5 w-2.5 rounded-full shrink-0 ${DOT[r.status] || 'bg-sage-muted/30'}`} aria-hidden="true" />
-                          <span className="font-medium text-ivory" data-noi18n>{r.name}</span>
+                          <span className="font-medium text-ivory" data-noi18n>{r.name}</span><AttendanceNote row={r} />
                         </div>
                       </td>
                       <td className="py-2.5 px-3 text-sage-muted whitespace-nowrap">{checkInfo(r)}</td>

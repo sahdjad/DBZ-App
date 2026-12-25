@@ -1341,7 +1341,10 @@ test('Qur\'an: Surenliste liefert 114 Suren mit Ayah-Anzahl', async () => {
 test('Nachrichten: Eltern↔Lehrer erlaubt, Schüler↔Schüler verboten', async () => {
   // Eltern startet Thread mit Lehrer
   const parent = await loginAs('eltern@dbz.de');
-  const start = await parent('POST', '/threads', { recipientId: 'inbox:klasse', body: 'Wie geht es Yusuf?' });
+  // Bei mehreren verknüpften Kindern muss der Eintrag für Yusuf gewählt werden.
+  const yusuf = (await parent('GET', '/message-contacts')).data.contacts.find(x => x.childId === 'user_yusuf');
+  assert.ok(yusuf);
+  const start = await parent('POST', '/threads', { recipientId: yusuf.id, body: 'Wie geht es Yusuf?' });
   assert.equal(start.status, 200);
   const threadId = start.data.threadId;
 

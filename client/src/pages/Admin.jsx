@@ -492,7 +492,7 @@ function UsersTab() {
           )}
         </div>
       )}
-      <Segmented size="sm" value={groupBy} onChange={setGroupBy} options={[['class', 'Nach Klasse'], ['role', 'Nach Rolle']]} />
+      <Segmented className="[&>button]:min-h-11" value={groupBy} onChange={setGroupBy} options={[['class', 'Nach Klasse'], ['role', 'Nach Rolle']]} />
       {show && (
         <Card className="p-4 sm:p-5">
           <CardHeader title="Neuer Nutzer" icon={Users2} />
@@ -513,6 +513,11 @@ function UsersTab() {
                 {classes.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
               </select>
             </label>
+            {form.role === 'vertretung' && <label className="block sm:col-span-2 text-footnote text-sage">
+              Vertretung bis einschließlich
+              <input className="input mt-1" type="date" value={form.validUntil || ''} onChange={e => setForm({ ...form, validUntil: e.target.value })} />
+              <span className="text-caption">Ohne Datum endet die Vertretung heute um Mitternacht (Berlin).</span>
+            </label>}
             <div className="sm:col-span-2 flex gap-2"><Button type="submit">Anlegen</Button><Button type="button" variant="ghost" onClick={() => setShow(false)}>Abbrechen</Button></div>
           </form>
         </Card>
@@ -580,6 +585,7 @@ const FILTERS = [
   ['super_admin', 'Systembetreuung', (u) => u.roleSet.has('super_admin')],
   ['leitung', 'DBZ-Leitung', (u) => u.roleSet.has('leitung')],
   ['teachers', 'Lehrkräfte', (u) => u.roleSet.has('klassenlehrer') || u.roleSet.has('vertretung')],
+  ['vertretung', 'Vertretungen', (u) => u.roleSet.has('vertretung')],
   ['klassensprecher', 'Klassensprecher', (u) => u.roleSet.has('klassensprecher')],
   ['schueler', 'Schüler', (u) => u.roleSet.has('schueler')],
   ['eltern', 'Eltern', (u) => u.roleSet.has('eltern')],

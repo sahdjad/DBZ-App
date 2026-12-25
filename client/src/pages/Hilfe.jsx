@@ -30,7 +30,7 @@ export default function Hilfe() {
             <div className="flex flex-wrap gap-1.5" role="tablist" aria-label="Anleitung für Rolle">
               {GUIDE_ROLES.map((r) => (
                 <button key={r} role="tab" aria-selected={key === r} onClick={() => setKey(r)}
-                  className={`rounded-full px-3 py-1 text-xs border ${key === r ? 'bg-mint text-onaccent border-mint' : 'border-line text-sage hover:bg-hover'}`}>
+                  className={`rounded-full min-h-11 px-3 py-1 text-xs border ${key === r ? 'bg-mint text-onaccent border-mint' : 'border-line text-sage hover:bg-hover'}`}>
                   {guideFor(r).label}{r === own ? ' (du)' : ''}
                 </button>
               ))}

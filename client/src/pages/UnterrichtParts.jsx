@@ -1,3 +1,4 @@
+import AttendanceNote from '../components/AttendanceNote.jsx';
 // Bausteine der Unterricht-Seite: Zeiten & Regeln je Klasse, vergangene
 // Unterrichtstage, gemeinsamer Schultag (Leitung/Admin) und Tagesüberblick.
 import { useEffect, useState } from 'react';
@@ -164,13 +165,14 @@ export function SessionHistoryCard({ classId, className, onChanged }) {
 const DAY_STATUSES = [
   { key: 'present', label: 'Da', status: 'present', cls: 'bg-status-present text-white' },
   { key: 'late', label: 'Spät', status: 'late', cls: 'bg-status-late text-white' },
+  { key: 'left_early', label: 'Früher', status: 'left_early', cls: 'bg-status-late text-white' },
   { key: 'sick', label: 'Krank', status: 'excused', note: 'Krank', cls: 'bg-status-excused text-white' },
   { key: 'excused', label: 'Entsch.', status: 'excused', cls: 'bg-status-excused text-white' },
   { key: 'unexcused', label: 'Fehlt', status: 'unexcused', cls: 'bg-status-absent text-white' },
 ];
 const keyOf = (r) => {
   if (r.status === 'excused' && /^krank/i.test(r.note || '')) return 'sick';
-  return ['present', 'late', 'excused', 'unexcused'].includes(r.status) ? r.status : r.status === 'left_early' ? 'present' : null;
+  return r.status;
 };
 
 function DayEditor({ sessionId, date, onClose }) {
@@ -181,32 +183,32 @@ function DayEditor({ sessionId, date, onClose }) {
   const load = () => api.get(`/sessions/${sessionId}/attendance`).then((d) => setRows(d.attendance.sort((a, b) => a.name.localeCompare(b.name, 'de'))));
   useEffect(() => { load().catch((e) => toast.push(e.message, 'error')); }, [sessionId]);
 
-  const setStatus = async (r, opt, minutesLate) => {
-    setBusy(r.studentId);
+  const change = async (key, write) => {
+    if (busy) return;
+    setBusy(key);
     try {
-      const body = { studentId: r.studentId, status: opt.status, note: opt.note || (keyOf(r) === 'sick' ? '' : undefined) };
-      if (opt.status === 'late') body.minutesLate = minutesLate ?? (r.minutesLate || 5);
-      await api.post(`/sessions/${sessionId}/attendance`, body);
-      await load();
-    } catch (err) { toast.push(err.message, 'error'); }
-    setBusy(null);
+      await write();
+    } catch (err) {
+      toast.push(err.message, 'error');
+    } finally {
+      // Auch bei einem Konflikt können frühere Einträge der Gruppe schon gespeichert sein.
+      await load().catch(e => toast.push(e.message, 'error'));
+      setBusy(null);
+    }
   };
-  const clear = async (r) => {
-    setBusy(r.studentId);
-    try { await api.del(`/sessions/${sessionId}/attendance/${r.studentId}`); await load(); }
-    catch (err) { toast.push(err.message, 'error'); }
-    setBusy(null);
-  };
-  const allPresent = async () => {
-    const open = (rows || []).filter((r) => r.status === 'open');
-    if (!open.length) return;
-    setBusy('all');
-    try {
-      for (const r of open) await api.post(`/sessions/${sessionId}/attendance`, { studentId: r.studentId, status: 'present' });
-      await load();
-    } catch (err) { toast.push(err.message, 'error'); }
-    setBusy(null);
-  };
+  const setStatus = (r, opt, minutesLate) => change(r.studentId, () => {
+    const body = { studentId: r.studentId, version: r.version, status: opt.status, note: opt.note || (keyOf(r) === 'sick' ? '' : undefined) };
+    if (opt.status === 'late') body.minutesLate = minutesLate ?? (r.minutesLate || 5);
+    return api.post(`/sessions/${sessionId}/attendance`, body);
+  });
+  const clear = r => change(r.studentId, () =>
+    api.del(`/sessions/${sessionId}/attendance/${r.studentId}?version=${encodeURIComponent(r.version)}`));
+  const open = (rows || []).filter(r => r.status === 'open' && !r.approved?.length);
+  const allPresent = () => change('all', async () => {
+    for (const r of open) {
+      await api.post(`/sessions/${sessionId}/attendance`, { studentId: r.studentId, version: r.version, status: 'present' });
+    }
+  });
 
   const counts = (rows || []).reduce((acc, r) => { const k = keyOf(r) || 'open'; acc[k] = (acc[k] || 0) + 1; return acc; }, {});
 
@@ -216,16 +218,16 @@ function DayEditor({ sessionId, date, onClose }) {
         <button onClick={onClose} className="inline-flex items-center gap-1.5 rounded-full bg-subtle px-3 py-2 text-sm text-ivory"><ArrowLeft size={18} /> Zurück</button>
         <div className="min-w-0 flex-1 text-center">
           <div className="truncate text-sm font-medium text-ivory">{fmtDate(date)}</div>
-          <div className="text-caption text-sage-muted">{rows ? `${counts.present || 0} da · ${counts.late || 0} spät · ${(counts.sick || 0) + (counts.excused || 0)} entsch. · ${counts.unexcused || 0} fehlt · ${counts.open || 0} offen` : ' '}</div>
+          <div className="text-caption text-sage-muted">{rows ? `${counts.present || 0} da · ${counts.late || 0} spät · ${counts.left_early || 0} früher · ${(counts.sick || 0) + (counts.excused || 0)} entsch. · ${counts.unexcused || 0} fehlt · ${counts.open || 0} offen${counts.remote ? ` · ${counts.remote} online` : ''}${counts.other ? ` · ${counts.other} sonstige` : ''}` : ' '}</div>
         </div>
         <span className="w-16" />
       </div>
       <div className="flex-1 overflow-y-auto p-3 pb-10">
         {!rows ? <Spinner /> : rows.length === 0 ? <p className="p-4 text-sm text-sage-muted">Keine Schüler in dieser Klasse.</p> : (
           <>
-            {counts.open > 0 && (
+            {open.length > 0 && (
               <div className="mb-3 flex justify-end">
-                <Button size="sm" variant="outline" onClick={allPresent} disabled={busy === 'all'}>Alle offenen auf „Da“</Button>
+                <Button size="sm" variant="outline" onClick={allPresent} disabled={!!busy}>Offene ohne Meldung auf „Da“</Button>
               </div>
             )}
             <ul className="space-y-2">
@@ -234,18 +236,18 @@ function DayEditor({ sessionId, date, onClose }) {
                 return (
                   <li key={r.studentId} className={`rounded-xl border border-line bg-card p-3 ${busy === r.studentId ? 'opacity-60' : ''}`}>
                     <div className="mb-2 flex items-center justify-between gap-2">
-                      <span className="truncate text-sm text-ivory">{r.name}</span>
+                      <span className="text-sm text-ivory">{r.name}{k === 'remote' && ' · Online'}{k === 'other' && ' · Sonstiges'}<AttendanceNote row={r} /></span>
                       {r.status !== 'open'
-                        ? <button onClick={() => clear(r)} className="shrink-0 text-caption text-sage-muted underline">Eintrag entfernen</button>
+                        ? <button disabled={!!busy} onClick={() => clear(r)} className="min-h-11 shrink-0 text-caption text-sage-muted underline">Eintrag entfernen</button>
                         : <span className="shrink-0 text-caption text-sage-muted">kein Eintrag</span>}
                     </div>
-                    <div className="grid grid-cols-5 gap-1">
+                    <div className="grid grid-cols-3 sm:grid-cols-6 gap-1">
                       {DAY_STATUSES.map((opt) => (
                         <button
                           key={opt.key}
-                          disabled={busy === r.studentId}
+                          disabled={!!busy}
                           onClick={() => setStatus(r, opt)}
-                          className={`rounded-lg px-1 py-2 text-xs font-medium transition ${k === opt.key ? opt.cls : 'bg-subtle text-sage'}`}
+                          className={`rounded-lg min-h-11 px-1 py-2 text-xs font-medium transition ${k === opt.key ? opt.cls : 'bg-subtle text-sage'}`}
                         >
                           {opt.label}
                         </button>
@@ -258,6 +260,8 @@ function DayEditor({ sessionId, date, onClose }) {
                           type="number"
                           min={0}
                           max={600}
+                          key={r.version}
+                          disabled={!!busy}
                           defaultValue={r.minutesLate || 0}
                           className="input w-20 py-1 text-sm"
                           onBlur={(e) => { const v = parseInt(e.target.value, 10); if (Number.isInteger(v) && v !== (r.minutesLate || 0)) setStatus(r, DAY_STATUSES[1], v); }}
