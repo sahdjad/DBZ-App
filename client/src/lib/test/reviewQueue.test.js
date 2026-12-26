@@ -48,3 +48,8 @@ test('Tagesüberschrift und verspätete Abgabe', () => {
   assert.equal(isLate({ assignmentDueAt: at('2026-12-09', 12), submittedAt: at('2026-12-09', 11) }), false);
   assert.equal(isLate({ assignmentDueAt: null, submittedAt: at('2026-12-09') }), false);
 });
+
+test('Zeitversatz ändert die Reihenfolge von Abgabe und Frist nicht', () => {
+  assert.equal(isLate({ assignmentDueAt: '2026-07-14T16:30:00Z', submittedAt: '2026-07-14T18:15:00+02:00' }), false);
+  assert.equal(isLate({ assignmentDueAt: '2026-07-14T18:00:00+02:00', submittedAt: '2026-07-14T16:01:00Z' }), true);
+});

@@ -158,7 +158,7 @@ function StudentView() {
   if (error) return <LoadError error={error} retry={load} />;
   if (!list) return <Spinner />;
   if (!list.length) return <Card className="p-6 text-sage-muted">Aktuell sind keine Aufgaben zugewiesen.</Card>;
-  const isCurrent = (a) => (a.readOnly && new Date(a.dueAt) >= new Date()) || a.canSubmit || a.studentStatus === 'revision_required' || !a.dueAt;
+  const isCurrent = (a) => !a.dueAt || a.canSubmit || a.studentStatus === 'revision_required' || mondayKey(new Date(a.dueAt)) >= mondayKey(new Date());
   const current = groupByWeek(list.filter(isCurrent), (a) => a.dueAt);
   const past = groupByWeek(list.filter((a) => !isCurrent(a)), (a) => a.dueAt, { newestFirst: true });
   const toggle = (k) => setOpenWeeks((prev) => { const n = new Set(prev); n.has(k) ? n.delete(k) : n.add(k); return n; });

@@ -8,16 +8,24 @@ export function assignmentStatus(sub, overdue) {
   return ['passed', 'revision_required'].includes(sub.status) ? sub.status : 'submitted';
 }
 
+// Individuelle Fristen können nur verlängern. UTC-Versatz und fehlerhafte
+// ältere Einträge dürfen die Reihenfolge nicht beeinflussen.
+export function laterDue(current, candidate) {
+  if (!candidate) return current;
+  const time = Date.parse(candidate);
+  return Number.isFinite(time) && (!current || time > Date.parse(current)) ? candidate : current;
+}
+
 export function workFor(student, assignments, submissions, extensions, now = Date.now()) {
   const latest = new Map(), submitted = new Map();
   for (const e of extensions) {
-    if (e.studentId === student.id && e.newDueAt > (latest.get(e.assignmentId) || '')) latest.set(e.assignmentId, e.newDueAt);
+    if (e.studentId === student.id) latest.set(e.assignmentId, laterDue(latest.get(e.assignmentId), e.newDueAt));
   }
   for (const s of submissions) {
     if (s.studentId === student.id && !submitted.has(s.assignmentId)) submitted.set(s.assignmentId, s);
   }
   return assignments.map(a => {
-    const dueAt = latest.get(a.id) || a.dueAt;
+    const dueAt = a.dueAt ? laterDue(a.dueAt, latest.get(a.id)) : null;
     const time = Date.parse(dueAt);
     const studentStatus = assignmentStatus(submitted.get(a.id), time < now);
     return {

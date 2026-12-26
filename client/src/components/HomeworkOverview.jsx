@@ -7,7 +7,8 @@ import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { ChevronLeft, ChevronRight, ChevronDown, ChevronUp, AlertTriangle, CheckCircle2, ClipboardCheck } from 'lucide-react';
 import { api } from '../lib/api.js';
-import { Card, Spinner, EmptyState, Button, useBackToClose } from './ui.jsx';
+import { toLocalInput } from './AssignmentEditForm.jsx';
+import { Card, Spinner, EmptyState, Button, useBackToClose, useToast } from './ui.jsx';
 import { buildMonths, weekNumbers, schoolYearStart, mondayOfKey, isoWeek } from '../lib/weekPicker.js';
 import { homeworkTone, TONE } from '../lib/homeworkProgress.js';
 
@@ -29,7 +30,7 @@ const STATE = {
   revision: ['zur Überarbeitung', 'text-gold'],
 };
 
-export default function HomeworkOverview({ renderSubmission }) {
+export default function HomeworkOverview({ renderSubmission, canExtend = false }) {
   const [classId, setClassId] = useState('');
   const [week, setWeek] = useState('');
   const [data, setData] = useState(null);
@@ -38,22 +39,34 @@ export default function HomeworkOverview({ renderSubmission }) {
   const [onlyMissing, setOnlyMissing] = useState(false);
   const [picking, setPicking] = useState(false);
 
+  const request = useRef(0);
   const load = () => {
+    const current = ++request.current;
     const q = new URLSearchParams();
     if (classId) q.set('classId', classId);
     if (week) q.set('week', week);
-    return api.get(`/homework-overview?${q}`).then((d) => { setData(d); setError(''); }).catch((e) => setError(e.message));
+    return api.get(`/homework-overview?${q}`).then(d => {
+      if (current === request.current) { setData(d); setError(''); }
+    }).catch(e => { if (current === request.current) setError(e.message); });
   };
-  useEffect(() => { setData(null); load(); /* eslint-disable-next-line */ }, [classId, week]);
+  useEffect(() => {
+    setOpenId(null);
+    setOnlyMissing(false);
+    setError('');
+    setData(null);
+    load();
+    return () => { request.current++; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [classId, week]);
 
-  if (error) return <Card className="p-6 text-sm text-status-absent">{error}</Card>;
+  if (error) return <Card className="p-6 text-sm text-status-absent"><p role="alert">{error}</p><Button variant="ghost" onClick={load}>Erneut versuchen</Button></Card>;
   if (!data) return <Spinner />;
   const s = data.summary;
   const titles = Object.fromEntries(data.assignments.map((a) => [a.id, a.title]));
   const isThisWeek = new Date(`${data.weekStart}T00:00:00`) <= new Date() && new Date() < new Date(`${addDays(data.weekEnd, 1)}T00:00:00`);
 
   const weekNo = weekNumbers(data.weeks || []);
-  const students = data.students.filter((st) => !onlyMissing || st.missed > 0);
+  const students = data.students.filter(st => !onlyMissing || !s?.missedStudents || st.missed > 0);
   const chip = (it) => {
     const m = CHIP[it.state] || CHIP.open;
     return <span className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-caption font-semibold whitespace-nowrap ${m[1]}`}>{m[2]}{m[0]}</span>;
@@ -69,12 +82,12 @@ export default function HomeworkOverview({ renderSubmission }) {
           </select>
         ) : <div className="text-title3 font-semibold text-ivory" data-noi18n>{data.classes[0]?.name}</div>}
         <div className="flex items-center gap-0.5 rounded-full bg-card border border-line/70 shadow-card p-0.5">
-          <button type="button" aria-label="Vorige Woche" onClick={() => { setWeek(addDays(data.weekStart, -7)); setOpenId(null); }} className="grid place-items-center h-9 w-9 rounded-full hover:bg-hover text-mint-light dark:text-mint"><ChevronLeft size={18} /></button>
+          <button type="button" aria-label="Vorige Woche" onClick={() => { setWeek(addDays(data.weekStart, -7)); setOpenId(null); }} className="grid place-items-center min-h-11 min-w-11 rounded-full hover:bg-hover text-mint-light dark:text-mint"><ChevronLeft size={18} /></button>
           <button type="button" onClick={() => setPicking(true)} className="inline-flex items-center justify-center gap-1 text-subhead font-medium text-ivory px-2 min-w-[10rem] min-h-11 text-center rounded-full hover:bg-hover" aria-haspopup="dialog" title="Woche wählen">
             {isThisWeek ? 'Diese Woche' : `Woche${weekNo[data.weekStart] ? ` ${weekNo[data.weekStart]}` : ''}`} · {fmtDay(data.weekStart)}–{fmtDay(data.weekEnd)}
             <ChevronDown size={16} className="text-sage-muted" aria-hidden="true" />
           </button>
-          <button type="button" aria-label="Nächste Woche" onClick={() => { setWeek(addDays(data.weekStart, 7)); setOpenId(null); }} className="grid place-items-center h-9 w-9 rounded-full hover:bg-hover text-mint-light dark:text-mint"><ChevronRight size={18} /></button>
+          <button type="button" aria-label="Nächste Woche" onClick={() => { setWeek(addDays(data.weekStart, 7)); setOpenId(null); }} className="grid place-items-center min-h-11 min-w-11 rounded-full hover:bg-hover text-mint-light dark:text-mint"><ChevronRight size={18} /></button>
         </div>
       </div>
 
@@ -102,7 +115,7 @@ export default function HomeworkOverview({ renderSubmission }) {
 
           <ol className="flex flex-wrap gap-x-4 gap-y-1 px-1 text-footnote text-sage-muted">
             {data.assignments.map((a, i) => (
-              <li key={a.id}><span className="font-semibold text-ivory">{i + 1}.</span> <span data-noi18n>{a.title}</span> · {fmtDue(a.dueAt)}</li>
+              <li key={a.id}><span className="font-semibold text-ivory">{i + 1}.</span> <span data-noi18n>{a.title}</span> · {a.multipleDeadlines ? 'Unterschiedliche Fristen' : fmtDue(a.dueAt)}</li>
             ))}
           </ol>
 
@@ -137,7 +150,7 @@ export default function HomeworkOverview({ renderSubmission }) {
                     <span className={`text-subhead font-semibold tabular-nums shrink-0 ${tone.text}`}>{st.done} von {st.total}</span>
                     {open ? <ChevronUp size={16} className="text-sage-muted shrink-0" /> : <ChevronDown size={16} className="text-sage-muted shrink-0" />}
                   </button>
-                  {open && <Details st={st} titles={titles} chip={chip} renderSubmission={renderSubmission} load={load} />}
+                  {open && <Details canExtend={canExtend} st={st} titles={titles} chip={chip} renderSubmission={renderSubmission} load={load} />}
                 </div>
               );
             })}
@@ -180,7 +193,7 @@ export default function HomeworkOverview({ renderSubmission }) {
                     </tr>,
                     open && (
                       <tr key={`${st.id}-d`} className="border-b border-line/60 bg-subtle/30">
-                        <td colSpan={data.assignments.length + 3} className="p-0"><Details st={st} titles={titles} chip={chip} renderSubmission={renderSubmission} load={load} wide /></td>
+                        <td colSpan={data.assignments.length + 3} className="p-0"><Details canExtend={canExtend} st={st} titles={titles} chip={chip} renderSubmission={renderSubmission} load={load} wide /></td>
                       </tr>
                     ),
                   ];
@@ -197,13 +210,13 @@ export default function HomeworkOverview({ renderSubmission }) {
           ))}
         </ul>
       )}
-      <p className="text-footnote text-sage-muted flex items-start gap-1.5 px-1"><ClipboardCheck size={14} className="shrink-0 mt-0.5" /> Farbig = Frist vorbei und nicht alles abgegeben – je mehr abgegeben, desto näher an Grün. Nach der Frist kann der Schüler nichts mehr hochladen. Die Woche richtet sich nach der Frist der Hausaufgabe. Wie viele Hausaufgaben es pro Woche gibt, bestimmst du einfach durch das, was du aufgibst.</p>
+      <p className="text-footnote text-sage-muted flex items-start gap-1.5 px-1"><ClipboardCheck size={14} className="shrink-0 mt-0.5" /> Für jedes Kind zählt die Woche seiner persönlichen Frist. Eine angeforderte Überarbeitung ist auch nach Ablauf der Frist möglich.</p>
     </div>
   );
 }
 
 // Abgaben eines Schülers (aufgeklappt): je Hausaufgabe Status + Inhalt/Bewerten.
-function Details({ st, titles, chip, renderSubmission, load, wide = false }) {
+function Details({ canExtend, st, titles, chip, renderSubmission, load, wide = false }) {
   return (
     <div className={`border-t border-line/60 px-4 py-3 ${wide ? 'grid gap-4 lg:grid-cols-2' : 'space-y-4'}`}>
       {st.items.map((it) => (
@@ -212,9 +225,70 @@ function Details({ st, titles, chip, renderSubmission, load, wide = false }) {
             <span className="text-subhead font-medium text-ivory truncate" data-noi18n>{titles[it.assignmentId]}</span>
             {chip(it)}
           </div>
+          {it.dueAt && <Deadline key={it.dueAt} student={st} item={it}
+            editable={canExtend && it.state !== 'done'} reload={load} />}
           {it.submission && renderSubmission(it.submission, load)}
         </div>
       ))}
+    </div>
+  );
+}
+
+function Deadline({ student, item, editable, reload }) {
+  const toast = useToast();
+  const [editing, setEditing] = useState(false);
+  const [value, setValue] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const open = () => {
+    const next = new Date(Math.max(Date.now(), Date.parse(item.dueAt)));
+    next.setDate(next.getDate() + 1);
+    setValue(toLocalInput(next));
+    setError('');
+    setEditing(true);
+  };
+  const save = async e => {
+    e.preventDefault();
+    if (busy) return;
+    const date = new Date(value);
+    if (!(+date > Math.max(Date.now(), Date.parse(item.dueAt)))) {
+      setError('Bitte eine spätere Frist in der Zukunft wählen.');
+      return;
+    }
+    setBusy(true);
+    try {
+      await api.post(`/assignments/${item.assignmentId}/extend`, { studentId: student.id, newDueAt: date.toISOString() });
+      setEditing(false);
+      toast.push(`${student.name} · ${fmtDue(date)}`, 'success');
+      await reload();
+    } catch (err) {
+      setError(err.message);
+    } finally { setBusy(false); }
+  };
+  return (
+    <div className="text-footnote text-sage-muted">
+      <div className="flex items-center justify-between flex-wrap gap-x-2">
+        <time dateTime={item.dueAt}>{fmtDue(item.dueAt)}</time>
+        {editable && !editing && <button type="button" onClick={open}
+          className="min-h-11 text-mint-light dark:text-mint font-semibold">Frist verlängern</button>}
+      </div>
+      {editable && editing && (
+        <form className="space-y-2 py-2" onSubmit={save}>
+          <label className="block font-medium text-ivory">
+            Neue Frist für <span data-noi18n>{student.name}</span>
+            <input type="datetime-local" required className="input mt-1 min-w-0 max-w-full"
+              value={value} onChange={e => { setValue(e.target.value); setError(''); }} />
+          </label>
+          {value && !error && <p className="text-sage">{new Date(value).toLocaleString('de-DE', {
+            weekday: 'long', day: 'numeric', month: 'long', year: 'numeric', hour: '2-digit', minute: '2-digit',
+          })}</p>}
+          {error && <p role="alert" className="text-status-absent">{error}</p>}
+          <div className="flex justify-end gap-2 flex-wrap">
+            <Button type="button" variant="ghost" disabled={busy} onClick={() => setEditing(false)}>Abbrechen</Button>
+            <Button type="submit" loading={busy}>Verlängern</Button>
+          </div>
+        </form>
+      )}
     </div>
   );
 }

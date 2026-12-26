@@ -93,7 +93,7 @@ export function notifyBatch(deliveries) {
   for (const n of notes) if (!n.read) counts.set(n.userId, (counts.get(n.userId) || 0) + 1);
   added.forEach(({ userId, title, body, deepLink, type }, i) => {
     pushToUser(userId, {
-      title: type === 'message' ? 'DBZ' : title, body: deliveries[i].pushBody ?? body ?? '',
+      title: ['message', 'submission_new'].includes(type) ? 'DBZ' : title, body: deliveries[i].pushBody ?? body ?? '',
       url: deepLink || null, tag: deliveries[i].pushTag || type, badge: counts.get(userId) || 0,
     }).catch(() => {});
   });
