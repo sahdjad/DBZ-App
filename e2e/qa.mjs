@@ -934,6 +934,125 @@ try {
     } finally { await Promise.all([teacher, pupil].map(p => p.context().close())); }
   });
 
+  await run('Mobil im Unterricht Minuten nachtragen, korrigieren und die Stunde beenden', async () => {
+    const teacher = await pageFor('lehrer', 390);
+    try {
+      await go(teacher, 'unterricht');
+      await see(teacher, /Anwesenheit/);
+      const group = teacher.getByRole('radiogroup', { name: /Status von Yusuf/ });
+      await group.getByRole('radio', { name: 'Spät' }).click();
+      const minutes = teacher.getByRole('spinbutton', { name: /Minuten zu spät für Yusuf/ });
+      await minutes.fill('18');
+      await save(teacher, '/attendance', () => minutes.locator('xpath=ancestor::form').getByRole('button').click());
+      await see(teacher, /18 Min verspätet/);
+      await group.evaluate(el => el.scrollIntoView({ block: 'center', behavior: 'instant' }));
+      await screenshot(teacher, 'Anwesenheit');
+      await save(teacher, '/attendance', () => group.getByRole('radio', { name: 'Da' }).click());
+      await minutes.waitFor({ state: 'hidden' });
+      await see(teacher, 'Beenden');
+      await save(teacher, '/end', () => click(teacher, 'Beenden'));
+      await see(teacher, 'Beendet');
+      await see(teacher, 'Check-in gerade geschlossen');
+      assert.equal(await button(teacher, 'Check-in-Code').count(), 0);
+      assert.ok(await teacher.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+      await teacher.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }));
+      await screenshot(teacher, 'Stundenende');
+    } finally { await teacher.context().close(); }
+  });
+
+  await run('Mobil eine Freitextprüfung abgeben, null Punkte bestätigen und Ergebnis prüfen', async () => {
+    const teacher = await pageFor('lehrer', 390);
+    const pupil = await pageFor('schueler', 375);
+    try {
+      const r = await teacher.request.post(base + '/api/exams', { data: {
+        classId: 'class_3', title: 'Wissen zum Gebet', targetStudentIds: ['user_yusuf'],
+        questions: ['Wie viele Pflichtgebete gibt es täglich?', 'Wie heißt das Morgengebet?'].map(prompt => ({ prompt, type: 'text', points: 2 })),
+      } });
+      assert.ok(r.ok());
+      const { exam } = await r.json();
+      assert.ok((await teacher.request.post(base + '/api/exams/' + exam.id + '/publish')).ok());
+      const route = 'pruefung/' + exam.id;
+      await go(pupil, route);
+      await pupil.locator('textarea').first().fill('Fünf');
+      await pupil.locator('textarea').last().fill('Maghrib');
+      await save(pupil, '/submit', () => click(pupil, 'Abgeben'));
+      await see(pupil, /Abgegeben – das Ergebnis/);
+      await go(teacher, route);
+      await see(teacher, 'Freitext bewertet');
+      const points = n => teacher.getByRole('spinbutton', { name: 'Punkte für Frage ' + n });
+      await points(1).fill('2');
+      assert.ok(await button(teacher, 'Freigeben').isDisabled());
+      await save(teacher, '/grade', () => click(teacher, 'Speichern'));
+      await teacher.reload();
+      await see(teacher, 'Freitext bewertet');
+      assert.equal(await points(1).inputValue(), '2');
+      assert.equal(await points(2).inputValue(), '');
+      await teacher.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }));
+      await screenshot(teacher, 'Korrektur');
+      await points(2).fill('0');
+      await save(teacher, '/grade', () => click(teacher, 'Freigeben'));
+      await see(teacher, /2\/4 · Freigegeben/);
+      await pupil.reload();
+      await see(pupil, /Ergebnis: 2\/4/);
+      await see(pupil, /0\/2 P/);
+      await screenshot(pupil, 'Ergebnis');
+      assert.ok(await pupil.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    } finally { await Promise.all([teacher, pupil].map(p => p.context().close())); }
+  });
+
+  await run('Mobil arbeiten Vertretung und Lehrkraft am selben Zeugnis, Eltern sehen nur die Freigabe', async () => {
+    const teacher = await pageFor('lehrer', 390);
+    const sub = await pageFor('vertretung', 390);
+    const parent = await pageFor('eltern', 375);
+    try {
+      const period = await a.request.post(base + '/api/report-periods', { data: { name: 'Lernstand im Dezember' } });
+      assert.ok(period.ok());
+      const { period: { id: periodId } } = await period.json();
+      for (const p of [teacher, sub]) {
+        await go(p, 'berichte');
+        await p.getByLabel('Zeitraum', { exact: true }).selectOption(periodId);
+        await save(p, '/reports', () => p.getByText('Yusuf', { exact: true }).first().locator('..').getByRole('button', { name: /Öffnen|Erstellen/ }).click());
+        await see(p, 'Entwurf speichern');
+      }
+      assert.equal(await button(sub, 'Freigeben').count(), 0);
+      await see(sub, /Als Vertretung/);
+      await screenshot(sub, 'Zeugnis-Entwurf');
+      const path = '/reports/' + (await get(teacher, 'reports')).reports.find(r => r.periodId === periodId).id;
+      await sub.locator('textarea').fill('Die Gebetszeiten bitte noch einmal wiederholen.');
+      await save(sub, path, () => click(sub, 'Entwurf speichern'), 'PATCH');
+      await click(teacher, 'Freigeben');
+      await see(teacher, 'Aktuellen Stand laden');
+      await click(teacher, 'Aktuellen Stand laden');
+      await teacher.getByText('Kommentar der Lehrkraft').first().waitFor();
+      await teacher.waitForFunction(() => document.querySelector('textarea')?.value.includes('Gebetszeiten'));
+      const grades = teacher.locator('fieldset label select');
+      await grades.first().selectOption('2');
+      await grades.nth(1).selectOption('1');
+      await save(teacher, path, () => click(teacher, 'Freigeben'), 'PATCH');
+      await see(teacher, 'Freigabe zurücknehmen');
+      assert.equal(await teacher.locator('textarea').count(), 0);
+      await go(parent, 'berichte');
+      await parent.getByText('Lernstand im Dezember', { exact: true }).first().click();
+      await see(parent, 'Gesamtdurchschnitt');
+      await see(parent, '1,5');
+      assert.equal(await button(parent, 'Freigabe zurücknehmen').count(), 0);
+      await screenshot(parent, 'Familie');
+      assert.equal(await parent.getByRole('button', { name: 'Zurück', exact: true }).count(), 1);
+      await click(parent, 'Zurück');
+      await see(parent, 'Lernstand im Dezember');
+      teacher.once('dialog', d => d.accept());
+      await save(teacher, path, () => click(teacher, 'Freigabe zurücknehmen'), 'PATCH');
+      await see(teacher, 'Entwurf speichern');
+      await click(teacher, 'Zurück');
+      await see(teacher, 'Zeugnis erstellen oder öffnen');
+      // Altes Listenelement erneut antippen, ohne zuvor die Seite zu aktualisieren.
+      await parent.getByText('Lernstand im Dezember', { exact: true }).click();
+      await parent.getByText('Lernstand im Dezember', { exact: true }).waitFor({ state: 'hidden' });
+      await see(parent, /Probezeit/);
+      assert.equal(await parent.getByText('Lernstand im Dezember', { exact: true }).count(), 0);
+    } finally { await Promise.all([teacher, sub, parent].map(p => p.context().close())); }
+  });
+
   await run('Keine unerwarteten Browserfehler', () => assert.deepEqual(errors, []));
   console.log(`${results.filter(Boolean).length}/${results.length} Abläufe bestanden`);
 } finally {

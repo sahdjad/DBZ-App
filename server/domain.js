@@ -161,7 +161,7 @@ export function computeStanding(data, weights) {
     { key: 'behavior', label: 'Verhalten', quality: qBehavior(data.behavior),
       detail: data.behavior ? `${data.behavior.positive} positiv · ${data.behavior.hinweis} Hinweise` : '–' },
     { key: 'exams', label: 'Prüfungen', quality: qExams(data.exams),
-      detail: data.exams?.count ? `${data.exams.count} Prüfungen · Ø ${data.exams.avgPercent}%` : 'keine benoteten Prüfungen' },
+      detail: data.exams?.count ? `${data.exams.count} ${data.exams.count === 1 ? 'Prüfung' : 'Prüfungen'} · Ø ${data.exams.avgPercent}%` : 'keine benoteten Prüfungen' },
     { key: 'activities', label: 'Aktivitäten', quality: qActivities(data.activities),
       detail: data.activities?.count ? `${data.activities.count} Einträge · ${data.activities.scoredCount} bewertet · Ø ${data.activities.avgPercent}%` : 'keine Aktivitäten' },
     { key: 'audios', label: 'Audios', quality: qAudios(data.audios),
@@ -170,11 +170,12 @@ export function computeStanding(data, weights) {
       detail: data.mitarbeit?.count ? `${data.mitarbeit.count} Bewertungen · Ø ${data.mitarbeit.avgPercent}%` : 'keine Rezitations-Bewertungen' },
   ].map((d) => ({ ...d, grade: d.quality != null ? qualityToGrade(d.quality) : null }));
 
-  const active = dims.filter((d) => d.quality != null);
+  // Ein Gewicht von null schließt den Bereich auch aus der Begründung aus.
+  const active = dims.filter(d => d.quality != null && W[d.key] > 0);
   if (!active.length) {
     return { available: false, dimensions: dims, overallQuality: null, suggestedGrade: null, suggestedGradeHalf: null, summary: 'Noch zu wenig Daten für einen Notenvorschlag.' };
   }
-  const wsum = active.reduce((s, d) => s + (W[d.key] || 0), 0) || 1;
+  const wsum = active.reduce((s, d) => s + W[d.key], 0);
   const overallQuality = Math.round(active.reduce((s, d) => s + d.quality * ((W[d.key] || 0) / wsum), 0));
   const suggestedGrade = qualityToGrade(overallQuality);
 

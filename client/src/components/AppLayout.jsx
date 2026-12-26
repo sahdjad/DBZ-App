@@ -415,12 +415,13 @@ export default function AppLayout({ children, title, back, actions, wide = false
   const section = `/${pathname.split('/')[1] || ''}`;
   const isTabRoot = tabs.some((t) => t.to === pathname) || pathname === '/mehr';
   // Unterseiten (alles, was nicht direkt ein Reiter ist) bekommen „Zurück“.
-  const showBack = back !== false && (back || !isTabRoot);
+  const showBack = back !== false && (Boolean(back) || !isTabRoot);
   // Ab iPad ist die Navigation immer sichtbar: „Zurück“ dort nur auf
   // Detailseiten (z. B. /aufgaben/123) oder wenn die Seite es ausdrücklich will.
   const deep = pathname.split('/').filter(Boolean).length > 1;
   const backOnlyPhone = showBack && !deep && !back;
   const goBack = () => {
+    if (typeof back === 'function') return back();
     if (typeof back === 'string') return navigate(back);
     if (window.history.state?.idx > 0) return navigate(-1);
     const tab = tabs.find((t) => t.to === section);

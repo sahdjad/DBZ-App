@@ -64,6 +64,28 @@ const CHIP_ON = {
   unexcused: 'bg-status-absent text-white',
 };
 
+function LateMinutes({ row, onSave }) {
+  const [minutes, setMinutes] = useState(String(row.minutesLate || ''));
+  const [busy, setBusy] = useState(false);
+  const submit = async e => {
+    e.preventDefault();
+    setBusy(true);
+    try { await onSave(row.studentId, 'late', Number(minutes)); }
+    finally { setBusy(false); }
+  };
+  return (
+    <form onSubmit={submit} className="flex items-center flex-wrap gap-2 mt-2">
+      <label className="flex items-center gap-2 text-subhead text-sage">
+        <input type="number" inputMode="numeric" min="0" max="600" required value={minutes}
+          onChange={e => setMinutes(e.target.value)} aria-label={`Minuten zu spät für ${row.name}`}
+          className="input w-20 min-h-11 text-base text-center" />
+        Minuten
+      </label>
+      <Button type="submit" variant="outline" disabled={busy || !minutes || Number(minutes) === row.minutesLate}>Speichern</Button>
+    </form>
+  );
+}
+
 export default function Unterricht() {
   const [params, setParams] = useSearchParams();
   const requested = params.get('sitzung');
@@ -95,6 +117,12 @@ function TeacherUnterricht({ requested, selectSession }) {
   const [attendance, setAttendance] = useState(cached.att?.attendance ?? null);
   const [session, setSession] = useState(cached.att?.session ?? null);
   const [qr, setQr] = useState(null);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    if (!qr) return;
+    const id = setTimeout(() => setQr(null), Math.max(0, Date.parse(qr.expiresAt) - Date.now()));
+    return () => clearTimeout(id);
+  }, [qr]);
   const [door, setDoor] = useState(null); // fester Tür-QR der Klasse
   const [doorOpen, setDoorOpen] = useState(false);
 
@@ -120,6 +148,7 @@ function TeacherUnterricht({ requested, selectSession }) {
       setAttendanceError(null);
       setAttendance(d.attendance);
       setSession(d.session);
+      if (!d.session?.hasActiveQr) setQr(null);
       if (d.session?.classId) api.get(`/classes/${d.session.classId}/checkin-qr`)
         .then((qr) => { if (seq === latest.current) setDoor(qr); }).catch(() => {});
     } catch (err) {
@@ -129,17 +158,25 @@ function TeacherUnterricht({ requested, selectSession }) {
     }
   }, []);
 
-  const openCheckin = async () => {
-    const sid = door?.sessionId || active;
-    if (!sid) return;
+  const changeSession = async action => {
+    if (busy || !active || session?.id !== active) return;
+    setBusy(true);
     try {
-      await api.post(`/sessions/${sid}/checkin-open`, {});
-      if (session?.classId) api.get(`/classes/${session.classId}/checkin-qr`).then(setDoor).catch(() => {});
-      loadAttendance(active);
-      toast.push('Check-in geöffnet – die Schüler wurden benachrichtigt', 'success');
+      const d = await api.post(`/sessions/${active}/${action}`, {});
+      if (action === 'qr') {
+        ++latest.current;
+        pendingAttendance.current = false;
+        setQr(d);
+        return;
+      }
+      setSession(d.session);
+      if (!d.session.hasActiveQr) setQr(null);
+      toast.push(({ start: 'Unterricht gestartet', end: 'Unterricht beendet', 'checkin-open': 'Check-in geöffnet' })[action], 'success');
+      await loadAttendance(active);
     } catch (err) {
       toast.push(err.message, 'error');
-    }
+      if (err.status === 409) loadSessions();
+    } finally { setBusy(false); }
   };
 
   const rotateDoorCode = async () => {
@@ -164,35 +201,16 @@ function TeacherUnterricht({ requested, selectSession }) {
     return () => clearInterval(t);
   }, [active, loadAttendance, attendanceError]);
 
-  const start = async () => {
-    const d = await api.post(`/sessions/${active}/start`);
-    setSession(d.session);
-    toast.push('Unterricht gestartet', 'success');
-  };
-  const end = async () => {
-    const d = await api.post(`/sessions/${active}/end`);
-    setSession(d.session);
-    setQr(null);
-    toast.push('Unterricht beendet', 'success');
-  };
-  const genQr = async () => {
-    try {
-      const d = await api.post(`/sessions/${active}/qr`);
-      setQr(d);
-    } catch (err) {
-      toast.push(err.message, 'error');
-    }
-  };
-  const setStatus = async (studentId, status) => {
+  const setStatus = async (studentId, status, minutesLate) => {
     const row = attendance?.find(r => r.studentId === studentId);
     if (!row || session?.id !== active) return;
     try {
-      await api.post(`/sessions/${active}/attendance`, { studentId, status, version: row.version });
+      await api.post(`/sessions/${active}/attendance`, { studentId, status, minutesLate, version: row.version });
       setConflict(null);
     } catch (err) {
-      if (err.status === 409) setConflict({ studentId, status, sessionId: active });
+      if (err.status === 409) setConflict({ studentId, status, minutesLate, sessionId: active });
       else toast.push(err.message, 'error');
-    } finally { loadAttendance(active); }
+    } finally { await loadAttendance(active); }
   };
   const selection = useSelection();
   const hasEntry = (r) => Boolean(r.source) || STATUSES.some(([v]) => v === r.status);
@@ -256,16 +274,16 @@ function TeacherUnterricht({ requested, selectSession }) {
         </div>
         <div className="mt-4 flex flex-wrap gap-2">
           {session?.status !== 'active' && session?.status !== 'ended' && (
-            <Button size="lg" className="flex-1 sm:flex-none" onClick={start}><Play size={18} /> Unterricht starten</Button>
+            <Button size="lg" className="flex-1 sm:flex-none" disabled={busy} onClick={() => changeSession('start')}><Play size={18} /> Unterricht starten</Button>
           )}
           {session?.status === 'active' && (
             <>
-              <Button className="flex-1 sm:flex-none" onClick={genQr}><QrCode size={18} /> Check-in-Code</Button>
-              <Button variant="danger" className="flex-1 sm:flex-none" onClick={end}><Square size={16} /> Beenden</Button>
+              <Button className="flex-1 sm:flex-none" disabled={busy} onClick={() => changeSession('qr')}><QrCode size={18} /> Check-in-Code</Button>
+              <Button variant="danger" className="flex-1 sm:flex-none" disabled={busy} onClick={() => changeSession('end')}><Square size={16} /> Beenden</Button>
             </>
           )}
           {(session?.status && session.status !== 'scheduled') || attendance?.some(hasEntry) ? (
-            <Button variant="ghost" size="sm" onClick={resetSession}><RotateCcw size={15} /> Zurücksetzen</Button>
+            <Button variant="ghost" size="sm" disabled={busy} onClick={resetSession}><RotateCcw size={15} /> Zurücksetzen</Button>
           ) : null}
         </div>
 
@@ -305,9 +323,9 @@ function TeacherUnterricht({ requested, selectSession }) {
         )}
         {changed && <div className="mb-3 p-3 bg-card border-l-4 border-status-late rounded-lg text-sm" role="alert">
           <strong>{changed.name} · Inzwischen geändert</strong>
-          <p>Aktuell {describe(changed.status)}{changed.minutesLate ? ` (${changed.minutesLate} Min.)` : ''}. Deine Auswahl war „{describe(conflict.status)}“.</p>
+          <p>Aktuell {describe(changed.status)}{changed.minutesLate ? ` (${changed.minutesLate} Min.)` : ''}. Deine Auswahl war „{describe(conflict.status)}“{conflict.minutesLate != null ? ` (${conflict.minutesLate} Min.)` : ''}.</p>
           <Button variant="ghost" onClick={() => setConflict(null)}>Stand behalten</Button>
-          <Button variant="outline" onClick={() => setStatus(changed.studentId, conflict.status)}>Auswahl übernehmen</Button>
+          <Button variant="outline" onClick={() => setStatus(changed.studentId, conflict.status, conflict.minutesLate)}>Auswahl übernehmen</Button>
         </div>}
         {!attendance ? <SkeletonRows rows={4} /> : (
           <>
@@ -339,6 +357,7 @@ function TeacherUnterricht({ requested, selectSession }) {
                       })}
                     </div>
                   )}
+                  {r.status === 'late' && !selection.active && <LateMinutes key={r.version} row={r} onSave={setStatus} />}
                   {r.status === 'left_early' && !selection.active && <div className="mt-1.5 text-footnote text-status-late">Früher gegangen</div>}
                 </div>
               ))}
@@ -382,6 +401,7 @@ function TeacherUnterricht({ requested, selectSession }) {
                             );
                           })}
                         </div>
+                        {r.status === 'late' && !selection.active && <LateMinutes key={r.version} row={r} onSave={setStatus} />}
                       </td>
                       <td className="py-2 pr-3 text-right">
                         {!selection.active && hasEntry(r) && (
@@ -399,7 +419,7 @@ function TeacherUnterricht({ requested, selectSession }) {
       </Section>
 
       {/* Tür-QR-Code: eingeklappt, wird selten gebraucht */}
-      {door && (
+      {door?.sessionId === active && (
         <Section title="Tür-QR-Code">
           <Card className="overflow-hidden">
             <button type="button" onClick={() => setDoorOpen((v) => !v)} className="w-full flex items-center gap-3 px-4 py-3.5 text-left active:bg-hover">
@@ -421,7 +441,7 @@ function TeacherUnterricht({ requested, selectSession }) {
                 </div>
                 <div className="flex gap-2 justify-center flex-wrap mt-4">
                   <Button variant="outline" size="sm" onClick={() => printQrCode(door.code, session?.className || 'Check-in', 'Beim Ankommen scannen')}><Printer size={15} /> Drucken</Button>
-                  {!door.window?.open && <Button size="sm" onClick={openCheckin}><DoorOpen size={15} /> Check-in öffnen</Button>}
+                  {!door.window?.open && <Button size="sm" disabled={busy} onClick={() => changeSession('checkin-open')}><DoorOpen size={15} /> Check-in öffnen</Button>}
                   <Button variant="ghost" size="sm" onClick={rotateDoorCode}><RefreshCw size={15} /> Neuer Code</Button>
                 </div>
                 <p className="text-footnote text-sage-muted mt-4 text-center">

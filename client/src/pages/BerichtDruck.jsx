@@ -36,6 +36,8 @@ export default function BerichtDruck() {
     ['Entschuldigt gefehlt', d.attendance.excused],
     ['Unentschuldigt gefehlt', d.attendance.unexcused],
     ['Ø Verspätung (Minuten)', d.attendance.avgMinutesLate],
+    ['Minuten zu spät', d.attendance.totalMinutesLate ?? '–'],
+    ['Prüfungen', d.exams?.count ? `${d.exams.count} · Ø ${d.exams.avgPercent} %` : '–'],
     ['Hausaufgaben bestanden', `${d.homework.passed} / ${d.homework.total}`],
     ['Hausaufgaben verpasst', d.homework.missed],
     ['Eingereichte Audios', d.audios?.count ?? 0],
@@ -62,7 +64,7 @@ export default function BerichtDruck() {
           </span>
           <div>
             <div className="text-xl font-semibold">{org?.name || 'Deen Bildungszentrum'}</div>
-            <div className="text-sm opacity-80">Schülerbericht · {report.periodName}</div>
+            <div className="text-sm opacity-80">{report.status === 'released' ? 'Schülerbericht' : 'Entwurf'} · {report.periodName}</div>
           </div>
         </div>
 
@@ -73,7 +75,7 @@ export default function BerichtDruck() {
               <div className="text-lg font-semibold">{report.studentName}</div>
             </div>
             <div className="text-right">
-              <div className="text-xs uppercase tracking-wide text-[#132a1e]/50">Ausgestellt am</div>
+              <div className="text-xs uppercase tracking-wide text-[#132a1e]/50">{report.status === 'released' ? 'Ausgestellt am' : 'Erstellt am'}</div>
               <div>{fmt(report.releasedAt || report.createdAt)}</div>
             </div>
           </div>

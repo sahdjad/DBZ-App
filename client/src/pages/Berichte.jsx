@@ -1,6 +1,7 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { FileText, ChevronLeft, Printer, GraduationCap, Table2, Sparkles, Wand2 } from 'lucide-react';
+import { FileText, Printer, GraduationCap, Table2, Sparkles, Wand2 } from 'lucide-react';
+import LoadError from '../components/LoadError.jsx';
 import AppLayout from '../components/AppLayout.jsx';
 import { api } from '../lib/api.js';
 import { Card, CardHeader, Button, Badge, StatusBadge, Spinner, useToast } from '../components/ui.jsx';
@@ -21,7 +22,7 @@ const subjectName = (subjects, id) => subjects.find((s) => s.id === id)?.name ||
 
 // Monatsauswahl für die Auswertung (Gesamt + letzte 6 Monate).
 function monthOptions() {
-  const opts = [{ value: '', label: `Laufendes Schuljahr ${schoolYearLabel(currentSchoolYear())}` }];
+  const opts = [{ value: '', label: 'Zeugniszeitraum' }, { value: `sy:${currentSchoolYear()}`, label: `Laufendes Schuljahr ${schoolYearLabel(currentSchoolYear())}` }];
   const now = new Date();
   for (let i = 0; i < 6; i++) {
     const d = new Date(now.getFullYear(), now.getMonth() - i, 1);
@@ -35,7 +36,20 @@ const MONTHS = monthOptions();
 
 export default function Berichte() {
   const { user } = useAuth();
-  return <AppLayout title="Zeugnisse">{MANAGER.includes(user.role) ? <ManagerView /> : <ReadView role={user.role} />}</AppLayout>;
+  return <ReportPage key={user.id} manager={MANAGER.includes(user.role)} />;
+}
+
+function ReportPage({ manager }) {
+  const [active, setActive] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const backToList = () => { if (!busy) setActive(null); };
+  return (
+    <AppLayout title="Zeugnisse" back={active ? backToList : undefined}>
+      {manager
+        ? <ManagerView active={active} setActive={setActive} busy={busy} setBusy={setBusy} />
+        : <ReadView active={active} setActive={setActive} />}
+    </AppLayout>
+  );
 }
 
 // Fachnoten + Durchschnitt (Anzeige).
@@ -66,17 +80,19 @@ function ReportView({ report, subjects = [] }) {
   return (
     <div className="space-y-4">
       <GradesTable grades={report.grades} subjects={subjects} effectiveAverage={report.effectiveAverage} averageOverride={report.averageOverride} />
-      <p className="text-xs text-sage-muted">
-        Anwesenheitsquote = (Anwesend + Verspätet) ÷ alle erfassten Sitzungen im gewählten Zeitraum. Verspätungen zählen
-        als anwesend (mit separat ausgewiesener Minutenzahl); entschuldigtes wie unentschuldigtes Fehlen zählen beide
-        als nicht anwesend und senken die Quote gleichermaßen – sie unterscheiden sich nur in der Spalte „Unentschuldigt" unten.
-      </p>
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+      <details className="text-footnote text-sage-muted">
+        <summary className="cursor-pointer py-2">Wie zählt die Anwesenheit?</summary>
+        Die Quote zeigt, bei wie vielen erfassten Stunden das Kind anwesend war. Verspätete Ankunft zählt als anwesend.
+        Entschuldigte und unentschuldigte Fehlzeiten senken die Quote gleichermaßen.
+      </details>
+      <div className="divide-y divide-line border-y border-line">
         <Stat label="Anwesenheitsquote" value={rateLabel(d.attendance)} tone={rate(d.attendance) == null ? 'neutral' : undefined} />
         <Stat label="Verspätungen" value={d.attendance.late} />
+        <Stat label="Minuten zu spät" value={d.attendance.totalMinutesLate ?? 0} />
         <Stat label="Unentschuldigt" value={d.attendance.unexcused} tone={d.attendance.unexcused ? 'absent' : 'mint'} />
         <Stat label="Aufgaben bestanden" value={`${d.homework.passed}/${d.homework.total}`} />
         <Stat label="Verpasste Aufgaben" value={d.homework.missed} tone={d.homework.missed ? 'late' : 'mint'} />
+        <Stat label="Prüfungen" value={d.exams?.count ? `${d.exams.count} · Ø ${d.exams.avgPercent} %` : '–'} />
         <Stat label="Eingereichte Audios" value={d.audios?.count ?? 0} />
         <Stat label="Aktivitäten / Spiele" value={d.activities?.count ?? 0} />
         <Stat label="Verhalten (+ / Hinweis)" value={`${d.behavior.positive} / ${d.behavior.hinweis}`} />
@@ -131,12 +147,12 @@ function GradesEditor({ subjects, grades, onChange, computedAvg, override, onOve
   );
 }
 
-function Stat({ label, value, tone = 'mint' }) {
+function Stat({ label, value, tone = 'neutral' }) {
   const colors = { mint: 'text-mint-light', late: 'text-status-late', absent: 'text-status-absent' };
   return (
-    <div className="rounded-lg border border-line bg-subtle p-4">
-      <div className={`font-mono text-xl ${colors[tone] || colors.mint}`}>{value}</div>
-      <div className="text-xs text-sage-muted mt-1">{label}</div>
+    <div className="flex items-center justify-between gap-3 py-2.5 text-subhead">
+      <span className="text-sage">{label}</span>
+      <span className={`font-semibold tabular-nums text-right ${colors[tone] || 'text-ivory'}`}>{value}</span>
     </div>
   );
 }
@@ -178,107 +194,144 @@ const liveAverage = (grades) => {
   return vals.length ? Math.round((vals.reduce((a, b) => a + b, 0) / vals.length) * 100) / 100 : null;
 };
 
-function ManagerView() {
+function ManagerView({ active, setActive, busy, setBusy }) {
+  const { user } = useAuth();
+  const canRelease = user.role !== 'vertretung';
+  const [conflict, setConflict] = useState(false);
+  const [error, setError] = useState(null);
+  const [refresh, setRefresh] = useState(0);
   const toast = useToast();
-  const [periods, setPeriods] = useState([]);
+  const [periods, setPeriods] = useState(null);
   const [periodId, setPeriodId] = useState('');
   const [classes, setClasses] = useState([]);
   const [classId, setClassId] = useState('');
-  const [students, setStudents] = useState([]);
-  const [reports, setReports] = useState([]);
+  const [rows, setRows] = useState(null);
   const [subjects, setSubjects] = useState([]);
-  const [active, setActive] = useState(null);
   const [comment, setComment] = useState('');
   const [grades, setGrades] = useState([]);
   const [override, setOverride] = useState(null);
   const [standing, setStanding] = useState(null);
-  const [busy, setBusy] = useState(false);
   const [tab, setTab] = useState('students'); // students | overview
   const [month, setMonth] = useState(''); // '' = Gesamt, sonst YYYY-MM
 
-  const loadReports = () => api.get('/reports').then((d) => setReports(d.reports));
-  const loadStanding = (studentId, m = month) => {
+  useEffect(() => {
+    let current = true;
+    Promise.all([api.get('/report-periods'), api.get('/classes'), api.get('/subjects')]).then(([p, c, s]) => {
+      if (!current) return;
+      const regular = c.classes.filter(x => x.active !== false && x.kind !== 'extra');
+      setPeriods(p.periods);
+      setPeriodId(p.periods[0]?.id || '');
+      setClasses(regular);
+      setClassId(regular[0]?.id || '');
+      setSubjects(s.subjects);
+    }).catch(err => { if (current) setError(err); });
+    return () => { current = false; };
+  }, [refresh]);
+
+  useEffect(() => {
+    let current = true;
+    setRows(null);
+    if (!classId || !periodId || active) return;
+    const q = new URLSearchParams({ periodId, classId, ...(tab === 'students' ? { roster: '1' } : periodQuery(month)) });
+    api.get(`/reports/overview?${q}`).then(d => { if (current) setRows(d.rows); })
+      .catch(err => { if (current) setError(err); });
+    return () => { current = false; };
+  }, [classId, periodId, month, tab, active, refresh]);
+
+  useEffect(() => {
+    let current = true;
     setStanding(null);
-    const q = m ? `?${new URLSearchParams(periodQuery(m))}` : '';
-    api.get(`/students/${studentId}/standing${q}`).then((d) => setStanding(d.standing)).catch(() => {});
-  };
-  // Monat gewechselt & Bericht offen -> Leistungsstand für den Monat neu laden.
-  useEffect(() => { if (active) loadStanding(active.studentId); /* eslint-disable-next-line */ }, [month]);
-  useEffect(() => {
-    api.get('/report-periods').then((d) => { setPeriods(d.periods); setPeriodId(d.periods[0]?.id || ''); });
-    api.get('/classes').then((d) => { setClasses(d.classes); setClassId(d.classes[0]?.id || ''); });
-    api.get('/subjects').then((d) => setSubjects(d.subjects)).catch(() => {});
-    loadReports();
-  }, []);
-  useEffect(() => {
-    if (classId) api.get(`/classes/${classId}/students`).then((d) => setStudents(d.students));
-  }, [classId]);
+    if (!active || active.status === 'released') return;
+    const q = new URLSearchParams({ periodId: active.periodId, ...periodQuery(month) });
+    api.get(`/students/${active.studentId}/standing?${q}`).then(d => { if (current) setStanding(d.standing); })
+      .catch(() => { if (current) setStanding({ available: false, summary: 'Leistungsstand konnte nicht geladen werden.' }); });
+    return () => { current = false; };
+  }, [active, month]);
 
-  const openReport = async (studentId) => {
-    try {
-      const { report } = await api.post('/reports', { studentId, periodId });
-      setActive(report);
-      setComment(report.teacherComment || '');
-      setGrades(report.grades || []);
-      setOverride(report.averageOverride ?? null);
-      loadStanding(studentId);
-      loadReports();
-    } catch (err) {
-      toast.push(err.message, 'error');
-    }
+  const showReport = report => {
+    setConflict(false);
+    setActive(report);
+    setComment(report.teacherComment || '');
+    setGrades(report.grades || []);
+    setOverride(report.averageOverride ?? null);
   };
-
-  const save = async (status) => {
+  const openReport = async studentId => {
+    if (busy) return;
     setBusy(true);
     try {
-      const { report } = await api.patch(`/reports/${active.id}`, { teacherComment: comment, grades, averageOverride: override, status });
-      setActive(report);
-      setGrades(report.grades || []);
-      setOverride(report.averageOverride ?? null);
-      toast.push(status === 'released' ? 'Zeugnis freigegeben' : 'Entwurf gespeichert', 'success');
-      loadReports();
+      const { report } = await api.post('/reports', { studentId, periodId, classId });
+      showReport(report);
     } catch (err) {
       toast.push(err.message, 'error');
-    } finally {
-      setBusy(false);
-    }
+    } finally { setBusy(false); }
   };
 
-  const statusOf = (studentId) => reports.find((r) => r.studentId === studentId && r.periodId === periodId)?.status;
+  const save = async status => {
+    const withdraw = active.status === 'released';
+    if (withdraw && !window.confirm('Freigabe zurücknehmen? Das Zeugnis ist dann für die Familie nicht mehr sichtbar.')) return;
+    setBusy(true);
+    try {
+      const body = { status, revision: active.revision, ...(!withdraw && { teacherComment: comment, grades, averageOverride: override }) };
+      const { report } = await api.patch(`/reports/${active.id}`, body);
+      showReport(report);
+      toast.push(withdraw ? 'Freigabe zurückgenommen' : status === 'released' ? 'Zeugnis freigegeben' : 'Entwurf gespeichert', 'success');
+    } catch (err) {
+      if (err.status === 409) setConflict(true);
+      toast.push(err.message, 'error');
+    } finally { setBusy(false); }
+  };
 
+  if (error) return <LoadError error={error} retry={() => { setError(null); setRefresh(n => n + 1); }} />;
+  if (!periods) return <Spinner />;
   if (active) {
     const computedAvg = liveAverage(grades);
     return (
       <div>
-        <button onClick={() => setActive(null)} className="inline-flex items-center gap-2 text-sm text-sage-muted hover:text-ivory mb-4">
-          <ChevronLeft size={16} /> Zur Übersicht
-        </button>
         <Card className="p-4 sm:p-5">
           <CardHeader
             title={active.studentName}
             subtitle={active.periodName}
             icon={FileText}
-            action={<StatusBadge status={active.status === 'released' ? 'approved' : 'draft'} />}
+            action={active.status === 'released' ? <Badge tone="present">Freigegeben</Badge> : <StatusBadge status="draft" />}
           />
           <div className="space-y-4">
-            <div className="flex items-center gap-2 text-sm">
-              <span className="text-sage-muted">Auswertungs­zeitraum:</span>
-              <select className="input w-auto py-1.5 text-sm" value={month} onChange={(e) => setMonth(e.target.value)}>
-                {MONTHS.map((m) => <option key={m.value} value={m.value}>{m.label}</option>)}
-              </select>
-            </div>
-            <StandingPanel standing={standing} onApplyAverage={(g) => setOverride(g)} />
-            <GradesEditor subjects={subjects} grades={grades} onChange={setGrades} computedAvg={computedAvg} override={override} onOverride={setOverride} />
-            <ReportView report={{ ...active, teacherComment: '', grades: [] }} subjects={subjects} />
-            <label className="block">
-              <span className="text-sm text-sage">Kommentar der Lehrkraft</span>
-              <textarea className="input mt-1" rows={4} value={comment} onChange={(e) => setComment(e.target.value)} />
-            </label>
-            <div className="flex gap-2 flex-wrap">
-              <Button variant="outline" onClick={() => save('draft')} disabled={busy}>Entwurf speichern</Button>
-              <Button onClick={() => save('released')} disabled={busy}>Freigeben</Button>
-              <Button as={Link} to={`/bericht/${active.id}/druck`} variant="ghost"><Printer size={18} /> PDF / Drucken</Button>
-            </div>
+            {conflict && (
+              <div role="alert" className="space-y-2 text-subhead">
+                <p>Der Stand hat sich geändert. Beim Neuladen gehen eigene ungespeicherte Eingaben verloren.</p>
+                <Button variant="outline" disabled={busy} onClick={() => openReport(active.studentId)}>Aktuellen Stand laden</Button>
+              </div>
+            )}
+            {active.status === 'released' ? (
+              <>
+                <ReportView report={active} subjects={subjects} />
+                <div className="flex flex-wrap gap-2">
+                  <Button as={Link} to={`/bericht/${active.id}/druck`} variant="outline"><Printer size={18} /> PDF / Drucken</Button>
+                  {canRelease && <Button variant="ghost" disabled={busy || conflict} onClick={() => save('draft')}>Freigabe zurücknehmen</Button>}
+                </div>
+              </>
+            ) : (
+              <fieldset disabled={busy || conflict} className="space-y-4 min-w-0">
+                {!canRelease && <p className="text-subhead text-sage-muted">Als Vertretung kannst du einen Entwurf speichern. Die Klassenlehrkraft gibt das Zeugnis frei.</p>}
+                <div className="flex flex-wrap items-center gap-2 text-sm">
+                  <span className="text-sage-muted">Notenvorschlag für</span>
+                  <select className="input w-auto py-1.5 text-sm" value={month} onChange={(e) => setMonth(e.target.value)}>
+                    {MONTHS.map((m) => <option key={m.value} value={m.value}>{m.label}</option>)}
+                  </select>
+                </div>
+                <StandingPanel standing={standing} onApplyAverage={(g) => setOverride(g)} />
+                <GradesEditor subjects={subjects} grades={grades} onChange={setGrades} computedAvg={computedAvg} override={override} onOverride={setOverride} />
+                <ReportView report={{ ...active, teacherComment: '', grades: [], effectiveAverage: null }} subjects={subjects} />
+                <label className="block">
+                  <span className="text-sm text-sage">Kommentar der Lehrkraft</span>
+                  <textarea className="input mt-1" rows={4} value={comment} onChange={(e) => setComment(e.target.value)} />
+                </label>
+                <div className="flex gap-2 flex-wrap">
+                  <Button variant="outline" onClick={() => save('draft')} disabled={busy}>Entwurf speichern</Button>
+                  {canRelease && <Button onClick={() => save('released')} disabled={busy}>Freigeben</Button>}
+                  <Button as={Link} to={`/bericht/${active.id}/druck`} variant="ghost"><Printer size={18} /> PDF / Drucken</Button>
+                </div>
+              </fieldset>
+            )}
           </div>
         </Card>
       </div>
@@ -288,11 +341,11 @@ function ManagerView() {
   return (
     <div className="space-y-4">
       <div className="flex gap-2 flex-wrap items-center">
-        <select aria-label="Zeitraum" className="input w-auto" value={periodId} onChange={(e) => setPeriodId(e.target.value)}>
+        <select disabled={busy} aria-label="Zeitraum" className="input w-auto max-w-full" value={periodId} onChange={(e) => setPeriodId(e.target.value)}>
           {periods.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
         </select>
         {classes.length > 1 && (
-          <select aria-label="Klasse" className="input w-auto" value={classId} onChange={(e) => setClassId(e.target.value)}>
+          <select disabled={busy} aria-label="Klasse" className="input w-auto max-w-full" value={classId} onChange={(e) => setClassId(e.target.value)}>
             {classes.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
           </select>
         )}
@@ -307,24 +360,26 @@ function ManagerView() {
         </div>
       </div>
 
-      {tab === 'overview' ? (
-        <ClassOverview periodId={periodId} classId={classes.length > 1 ? classId : ''} month={month} onOpen={openReport} />
+      {!periodId || !classId ? (
+        <p className="text-subhead text-sage-muted">Für Zeugnisse braucht es eine aktive Stammklasse und einen Berichtszeitraum.</p>
+      ) : !rows ? <Spinner /> : tab === 'overview' ? (
+        <ClassOverview rows={rows} onOpen={openReport} busy={busy} />
       ) : (
         <Card className="p-4 sm:p-5">
           <CardHeader title="Schüler" subtitle="Zeugnis erstellen oder öffnen" icon={FileText} />
           <div className="divide-y divide-line">
-            {students.map((s) => (
-              <div key={s.id} className="py-3 flex items-center justify-between gap-3">
-                <span className="text-ivory">{s.name}</span>
+            {rows.map((s) => (
+              <div key={s.studentId} className="py-3 flex items-center justify-between gap-3">
+                <span className="min-w-0 text-ivory [overflow-wrap:anywhere]" data-noi18n>{s.studentName}</span>
                 <div className="flex items-center gap-2">
-                  {statusOf(s.id) && <StatusBadge status={statusOf(s.id) === 'released' ? 'approved' : 'draft'} />}
-                  <Button size="sm" variant="outline" onClick={() => openReport(s.id)}>
-                    {statusOf(s.id) ? 'Öffnen' : 'Erstellen'}
+                  {s.status && <StatusBadge status={s.status === 'released' ? 'approved' : 'draft'} />}
+                  <Button size="sm" variant="outline" disabled={busy} onClick={() => openReport(s.studentId)}>
+                    {s.status ? 'Öffnen' : 'Erstellen'}
                   </Button>
                 </div>
               </div>
             ))}
-            {students.length === 0 && <p className="p-4 text-sage-muted text-sm">Keine Schüler in dieser Klasse.</p>}
+            {rows.length === 0 && <p className="p-4 text-sage-muted text-sm">Keine Schüler in dieser Klasse.</p>}
           </div>
         </Card>
       )}
@@ -333,15 +388,7 @@ function ManagerView() {
 }
 
 // Klassenübersicht (Leitung/Lehrkraft): alle Schüler mit Ø-Note + Status.
-function ClassOverview({ periodId, classId, month, onOpen }) {
-  const [rows, setRows] = useState(null);
-  useEffect(() => {
-    if (!periodId) return;
-    const q = new URLSearchParams({ periodId, ...(classId ? { classId } : {}), ...periodQuery(month) });
-    api.get(`/reports/overview?${q}`).then((d) => setRows(d.rows)).catch(() => setRows([]));
-  }, [periodId, classId, month]);
-
-  if (!rows) return <Spinner />;
+function ClassOverview({ rows, onOpen, busy }) {
   if (!rows.length) return <Card className="p-6 text-sage-muted text-sm">Keine Schüler für diese Auswahl.</Card>;
   const withAvg = rows.filter((r) => r.effectiveAverage != null);
   const classAvg = withAvg.length ? Math.round((withAvg.reduce((a, r) => a + r.effectiveAverage, 0) / withAvg.length) * 100) / 100 : null;
@@ -372,7 +419,7 @@ function ClassOverview({ periodId, classId, month, onOpen }) {
                   {r.status ? <StatusBadge status={r.status === 'released' ? 'approved' : 'draft'} /> : <span className="text-sage-muted">–</span>}
                 </td>
                 <td className="py-2 text-right">
-                  <Button size="sm" variant="ghost" onClick={() => onOpen(r.studentId)}>{r.status ? 'Öffnen' : 'Erstellen'}</Button>
+                  <Button size="sm" variant="ghost" disabled={busy} onClick={() => onOpen(r.studentId)}>{r.status ? 'Öffnen' : 'Erstellen'}</Button>
                 </td>
               </tr>
             ))}
@@ -384,22 +431,51 @@ function ClassOverview({ periodId, classId, month, onOpen }) {
 }
 
 // --- Schüler / Eltern --------------------------------------------------------
-function ReadView() {
+function ReadView({ active, setActive }) {
   const [reports, setReports] = useState(null);
-  const [active, setActive] = useState(null);
+  const [error, setError] = useState(null);
+  const [opening, setOpening] = useState(false);
+  const latest = useRef(0);
   const [subjects, setSubjects] = useState([]);
 
+  const refresh = async () => {
+    const seq = ++latest.current;
+    try {
+      const { reports: list } = await api.get('/reports');
+      if (seq !== latest.current) return;
+      setReports(list);
+      setActive(last => list.find(r => r.id === last?.id) ?? null);
+      setError(null);
+    } catch (err) {
+      if (seq === latest.current) setError(err);
+    } finally { if (seq === latest.current) setOpening(false); }
+  };
+  // Eine ältere Liste ist keine aktuelle Freigabe. Beim Öffnen und bei
+  // Rückkehr in die App die Berechtigung erneut abgleichen.
+  const open = async id => {
+    const seq = ++latest.current;
+    setOpening(true);
+    try {
+      const { report } = await api.get(`/reports/${id}`);
+      if (seq === latest.current) setActive(report);
+    } catch (err) {
+      if (seq !== latest.current) return;
+      if ([403, 404].includes(err.status)) await refresh();
+      else setError(err);
+    } finally { if (seq === latest.current) setOpening(false); }
+  };
   useEffect(() => {
-    api.get('/reports').then((d) => setReports(d.reports));
-    api.get('/subjects').then((d) => setSubjects(d.subjects)).catch(() => {});
+    refresh();
+    api.get('/subjects').then(d => setSubjects(d.subjects)).catch(() => {});
+    const reload = () => { if (!document.hidden) refresh(); };
+    document.addEventListener('visibilitychange', reload);
+    return () => { ++latest.current; document.removeEventListener('visibilitychange', reload); };
   }, []);
 
+  if (error) return <LoadError error={error} retry={refresh} />;
   if (active) {
     return (
       <div>
-        <button onClick={() => setActive(null)} className="inline-flex items-center gap-2 text-sm text-sage-muted hover:text-ivory mb-4">
-          <ChevronLeft size={16} /> Zurück
-        </button>
         <Card className="p-4 sm:p-5">
           <CardHeader
             title={active.periodName}
@@ -418,13 +494,13 @@ function ReadView() {
   return (
     <div className="space-y-2">
       {reports.map((r) => (
-        <Card key={r.id} className="p-4 hover:bg-hover transition flex items-center justify-between gap-3 cursor-pointer" onClick={() => setActive(r)}>
+        <button key={r.id} type="button" disabled={opening} className="text-left w-full rounded-2xl bg-card border border-line p-4 hover:bg-hover transition flex items-center justify-between gap-3" onClick={() => open(r.id)}>
           <div>
             <div className="text-ivory">{r.periodName}</div>
             <div className="text-xs text-sage-muted">{r.studentName} · freigegeben {fmt(r.releasedAt)}</div>
           </div>
           <Badge tone="present">Freigegeben</Badge>
-        </Card>
+        </button>
       ))}
     </div>
   );

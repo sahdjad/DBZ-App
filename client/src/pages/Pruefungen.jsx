@@ -34,7 +34,7 @@ function StudentView() {
             </div>
             <div className="flex items-center gap-2 shrink-0">
               {e.link && <Badge tone="neutral">Link</Badge>}
-              {e.result && <span className="font-mono text-sm text-mint-light">{e.result.total}/{e.result.max}</span>}
+              {e.result?.total != null && <span className="font-mono text-sm text-mint-light">{e.result.total}/{e.result.max}</span>}
               <StatusBadge status={e.studentStatus === 'open' ? 'not_opened' : e.studentStatus} />
             </div>
           </Card>
@@ -89,7 +89,9 @@ function CreateExam({ onDone, onCancel }) {
   const toast = useToast();
   const [classes, setClasses] = useState([]);
   const [subjects, setSubjects] = useState([]);
-  const [students, setStudents] = useState([]);
+  const [students, setStudents] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const [loadError, setLoadError] = useState(false);
   const [targetIds, setTargetIds] = useState([]); // leer = ganze Klasse
   const [meta, setMeta] = useState({ classId: '', subjectId: '', title: '', description: '', passPercentage: 50, link: '' });
   const [questions, setQuestions] = useState([blankQuestion()]);
@@ -98,19 +100,26 @@ function CreateExam({ onDone, onCancel }) {
   const rec = useRecorder((f, err) => { if (err) return toast.push(err.message, 'error'); if (f) setAttach((a) => [...a, f]); });
 
   useEffect(() => {
-    api.get('/classes').then((d) => { setClasses(d.classes); setMeta((m) => ({ ...m, classId: d.classes[0]?.id || '' })); });
+    api.get('/classes').then((d) => { const active = d.classes.filter(c => c.active !== false); setClasses(active); setMeta((m) => ({ ...m, classId: active[0]?.id || '' })); });
     api.get('/subjects').then((d) => setSubjects(d.subjects));
   }, []);
 
   useEffect(() => {
     if (!meta.classId) return;
+    let current = true;
     setTargetIds([]);
-    api.get(`/classes/${meta.classId}/students`).then((d) => setStudents(d.students)).catch(() => setStudents([]));
+    setStudents(null);
+    setLoadError(false);
+    api.get(`/classes/${meta.classId}/students`).then(d => { if (current) setStudents(d.students); })
+      .catch(() => { if (current) setLoadError(true); });
+    return () => { current = false; };
   }, [meta.classId]);
 
   const toggleTarget = (id) => setTargetIds((ids) => (ids.includes(id) ? ids.filter((x) => x !== id) : [...ids, id]));
 
   const save = async (publish) => {
+    if (busy || !students?.length) return;
+    setBusy(true);
     try {
       const payload = {
         ...meta,
@@ -135,7 +144,7 @@ function CreateExam({ onDone, onCancel }) {
       onDone();
     } catch (err) {
       toast.push(err.message, 'error');
-    }
+    } finally { setBusy(false); }
   };
 
   return (
@@ -146,7 +155,7 @@ function CreateExam({ onDone, onCancel }) {
           <Field label="Titel"><input className="input" value={meta.title} onChange={(e) => setMeta({ ...meta, title: e.target.value })} /></Field>
           <Field label="Bestehensgrenze (%)"><input type="number" className="input" value={meta.passPercentage} onChange={(e) => setMeta({ ...meta, passPercentage: e.target.value })} /></Field>
           <Field label="Klasse">
-            <select className="input" value={meta.classId} onChange={(e) => setMeta({ ...meta, classId: e.target.value })}>
+            <select className="input" disabled={busy} value={meta.classId} onChange={(e) => setMeta({ ...meta, classId: e.target.value })}>
               {classes.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
             </select>
           </Field>
@@ -169,11 +178,11 @@ function CreateExam({ onDone, onCancel }) {
       <Card className="p-4 sm:p-5">
         <CardHeader title="Zuweisen an" subtitle="Nichts auswählen = ganze Klasse. Einzelne wählen = nur diese Schüler." />
         <div className="flex flex-wrap gap-2">
-          {students.length === 0 ? <p className="text-sm text-sage-muted">Keine Schüler in dieser Klasse.</p> : students.map((s) => (
+          {loadError ? <p role="alert">Die Klassenliste konnte nicht geladen werden.</p> : !students ? <Spinner /> : students.length === 0 ? <p className="text-sm text-sage-muted">Keine Schüler in dieser Klasse.</p> : students.map((s) => (
             <button
               key={s.id}
               type="button"
-              onClick={() => toggleTarget(s.id)}
+              disabled={busy} aria-pressed={targetIds.includes(s.id)} onClick={() => toggleTarget(s.id)}
               className={`text-sm px-3 py-1.5 rounded-full border transition ${targetIds.includes(s.id) ? 'bg-mint text-onaccent border-mint' : 'border-line text-sage hover:bg-hover'}`}
             >
               {s.name}
@@ -224,9 +233,9 @@ function CreateExam({ onDone, onCancel }) {
       <div className="flex flex-wrap gap-2">
         <Button variant="outline" onClick={() => setQuestions((arr) => [...arr, blankQuestion()])}><Plus size={18} /> Frage hinzufügen</Button>
         <div className="flex-1" />
-        <Button variant="ghost" onClick={onCancel}>Abbrechen</Button>
-        <Button variant="outline" onClick={() => save(false)}>Entwurf</Button>
-        <Button onClick={() => save(true)}>Veröffentlichen</Button>
+        <Button variant="ghost" disabled={busy} onClick={onCancel}>Abbrechen</Button>
+        <Button variant="outline" disabled={busy || !students?.length} onClick={() => save(false)}>Entwurf</Button>
+        <Button disabled={busy || !students?.length} onClick={() => save(true)}>Veröffentlichen</Button>
       </div>
     </div>
   );
