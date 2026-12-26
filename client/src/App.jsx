@@ -218,7 +218,7 @@ export default function App() {
         <Route path="/anwesenheit" element={<Protected><Anwesenheit /></Protected>} />
         <Route path="/abwesenheit" element={<Protected roles={['schueler', 'klassensprecher', 'eltern']}><Abwesenheit /></Protected>} />
         <Route path="/entschuldigungen" element={<Protected roles={MANAGERS}><Entschuldigungen /></Protected>} />
-        <Route path="/korrektur" element={<Protected roles={MANAGERS}><Korrektur /></Protected>} />
+        <Route path="/korrektur" element={<Protected roles={['klassenlehrer', 'vertretung']}><Korrektur /></Protected>} />
         <Route path="/abgaben" element={<Protected roles={ADMINS}><Abgaben /></Protected>} />
         <Route path="/verhalten" element={<Protected roles={['klassenlehrer', 'vertretung', 'super_admin', 'leitung', 'schueler', 'klassensprecher', 'eltern']}><Verhalten /></Protected>} />
         <Route path="/strafen" element={<Protected roles={['klassenlehrer', 'vertretung', 'super_admin', 'leitung', 'schueler', 'klassensprecher', 'eltern']}><Strafen /></Protected>} />

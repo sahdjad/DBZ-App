@@ -1,6 +1,18 @@
 {
 "_comment": "Deutsch -> Französisch (gleiche Schlüssel wie en.json).",
 "words": {
+"Neue Frist für": "Nouvelle échéance pour",
+"Unterschiedliche Fristen": "Échéances différentes",
+"Frist verlängern": "Prolonger le délai",
+"Verlängern": "Prolonger",
+"Für jedes Kind zählt die Woche seiner persönlichen Frist. Eine angeforderte Überarbeitung ist auch nach Ablauf der Frist möglich.": "Chaque devoir apparaît dans la semaine de son échéance individuelle. Une correction demandée peut être remise après la date limite.",
+"Bitte eine spätere Frist in der Zukunft wählen.": "Choisissez une date future après l’échéance actuelle.",
+"Bestanden. Für eine neue Abgabe muss deine Lehrkraft die Aufgabe zur Überarbeitung zurückgeben.": "Validé. Pour remettre un nouveau travail, ton enseignant doit te demander une correction.",
+"Deine Abgabe ist gesperrt. Bitte deine Lehrkraft, sie zur Überarbeitung zurückzugeben.": "Ton devoir est verrouillé. Demande à ton enseignant de le renvoyer pour correction.",
+"Die Abgabe wurde geändert. Bitte aktualisieren.": "Le devoir a été modifié. Actualise la page.",
+"Diese Rolle ist nicht mehr aktiv.": "Ce rôle n’est plus actif.",
+"Bereits bestanden. Die Lehrkraft kann die Aufgabe zur Überarbeitung zurückgeben.": "Déjà validé. Ton enseignant peut demander une correction.",
+"Neue Abgabe zur Korrektur.": "Nouveau devoir à corriger.",
 "Familientermine": "Calendrier familial",
 "Stunden": "Cours",
 "Post": "Boîte",

@@ -36,7 +36,7 @@ export default function Korrektur() {
     <AppLayout title="Korrektur" wide>
       {!focused && <Segmented className="mb-5 w-full sm:w-auto" options={[['inbox', 'Abgaben'], ['students', 'Wochenübersicht']]} value={view} onChange={setView} />}
       {view === 'students'
-        ? <HomeworkOverview renderSubmission={(sub, reload) => <ReviewCard sub={sub} onDone={reload} compact />} />
+        ? <HomeworkOverview canExtend renderSubmission={(sub, reload) => <ReviewCard sub={sub} onDone={reload} compact />} />
         : <Inbox onFocusChange={setFocused} />}
     </AppLayout>
   );

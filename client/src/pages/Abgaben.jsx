@@ -12,13 +12,14 @@ const fmt = (iso) => (iso ? new Date(iso).toLocaleString('de-DE', { dateStyle: '
 
 function AssignmentGroup({ title, dueAt, subs }) {
   const [open, setOpen] = useState(false);
+  const different = subs.some(sub => sub.assignmentDueAt !== dueAt);
   const reviewed = subs.filter((s) => s.status !== 'submitted').length;
   return (
     <Card className="p-0 overflow-hidden">
       <button type="button" onClick={() => setOpen((o) => !o)} aria-expanded={open} className="w-full flex items-center justify-between gap-3 p-4 text-left hover:bg-hover">
         <div className="min-w-0">
           <div className="text-ivory font-medium truncate">{title}</div>
-          <div className="text-xs text-sage-muted">{subs.length} Abgabe(n) · {reviewed} bewertet{dueAt ? ` · Frist ${fmt(dueAt)}` : ''}</div>
+          <div className="text-xs text-sage-muted">{subs.length} Abgabe(n) · {reviewed} bewertet{different ? ' · Unterschiedliche Fristen' : dueAt ? ` · Frist ${fmt(dueAt)}` : ''}</div>
         </div>
         {open ? <ChevronUp size={16} className="text-sage-muted shrink-0" /> : <ChevronDown size={16} className="text-sage-muted shrink-0" />}
       </button>
@@ -30,6 +31,7 @@ function AssignmentGroup({ title, dueAt, subs }) {
                 <span className="text-ivory">{s.studentName}</span>
                 <span className="flex items-center gap-2 text-xs text-sage-muted">{fmt(s.submittedAt)} <StatusBadge status={s.status} /></span>
               </div>
+              {different && <div className="text-footnote text-sage-muted">Frist {fmt(s.assignmentDueAt)}</div>}
               <SameDayWarning sameDay={s.sameDay} />
               {s.text && <p data-noi18n className="text-sm text-sage whitespace-pre-wrap">{s.text}</p>}
               {s.files?.map((f) => (

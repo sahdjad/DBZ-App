@@ -26,6 +26,11 @@ const fmt = (iso) => (iso ? new Date(iso).toLocaleString('de-DE', { dateStyle: '
 
 export default function AufgabeDetail() {
   const { id } = useParams();
+  const { user } = useAuth();
+  return <StudentAssignment key={`${user.id}:${id}`} id={id} />;
+}
+
+function StudentAssignment({ id }) {
   const toast = useToast();
   const { user } = useAuth();
   const [proposing, setProposing] = useState(false);
@@ -48,10 +53,12 @@ export default function AufgabeDetail() {
   };
 
   const [error, setError] = useState(null);
-  const load = () => api.get(`/assignments/${id}`).then((d) => { setError(null); setData(d); }).catch(setError);
+  const [conflict, setConflict] = useState('');
+  const load = () => api.get(`/assignments/${id}`).then((d) => { setConflict(''); setError(null); setData(d); }).catch(setError);
   useEffect(() => { load(); /* eslint-disable-next-line */ }, [id]);
 
   const submit = async () => {
+    if (busy || conflict) return;
     // Läuft noch eine Aufnahme für diese Hausaufgabe: erst beenden (wird gesichert).
     if (recorder.state !== 'idle' && recorder.target?.id === id) await recorder.stop();
     const takes = recorder.takesFor(id);
@@ -60,6 +67,7 @@ export default function AufgabeDetail() {
     setBusy(true);
     try {
       const form = new FormData();
+      form.set('revision', String(data.submission ? data.submission.revision ?? 0 : -1));
       if (text.trim()) form.set('text', text.trim());
       all.forEach((f) => form.append('files', f));
       await api.upload(`/assignments/${id}/submit`, form);
@@ -68,8 +76,9 @@ export default function AufgabeDetail() {
       toast.push('Abgabe gesendet', 'success');
       setText('');
       setFiles([]);
-      load();
+      await load();
     } catch (err) {
+      if (err.status === 409) setConflict(err.message);
       toast.push(err.message, 'error');
     } finally {
       setBusy(false);
@@ -249,7 +258,11 @@ export default function AufgabeDetail() {
               </label>
             )}
 
-            <Button onClick={() => submit()} disabled={busy || (blockedToday && (files.some(isAudio) || recorder.takesFor(id).length > 0)) || (blockedWritten && (text.trim() || files.some((f) => !isAudio(f))))}>
+            {conflict && <div role="alert">
+              <p>{conflict}</p>
+              <Button variant="outline" type="button" onClick={load}>Neue Fassung laden</Button>
+            </div>}
+            <Button onClick={() => submit()} disabled={busy || !!conflict || (blockedToday && (files.some(isAudio) || recorder.takesFor(id).length > 0)) || (blockedWritten && (text.trim() || files.some((f) => !isAudio(f))))}>
               <Upload size={18} /> {busy ? 'Senden …' : recorder.state !== 'idle' && recorder.target?.id === id ? 'Aufnahme beenden und abgeben' : 'Abgeben'}
             </Button>
             <p className="text-caption text-sage-muted flex items-start gap-1.5"><Lock size={13} className="shrink-0 mt-0.5" aria-hidden="true" /> Abgegebene Aufnahmen können nicht mehr gelöscht werden. Du kannst aber jederzeit weitere Aufnahmen nachreichen, solange die Abgabe offen ist.</p>
@@ -257,8 +270,10 @@ export default function AufgabeDetail() {
         </Card>
       ) : (
         <Card className="p-4 sm:p-5 text-sage-muted">
-          {a.locked
-            ? 'Deine Abgabe wurde gesendet und ist jetzt gesperrt. Für Korrekturen wende dich an deine Lehrkraft – sie kann die Abgabe zurücksetzen oder die Frist verlängern.'
+          {a.studentStatus === 'passed'
+            ? 'Bestanden. Für eine neue Abgabe muss deine Lehrkraft die Aufgabe zur Überarbeitung zurückgeben.'
+            : a.locked
+            ? 'Deine Abgabe ist gesperrt. Bitte deine Lehrkraft, sie zur Überarbeitung zurückzugeben.'
             : 'Die Abgabefrist ist abgelaufen. Wende dich an deine Lehrkraft für eine Verlängerung.'}
         </Card>
       )}

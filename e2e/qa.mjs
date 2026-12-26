@@ -870,6 +870,70 @@ try {
     }
   });
 
+  await run('Persönliche Frist auf dem Handy, Überarbeitung und geschützte Bewertung', async () => {
+    const teacher = await pageFor('lehrer', 390);
+    const pupil = await pageFor('schueler', 320);
+    try {
+      if ((await get(teacher, 'auth/me')).user.id !== 'user_lehrer') {
+        assert.ok((await teacher.request.post(base + '/api/me/switch/user_lehrer')).ok());
+      }
+      const title = 'Lesetagebuch';
+      const original = new Date();
+      const create = await teacher.request.post(base + '/api/assignments', { data: {
+        classId: 'class_3', type: 'text', title,
+        targetStudentIds: ['user_yusuf','user_amina'], dueAt: original.toISOString(),
+      } });
+      assert.ok(create.ok());
+      const { assignment: a } = await create.json();
+      const path = 'assignments/' + a.id;
+      const row = teacher.getByRole('button', { name: /Yusuf/ }).first();
+      await go(teacher, 'korrektur');
+      await tab(teacher, 'Wochenübersicht');
+      const week = teacher.locator('main');
+      await week.getByText(title, { exact: true }).first().waitFor();
+      await row.click();
+      const extend = week.getByText(title, { exact: true }).locator('../..').getByRole('button', { name: 'Frist verlängern' });
+      await extend.click();
+      const form = teacher.locator('form:visible').filter({ hasText: 'Neue Frist für' });
+      await form.getByText('Yusuf', { exact: true }).waitFor();
+      const date = new Date(original);
+      date.setDate(date.getDate() + 7);
+      date.setHours(16, 0, 0, 0);
+      const local = new Date(+date - date.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+      await form.locator('input').fill(local);
+      await form.locator('input').blur();
+      await form.evaluate(el => el.scrollIntoView({ block: 'center', behavior: 'instant' }));
+      await screenshot(teacher, 'Persoenliche-Frist');
+      const response = await save(teacher, '/extend', () => form.getByRole('button', { name: 'Verlängern', exact: true }).click());
+      assert.equal(response.extension.assignmentId, a.id);
+      assert.equal(response.extension.studentId, 'user_yusuf');
+      assert.equal(response.extension.newDueAt, date.toISOString());
+      assert.equal((await get(pupil, path)).assignment.canSubmit, true);
+      await go(pupil, 'aufgaben/' + a.id);
+      const answer = pupil.locator('textarea:visible').first();
+      await answer.fill('Erste Antwort');
+      const { submission } = await save(pupil, '/submit', () => click(pupil, 'Abgeben'));
+      await see(pupil, 'Deine Abgabe');
+      const review = async (outcome, revision) => {
+        const response = await teacher.request.post(base + '/api/submissions/' + submission.id + '/review', {
+          data: { outcome, revision, feedbackText: outcome === 'passed' ? 'Die Überarbeitung ist vollständig.' : 'Bitte gründlich nachlesen.' },
+        });
+        assert.ok(response.ok());
+      };
+      await review('revision', 0);
+      await pupil.reload();
+      await see(pupil, /Bitte gründlich nachlesen/);
+      await answer.fill('Neue Antwort');
+      await save(pupil, '/submit', () => click(pupil, 'Abgeben'));
+      await review('passed', 2);
+      await pupil.reload();
+      await see(pupil, /Bestanden\. Für eine neue Abgabe/);
+      assert.equal(await button(pupil, 'Abgeben').count(), 0);
+      assert.ok(await pupil.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+      await screenshot(pupil, 'Bestanden');
+    } finally { await Promise.all([teacher, pupil].map(p => p.context().close())); }
+  });
+
   await run('Keine unerwarteten Browserfehler', () => assert.deepEqual(errors, []));
   console.log(`${results.filter(Boolean).length}/${results.length} Abläufe bestanden`);
 } finally {

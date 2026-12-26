@@ -1,6 +1,18 @@
 {
 "_comment": "Deutsch -> Englisch. Schlüssel = deutscher Originaltext (exakt, ohne Rand-Leerzeichen). patterns: {} = Platzhalter, {1},{2} im Englischen.",
 "words": {
+"Neue Frist für": "New deadline for",
+"Unterschiedliche Fristen": "Different deadlines",
+"Frist verlängern": "Extend deadline",
+"Verlängern": "Extend",
+"Für jedes Kind zählt die Woche seiner persönlichen Frist. Eine angeforderte Überarbeitung ist auch nach Ablauf der Frist möglich.": "Each child’s work appears in the week of their own deadline. A requested revision can be submitted after the deadline.",
+"Bitte eine spätere Frist in der Zukunft wählen.": "Choose a future deadline later than the current one.",
+"Bestanden. Für eine neue Abgabe muss deine Lehrkraft die Aufgabe zur Überarbeitung zurückgeben.": "Passed. Your teacher needs to request a revision before you can submit again.",
+"Deine Abgabe ist gesperrt. Bitte deine Lehrkraft, sie zur Überarbeitung zurückzugeben.": "Your submission is locked. Ask your teacher to return it for revision.",
+"Die Abgabe wurde geändert. Bitte aktualisieren.": "The submission has changed. Please refresh.",
+"Diese Rolle ist nicht mehr aktiv.": "This role is no longer active.",
+"Bereits bestanden. Die Lehrkraft kann die Aufgabe zur Überarbeitung zurückgeben.": "Already passed. Your teacher can request a revision.",
+"Neue Abgabe zur Korrektur.": "New submission for review.",
 "Familientermine": "Family calendar",
 "Stunden": "Lessons",
 "Post": "Inbox",

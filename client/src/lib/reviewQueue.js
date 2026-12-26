@@ -56,4 +56,4 @@ export function nextOpen(ordered, currentId) {
 }
 
 // Nach der Frist abgegeben?
-export const isLate = (s) => Boolean(s.assignmentDueAt && s.submittedAt && s.submittedAt > s.assignmentDueAt);
+export const isLate = (s) => Boolean(s.assignmentDueAt && s.submittedAt && Date.parse(s.submittedAt) > Date.parse(s.assignmentDueAt));
