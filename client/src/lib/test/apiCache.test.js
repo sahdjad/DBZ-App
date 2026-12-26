@@ -154,3 +154,15 @@ test('Ein abgebrochener Seitenabruf beendet die Warteanzeige ohne Wiederholung',
   await assert.rejects(api.get('/dashboard'), (e) => e.network === true);
   assert.equal(request.mock.callCount(), 1);
 });
+
+test('Nach einem Teamwechsel stammen Gesprächslisten und Vorschauen immer aus einer aktuellen Antwort', async (t) => {
+  setCacheOwner('u');
+  const data = { notifications: [{ body: 'Frage' }], announcements: [{ title: 'Termin' }], unread: 2 };
+  t.mock.method(globalThis, 'fetch', async () => Response.json(data));
+  for (const route of ['/threads', '/broadcasts', '/notifications', '/announcements']) {
+    assert.deepEqual(await api.get(route), data);
+    assert.equal(peek(route), null);
+  }
+  assert.deepEqual(await api.get('/dashboard'), data);
+  assert.deepEqual(peek('/dashboard'), { ...data, notifications: [], announcements: [] });
+});

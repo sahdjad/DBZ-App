@@ -2941,10 +2941,10 @@ router.post('/absence-requests', requireAuth, (req, res) => {
   db.insert('absence_requests', reqItem);
   // Verwalter der Klasse benachrichtigen.
   db.all('users')
-    .filter((u) => canDecideForClass(u, cid) && !substituteExpired(u))
+    .filter((u) => canDecideForClass(u, cid) && activeAccount(u))
     .forEach((t) =>
       notify(t.id, {
-        type: 'absence_pending',
+        type: 'absence_pending', refId: reqItem.id,
         level: 'warning',
         title: student.name,
         body: 'Abwesenheit gemeldet – wartet auf deine Entscheidung',
@@ -3010,7 +3010,7 @@ router.post('/absence-requests/:id/decide', requireAuth, (req, res) => {
   db.commit();
   audit(req.user.id, 'absence.decide', 'absence_request', item.id, before, { status: item.status });
   absenceFamily(item).forEach((id) => notify(id, {
-    type: 'absence_decided',
+    type: 'absence_decided', refId: item.id,
     level: decision === 'approve' ? 'info' : 'warning',
     title: `Abwesenheit · ${item.studentName}`,
     body:
@@ -3048,9 +3048,9 @@ router.post('/absence-requests/:id/comments', requireAuth, (req, res) => {
   }
   db.commit();
   audit(req.user.id, 'absence.comment', 'absence_request', item.id);
-  const recipients = isManager ? absenceFamily(item) : db.all('users').filter((u) => canDecideForClass(u, item.classId) && !substituteExpired(u)).map((u) => u.id);
+  const recipients = isManager ? absenceFamily(item) : db.all('users').filter((u) => canDecideForClass(u, item.classId) && activeAccount(u)).map((u) => u.id);
   recipients.forEach((id) => notify(id, {
-    type: 'absence_decided', level: 'info',
+    type: 'absence_decided', refId: item.id, level: 'info',
     title: isManager ? 'Rückfrage zu deiner Abwesenheit' : 'Antwort auf Rückfrage',
     body: `Neue Nachricht zur Abwesenheit von ${item.studentName}.`,
     deepLink: isManager ? '/abwesenheit' : `/entschuldigungen?antrag=${item.id}`,
@@ -5092,7 +5092,7 @@ function availableExam(exam, pupil) {
 
 function notifyExamSubmission(exam, pupil) {
   notifyBatch(classManagersOfClasses([exam.classId]).map(t => ({
-    userId: t.id, type: 'exam_submitted', level: 'info', title: pupil.name,
+    userId: t.id, type: 'exam_submitted', refId: exam.id, level: 'info', title: pupil.name,
     body: `Prüfung „${exam.title}“ abgegeben`, deepLink: '/pruefungen',
   })));
 }
@@ -5994,6 +5994,33 @@ function openChat({family, inbox, context, boxes}, createdAt) {
   return t;
 }
 function visibleNote(n, user) {
+  // Der Kontobereich bleibt nach Ablauf erreichbar, Klasseninhalte nicht.
+  if (!activeAccount(user)) return false;
+  if (n.type === 'announcement') {
+    const a = byId('announcements', n.refId || n.groupId);
+    return !!a && canSeeAnnouncement(user, a);
+  }
+  if (n.type === 'message') {
+    const t = n.groupId && byId('threads', n.groupId);
+    if (!mayReadThread(t, user)) return false;
+    const after = clearedAt(t, user.id);
+    // Bei alten Hinweisen ohne Nachrichten-ID im Zweifel keine Vorschau zeigen.
+    if (!n.refId) return !after;
+    return t.messages.some(m => m.id === n.refId && !m.recalled && m.createdAt > after);
+  }
+  if (n.type === 'absence_pending' || n.type === 'absence_decided') {
+    const id = n.refId || /[?&]antrag=([^&]+)/.exec(n.deepLink || '')?.[1];
+    if (!id) return !isStaff(user); // alte Familienhinweise ohne Bezug
+    const item = byId('absence_requests', id);
+    if (!item) return false;
+    if (isStaff(user)) return activeClass(item.classId) && canDecideForClass(user, item.classId);
+    return (user.id === item.studentId || (user.role === ROLES.ELTERN && user.childIds?.includes(item.studentId))) &&
+      thisYearFor(user, [item], r => r.createdAt).length > 0;
+  }
+  if (n.type === 'exam_submitted' && n.refId) {
+    const exam = byId('exams', n.refId);
+    return !!exam && activeClass(exam.classId) && canDecideForClass(user, exam.classId);
+  }
   if (n.type === 'report_released' && n.refId) {
     const report = byId('student_reports', n.refId);
     return report?.status === 'released' && String(report.revision) === n.groupId &&
@@ -6017,7 +6044,7 @@ function visibleNote(n, user) {
     const a = byId('assignments', n.refId);
     return !!a && !a.archived && assignedTo(a, user);
   }
-  return n.type !== 'message' || (n.groupId && mayReadThread(byId('threads', n.groupId), user));
+  return true;
 }
 function staffContext(recipient, from, childId, broadcast = false) {
   const options = contextsFor(recipient).filter(c => 'klasse:' + c.classId === from);
@@ -6197,7 +6224,9 @@ function threadListView(t, viewer) {
 
 function threadNotes(t, msg, sender, only = null) {
   return (only || t.participantIds).filter(id => id !== sender.id).map(id => ({
-    userId: id, type: 'message', level: 'info', title: senderLabel(msg, t, findUserById(id)),
+    userId: id, type: 'message', level: 'info', title: t.parentChat && sender.id === t.familyId && t.context
+      ? [msg.senderName, t.context.childName, t.context.className].filter(Boolean).join(' · ')
+      : senderLabel(msg, t, findUserById(id)),
     body: msgPreview(msg), pushBody: 'Neue Nachricht im Postfach', deepLink: `/nachrichten/${t.id}`,
     refId: msg.id, groupId: t.id,
   }));
@@ -6205,6 +6234,8 @@ function threadNotes(t, msg, sender, only = null) {
 function appendMessage(t, msg) {
   t.messages.push(msg);
   t.lastMessageAt = msg.createdAt;
+  // Ein Rundbrief öffnet keinen der einzelnen Empfängerchats.
+  if (msg.broadcastId) return;
   t.reads[msg.senderId] = msg.createdAt;
   for (const n of db.all('notifications')) {
     if (n.userId === msg.senderId && n.type === 'message' && n.groupId === t.id) n.read = true;
@@ -7642,37 +7673,31 @@ router.delete('/admin/users/:id/roles/:accountId', requireAuth, requireRole(ROLE
 // Ankündigungen (offizielle Mitteilungen – WhatsApp-Ersatz)
 // =============================================================================
 
+// Dieselbe Zuständigkeit für Versand, Glocke, Startseite und die Leseliste.
+// Bei Familien zählt jedes aktive Kind, das Konto aber nur einmal.
+function inAnnouncementAudience(user, { audience }) {
+  if (!activeAccount(user)) return false;
+  if (audience.type === 'all') return true;
+  if (audience.type === 'role') return user.role === audience.role;
+  const matches = id => activeClass(id) && (audience.type === 'class'
+    ? id === audience.classId
+    : audience.type === 'classType' && findClass(id).type === audience.classType);
+  if (user.role !== ROLES.ELTERN) return (user.classIds || []).some(matches);
+  return (user.childIds || []).some(id => {
+    const child = findUserById(id);
+    return activeAccount(child) && STUDENT_ROLES.includes(child.role) && (child.classIds || []).some(matches);
+  });
+}
 function announcementAudienceUsers(a) {
-  const users = db.all('users');
-  if (a.audience.type === 'all') return users;
-  if (a.audience.type === 'role') return users.filter((u) => u.role === a.audience.role);
-  if (a.audience.type === 'class') {
-    const cid = a.audience.classId;
-    return users.filter(
-      (u) =>
-        (u.classIds || []).includes(cid) ||
-        (u.role === ROLES.ELTERN &&
-          (u.childIds || []).some((ch) => (findUserById(ch)?.classIds || []).includes(cid))),
-    );
-  }
-  // Nur Online- bzw. nur Präsenzklassen (nur für Leitung/Admin).
-  if (a.audience.type === 'classType') {
-    const set = new Set(db.all('classes').filter((c) => c.type === a.audience.classType).map((c) => c.id));
-    return users.filter(
-      (u) =>
-        (u.classIds || []).some((c) => set.has(c)) ||
-        (u.role === ROLES.ELTERN &&
-          (u.childIds || []).some((ch) => (findUserById(ch)?.classIds || []).some((c) => set.has(c)))),
-    );
-  }
-  return [];
+  return db.all('users').filter(u => inAnnouncementAudience(u, a));
 }
 
 const CLASS_TYPE_LABELS = { online: 'Online-Klassen', presence: 'Präsenz-Klassen' };
 
 function canSeeAnnouncement(user, a) {
-  if (isAdmin(user) || a.authorId === user.id) return true;
-  return announcementAudienceUsers(a).some((u) => u.id === user.id);
+  if (!activeAccount(user)) return false;
+  if (isAdmin(user)) return true;
+  return inAnnouncementAudience(user, a) && thisYearFor(user, [a], item => item.createdAt).length > 0;
 }
 
 // Erlaubte Reaktionen auf Ankündigungen (wie bei WhatsApp).
@@ -7685,7 +7710,8 @@ function announcementFrom(a) {
   return boxLabel(staffBoxes(author || { role: a.authorRole })[0] || (a.authorRole === ROLES.SUPER_ADMIN ? 'system' : 'leitung'));
 }
 function canSeeAnnouncementReads(user, a) {
-  return a.authorId === user.id || isAdmin(user) || (a.audience?.type === 'class' && TEACHING_ROLES.includes(user.role) && canManageClass(user, a.audience.classId));
+  return canSeeAnnouncement(user, a) && (isAdmin(user) ||
+    (a.audience.type === 'class' && canDecideForClass(user, a.audience.classId)));
 }
 function announcementView(a, viewer = null) {
   let audienceLabel = 'Ganze Schule';
@@ -7716,13 +7742,13 @@ router.post('/announcements', requireAuth, requireRole(CLASS_MANAGERS), (req, re
 
   // Reichweite je nach Rolle begrenzen
   if (isAdmin(req.user)) {
-    if (aud.type === 'class' && !findClass(aud.classId)) return res.status(400).json({ error: 'Klasse nicht gefunden' });
+    if (aud.type === 'class' && !activeClass(aud.classId)) return res.status(400).json({ error: 'Klasse nicht gefunden' });
     if (aud.type === 'role' && !ALL_ROLES.includes(aud.role)) return res.status(400).json({ error: 'Rolle ungültig' });
     if (aud.type === 'classType' && !['online', 'presence'].includes(aud.classType)) return res.status(400).json({ error: 'Klassentyp ungültig' });
     if (!['all', 'class', 'role', 'classType'].includes(aud.type)) return res.status(400).json({ error: 'Zielgruppe ungültig' });
   } else {
     // Klassenlehrer/Vertretung: nur eigene Klasse
-    if (aud.type !== 'class' || !canManageClass(req.user, aud.classId))
+    if (aud.type !== 'class' || !activeClass(aud.classId) || !canManageClass(req.user, aud.classId))
       return res.status(403).json({ error: 'Nur Ankündigungen an die eigene Klasse erlaubt' });
   }
 
@@ -7744,26 +7770,18 @@ router.post('/announcements', requireAuth, requireRole(CLASS_MANAGERS), (req, re
   db.insert('announcements', a);
   audit(req.user.id, 'announcement.create', 'announcement', a.id);
   // Zielgruppe benachrichtigen (außer Autor)
-  announcementAudienceUsers(a)
-    .filter((u) => u.id !== req.user.id)
-    .forEach((u) =>
-      notify(u.id, {
-        type: 'announcement',
-        level: a.priority === 'high' ? 'warning' : 'info',
-        title: `${a.fromLabel}: ${a.title}`,
-        body: a.body.slice(0, 140),
-        deepLink: '/ankuendigungen',
-        refId: a.id,
-        groupId: a.id,
-      }),
-    );
+  notifyBatch(announcementAudienceUsers(a).filter(u => u.id !== req.user.id).map(u => ({
+    userId: u.id, type: 'announcement', level: a.priority === 'high' ? 'warning' : 'info',
+    title: `${a.fromLabel}: ${a.title}`, body: a.body.slice(0, 140),
+    deepLink: '/ankuendigungen', refId: a.id, groupId: a.id,
+  })));
   res.json({ announcement: announcementView(a, req.user) });
 });
 
 router.get('/announcements', requireAuth, (req, res) => {
   const now = new Date().toISOString();
   let touched = false;
-  const visible = thisYearFor(req.user, db.all('announcements').filter((a) => canSeeAnnouncement(req.user, a)), (a) => a.createdAt)
+  const visible = db.all('announcements').filter(a => canSeeAnnouncement(req.user, a))
     .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   // Lesebestätigung: beim Öffnen der Liste gilt jede sichtbare Ankündigung als gelesen.
   visible.forEach((a) => {
@@ -7773,7 +7791,8 @@ router.get('/announcements', requireAuth, (req, res) => {
   });
   const list = visible.map((a) => announcementView(a, req.user));
   // Ankündigungen gelten als gelesen, sobald die Liste geöffnet wird.
-  if (markNotificationsRead(req.user.id, (n) => n.type === 'announcement') || touched) db.commit();
+  const shown = new Set(visible.map(a => a.id));
+  if (markNotificationsRead(req.user.id, n => n.type === 'announcement' && shown.has(n.refId || n.groupId)) || touched) db.commit();
   res.json({ announcements: list });
 });
 
@@ -7808,7 +7827,7 @@ router.delete('/announcements/:id', requireAuth, (req, res) => {
   const list = db.all('announcements');
   const idx = list.findIndex((a) => a.id === req.params.id);
   if (idx < 0) return res.status(404).json({ error: 'Nicht gefunden' });
-  if (list[idx].authorId !== req.user.id && !isAdmin(req.user))
+  if (!isAdmin(req.user) && (list[idx].authorId !== req.user.id || !canSeeAnnouncementReads(req.user, list[idx])))
     return res.status(403).json({ error: 'Kein Zugriff' });
   const [removed] = list.splice(idx, 1);
   // Zugehörige Benachrichtigungen aller Empfänger entfernen (Zähler/Badges).
@@ -7836,7 +7855,7 @@ router.get('/notifications', requireAuth, (req, res) => {
 
 router.post('/notifications/read', requireAuth, (req, res) => {
   db.all('notifications').forEach((n) => {
-    if (n.userId === req.user.id) n.read = true;
+    if (n.userId === req.user.id && !n.read && visibleNote(n, req.user)) n.read = true;
   });
   db.commit();
   res.json({ ok: true });
@@ -7848,7 +7867,7 @@ router.post('/notifications/read-route', requireAuth, (req, res) => {
   if (!route || OWN_READ_ROUTES.includes(route)) return res.json({ ok: true, marked: 0 });
   let marked = 0;
   db.all('notifications').forEach((n) => {
-    if (n.userId !== req.user.id || n.read || routeOf(n.deepLink) !== route) return;
+    if (n.userId !== req.user.id || n.read || routeOf(n.deepLink) !== route || !visibleNote(n, req.user)) return;
     if (n.type === 'family_review' && n.deepLink !== req.body.route) return;
     n.read = true;
     marked++;
@@ -7868,7 +7887,7 @@ router.post('/notifications/bulk', requireAuth, (req, res) => {
   let changed = 0;
   for (let i = notes.length - 1; i >= 0; i--) {
     const n = notes[i];
-    if (n.userId !== req.user.id || !wanted.has(n.id)) continue;
+    if (n.userId !== req.user.id || !wanted.has(n.id) || !visibleNote(n, req.user)) continue;
     if (action === 'delete') notes.splice(i, 1);
     else n.read = true;
     changed++;
@@ -7880,7 +7899,7 @@ router.post('/notifications/bulk', requireAuth, (req, res) => {
 // Einzelne Benachrichtigung als gelesen markieren (beim Anklicken).
 router.post('/notifications/:id/read', requireAuth, (req, res) => {
   const n = byId('notifications', req.params.id);
-  if (!n || n.userId !== req.user.id) return res.status(404).json({ error: 'Nicht gefunden' });
+  if (!n || n.userId !== req.user.id || !visibleNote(n, req.user)) return res.status(404).json({ error: 'Nicht gefunden' });
   n.read = true;
   db.commit();
   res.json({ ok: true });

@@ -9,6 +9,10 @@ import { once } from 'node:events';
 import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
 
+// Die Fristen im Test werden mit derselben Ortszeit wie im Browser berechnet,
+// auch wenn der Rechner des Testlaufs auf UTC eingestellt ist.
+const schoolTZ = 'Europe/Berlin';
+process.env.TZ = schoolTZ;
 const tmp = mkdtempSync(join(tmpdir(), 'dbz-browser-'));
 const server = spawn(process.execPath, ['--input-type=module', '-e', `
   import './server/tz.js';
@@ -19,7 +23,7 @@ const server = spawn(process.execPath, ['--input-type=module', '-e', `
   await seed();
   const server = createApp().listen(0, '127.0.0.1', () => console.log('PORT=' + server.address().port));
 `], {
-  env: { PATH: process.env.PATH, HOME: tmp, TZ: 'Europe/Berlin', DBZ_DATA_DIR: tmp },
+  env: { PATH: process.env.PATH, HOME: tmp, TZ: schoolTZ, DBZ_DATA_DIR: tmp },
   cwd: fileURLToPath(new URL('../', import.meta.url)), stdio: ['ignore', 'pipe', 'inherit'],
 });
 const results = [];
@@ -38,7 +42,7 @@ const run = async (label, fn) => {
   }
 };
 const pageFor = async (role, width = 1260, autoDismiss = true) => {
-  const ctx = await browser.newContext({ locale: 'de-DE', timezoneId: 'Europe/Berlin', viewport: { width, height: 812 }, serviceWorkers: 'block' });
+  const ctx = await browser.newContext({ locale: 'de-DE', timezoneId: schoolTZ, viewport: { width, height: 812 }, serviceWorkers: 'block' });
   await ctx.route('**/*', (route) => route.request().url().startsWith(base + '/') ? route.continue() : route.abort());
   if (role) {
     const login = await ctx.request.post(base + '/api/auth/login', { data: { email: role + '@dbz.de', password: 'demo1234' } });
@@ -1051,6 +1055,109 @@ try {
       await see(parent, /Probezeit/);
       assert.equal(await parent.getByText('Lernstand im Dezember', { exact: true }).count(), 0);
     } finally { await Promise.all([teacher, sub, parent].map(p => p.context().close())); }
+  });
+
+  await run('Chat mobil zeigt Lesebestätigungen nur der Lehrkraft, die Vorschau liest nichts', async () => {
+    const teacher = await pageFor('lehrer', 390);
+    const parent = await pageFor('eltern', 375);
+    try {
+      const body = 'Den Stundenplan für Yusuf habe ich eingetragen.';
+      const res = await teacher.request.post(base + '/api/threads', {
+        data: { recipientId: 'user_eltern', childId: 'user_yusuf', body },
+      });
+      assert.ok(res.ok());
+      const { threadId } = await res.json();
+      const last = p => p.locator('.chat-surface .chat-bubble').filter({ hasText: body });
+      const read = async () => (await get(teacher, 'threads/' + threadId + '?peek=1')).thread.messages.at(-1).read;
+      await go(teacher, 'nachrichten/' + threadId);
+      await last(teacher).getByLabel('Noch nicht gelesen').waitFor();
+      await go(parent, 'nachrichten');
+      await click(parent, 'Ungelesen');
+      const row = parent.locator('.chat-row').filter({ hasText: body });
+      await row.click({ button: 'right' });
+      await parent.getByRole('dialog').getByText(body, { exact: true }).waitFor();
+      assert.equal((await read()).seen, false);
+      await click(parent, 'Chat öffnen');
+      await last(parent).waitFor();
+      assert.equal((await read()).seen, true);
+      assert.equal(await parent.locator('.chat-surface [aria-label^="Gelesen"], .chat-surface [aria-label="Noch nicht gelesen"]').count(), 0);
+      assert.equal(await parent.locator('[data-dbz-fullscreen]').getByText(/zuletzt online/).count(), 0);
+      await last(teacher).locator('[aria-label^="Gelesen am"]').waitFor({ timeout: 10000 });
+      await screenshot(teacher, 'Gelesen');
+      await last(parent).click({ button: 'right' });
+      assert.equal(await button(parent, 'Zurückrufen').count(), 0);
+      await save(parent, '/react', () => click(parent, 'Reaktion 👍'));
+      await click(parent, 'Zurück zur Übersicht');
+      await parent.locator('.chat-row').filter({ hasText: body }).waitFor({ state: 'hidden' });
+    } finally { await Promise.all([teacher, parent].map(p => p.context().close())); }
+  });
+
+  await run('Chat mobil wechselt zwischen Sprachnachricht, Anhang und Senden auf 320 Pixeln', async () => {
+    const p = await pageFor('eltern', 320);
+    try {
+      const { contacts } = await get(p, 'message-contacts');
+      const c = contacts.find(item => item.childId === 'user_yusuf' && item.classId === 'class_3');
+      const res = await p.request.post(base + '/api/threads', { data: { recipientId: c.id, body: 'جزاكم الله خيرا' } });
+      assert.ok(res.ok());
+      const { threadId } = await res.json();
+      await go(p, 'nachrichten/' + threadId);
+      const input = p.getByRole('textbox', { name: 'Nachricht', exact: true });
+      const mic = button(p, 'Sprachnachricht aufnehmen');
+      const send = button(p, 'Nachricht senden');
+      await mic.waitFor();
+      assert.equal(await send.count(), 0);
+      await p.locator('.chat-write input[type=file]').setInputFiles({ name: 'Notiz.pdf', mimeType: 'application/pdf', buffer: Buffer.from('%PDF-1.4') });
+      await send.waitFor();
+      assert.equal(await mic.count(), 0);
+      await click(p, 'Anhang entfernen');
+      await mic.waitFor();
+      await input.fill('السلام عليكم');
+      assert.equal(await input.evaluate(el => getComputedStyle(el).direction), 'rtl');
+      assert.equal(await mic.count(), 0);
+      assert.ok(await p.locator('.chat-write').evaluate(el => el.scrollWidth <= el.clientWidth));
+      await save(p, '/messages', () => send.click());
+      await mic.waitFor();
+      await p.locator('.chat-surface').getByText('السلام عليكم', { exact: true }).last().waitFor();
+      assert.equal(await p.locator('.chat-surface [role="img"][aria-label*="elesen"]').count(), 0);
+      assert.ok(await p.locator('.chat-surface').evaluate(el => el.scrollWidth === el.clientWidth));
+      await screenshot(p, 'ChatSchmal');
+    } finally { await p.context().close(); }
+  });
+
+  await run('Chat durchsuchen und nach neuer Nachricht an der Lesestelle bleiben', async () => {
+    const teacher = await pageFor('lehrer', 375);
+    const parent = await pageFor('eltern', 390);
+    try {
+      const { contacts } = await get(parent, 'message-contacts');
+      const c = contacts.find(item => item.childId === 'user_yusuf' && item.classId === 'class_3');
+      const start = await parent.request.post(base + '/api/threads', { data: { recipientId: c.id, body: 'Treffpunkt am Sonntag' } });
+      assert.ok(start.ok());
+      const { threadId } = await start.json();
+      const add = async body => {
+        const res = await parent.request.post(base + '/api/threads/' + threadId + '/messages', { data: { body } });
+        assert.ok(res.ok());
+      };
+      for (let i = 1; i <= 14; i++) await add('Welche Seite brauchen wir für die nächste Wiederholung? Gruppe ' + i);
+      await add('Treffpunkt am Montag');
+      await go(teacher, 'nachrichten/' + threadId);
+      await click(teacher, 'Im Chat suchen');
+      await teacher.getByRole('searchbox', { name: 'Im Chat suchen' }).fill('treffpunkt');
+      const match = teacher.locator('.chat-surface [data-found]');
+      await match.getByText('Treffpunkt am Sonntag').waitFor();
+      await click(teacher, 'Nächster Treffer');
+      await match.getByText('Treffpunkt am Montag').waitFor();
+      await click(teacher, 'Vorheriger Treffer');
+      await match.getByText('Treffpunkt am Sonntag').waitFor();
+      await click(teacher, 'Suche schließen');
+      const list = teacher.locator('.chat-surface');
+      await list.evaluate(el => { el.scrollTop = 0; });
+      await button(teacher, 'Zur neuesten Nachricht').waitFor();
+      await add('Noch eine wichtige Frage.');
+      await list.getByText('Noch eine wichtige Frage.').waitFor({ timeout: 10000 });
+      assert.ok(await list.evaluate(el => el.scrollTop < 10));
+      await click(teacher, 'Zur neuesten Nachricht');
+      assert.ok(await list.evaluate(el => el.scrollHeight - el.scrollTop - el.clientHeight < 2));
+    } finally { await Promise.all([teacher, parent].map(p => p.context().close())); }
   });
 
   await run('Keine unerwarteten Browserfehler', () => assert.deepEqual(errors, []));

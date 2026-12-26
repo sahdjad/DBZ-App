@@ -315,7 +315,7 @@ function setAppBadge(n) {
 // Knopf oben links herein. Wer sie dauerhaft möchte, heftet sie an (pro Gerät).
 const readSideMode = () => { try { return localStorage.getItem('dbz-sidebar-mode') === 'pinned' ? 'pinned' : 'auto'; } catch { return 'auto'; } };
 
-export default function AppLayout({ children, title, back, actions, wide = false }) {
+export default function AppLayout({ children, title, back, actions, mobileTitleAction, wide = false }) {
   const { user, logout } = useAuth();
   const navigate = useNavigate();
   const { pathname } = useLocation();
@@ -564,7 +564,10 @@ export default function AppLayout({ children, title, back, actions, wide = false
               </div>
             )}
             {!showBack && pathname !== '/dashboard' && (
-              <div aria-hidden="true" className="dbz-mobile-title md:hidden px-4 pt-3 -mb-2 text-[2.125rem] leading-[1.1] font-bold tracking-[-0.022em] text-ivory">{title}</div>
+              <div className="md:hidden flex items-center justify-between gap-2 px-4 pt-3 -mb-2">
+                <div aria-hidden="true" className="dbz-mobile-title min-w-0 [overflow-wrap:anywhere] text-[2.125rem] leading-[1.1] font-bold tracking-[-0.022em] text-ivory">{title}</div>
+                {mobileTitleAction}
+              </div>
             )}
             <div key={pathname} data-route={pathname} className={`dbz-page px-4 sm:px-6 lg:px-8 xl:px-10 pt-5 md:pt-7 ${wide ? 'max-w-[90rem]' : 'max-w-6xl'} w-full mx-auto pb-[calc(var(--dbz-tabbar-h,0px)+2rem)] md:pb-14`}>{children}</div>
           </div>
