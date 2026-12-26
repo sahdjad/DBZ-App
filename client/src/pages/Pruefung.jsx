@@ -44,7 +44,7 @@ export default function Pruefung() {
 }
 
 // Schüler-Antwort abgeben (Audio aufnehmen oder Datei/PDF hochladen).
-function ResponseUploader({ examId, onDone }) {
+function ResponseUploader({ examId, onDone, draft = false }) {
   const toast = useToast();
   const [files, setFiles] = useState([]);
   const [busy, setBusy] = useState(false);
@@ -58,7 +58,7 @@ function ResponseUploader({ examId, onDone }) {
       const fd = new FormData();
       files.forEach((f) => fd.append('files', f));
       await api.upload(`/exams/${examId}/response`, fd);
-      toast.push('Abgabe gesendet', 'success');
+      toast.push(draft ? 'Anhang gespeichert. Bitte noch die Fragen abgeben.' : 'Abgabe gesendet', 'success');
       setFiles([]);
       onDone();
     } catch (err) { toast.push(err.message, 'error'); } finally { setBusy(false); }
@@ -81,7 +81,7 @@ function ResponseUploader({ examId, onDone }) {
           <input ref={inputRef} type="file" accept="audio/*,application/pdf,image/*" className="hidden"
             onChange={(e) => { const f = e.target.files?.[0]; if (f) setFiles((a) => [...a, f]); e.target.value = ''; }} />
           <Button variant="ghost" size="sm" onClick={() => inputRef.current?.click()}><Paperclip size={15} /> Datei</Button>
-          {files.length > 0 && <Button size="sm" onClick={send} disabled={busy}><Send size={15} /> Abgeben</Button>}
+          {files.length > 0 && <Button size="sm" onClick={send} disabled={busy}><Send size={15} /> {draft ? 'Anhang speichern' : 'Abgeben'}</Button>}
         </div>
       )}
       {files.map((f, i) => (
@@ -256,7 +256,10 @@ function StudentExam({ userId }) {
       <div className="space-y-4">
         <ExamAttachments examId={id} files={exam.files} />
         {(exam.files?.length > 0 || exam.questions.length === 0) && !exam.link && (
-          <ResponseUploader examId={id} onDone={load} />
+          <>
+            {(attempt?.responseFiles || []).map(f => <FileView key={f.id} file={f} url={`/api/attempts/${attempt.id}/file/${f.id}`} />)}
+            <ResponseUploader examId={id} onDone={load} draft={exam.questions.length > 0} />
+          </>
         )}
         {exam.link && (
           <>
@@ -309,9 +312,11 @@ function ManagerExam() {
   useEffect(() => { load(); }, [id]);
 
   const publish = async () => {
-    await api.post(`/exams/${id}/publish`);
-    toast.push('Veröffentlicht', 'success');
-    load();
+    try {
+      await api.post(`/exams/${id}/publish`);
+      toast.push('Veröffentlicht', 'success');
+      load();
+    } catch (err) { toast.push(err.message, 'error'); }
   };
 
   if (error) return <LoadError error={error} retry={load} back="/pruefungen" />;
@@ -333,7 +338,7 @@ function ManagerExam() {
 
       <h3 className="text-sm text-sage-muted">Abgaben ({attempts.length})</h3>
       {attempts.length === 0 && <Card className="p-6 text-sage-muted">Noch keine Abgaben.</Card>}
-      {attempts.map((att) => <GradeCard key={att.id} exam={exam} att={att} onDone={load} />)}
+      {attempts.map((att) => <GradeCard key={`${att.id}:${att.revision || 0}:${att.status}`} exam={exam} att={att} onDone={load} />)}
     </div>
   );
 }
@@ -346,22 +351,34 @@ function GradeCard({ exam, att, onDone }) {
     return init;
   });
 
-  const grade = async (release) => {
+  const [busy, setBusy] = useState(false);
+  const [conflict, setConflict] = useState(false);
+  const released = att.status === 'released';
+  const textQuestions = exam.questions.filter(q => q.type === 'text');
+  const missing = textQuestions.filter(q => awarded[q.id] == null || awarded[q.id] === '').length;
+  const invalid = textQuestions.some(q => {
+    const value = Number(awarded[q.id] ?? 0);
+    return !Number.isInteger(value) || value < 0 || value > q.points;
+  });
+  const grade = async release => {
+    if (busy) return;
+    setBusy(true);
     try {
-      await api.post(`/attempts/${att.id}/grade`, { awarded, release });
+      await api.post(`/attempts/${att.id}/grade`, { awarded, release, revision: att.revision ?? 0 });
       toast.push(release ? 'Bewertet & freigegeben' : 'Bewertung gespeichert', 'success');
-      onDone();
+      await onDone();
     } catch (err) {
+      if (err.status === 409) setConflict(true);
       toast.push(err.message, 'error');
-    }
+    } finally { setBusy(false); }
   };
 
   return (
     <Card className="p-4">
       <div className="flex items-center justify-between gap-2 mb-3">
         <span className="text-ivory">{att.studentName}</span>
-        {att.status === 'released'
-          ? <Badge tone="present">{att.total}/{att.max} freigegeben</Badge>
+        {released
+          ? <Badge tone="present">{att.max ? `${att.total}/${att.max} · ` : ''}Freigegeben</Badge>
           : <StatusBadge status="submitted" />}
       </div>
       {(att.responseFiles || []).length > 0 && (
@@ -375,12 +392,13 @@ function GradeCard({ exam, att, onDone }) {
           const a = (att.answers || []).find((x) => x.questionId === q.id) || {};
           if (q.type === 'text') {
             return (
-              <div key={q.id} className="rounded-lg border border-line p-3">
-                <div className="text-sm text-sage-muted mb-1">{i + 1}. {q.prompt} ({q.points} P)</div>
-                <p data-noi18n className="text-sage text-sm whitespace-pre-line mb-2">{a.text || '—'}</p>
+              <div key={q.id} className="border-b border-line pb-3 last:border-0">
+                <div className="text-subhead font-medium text-ivory mb-1">{i + 1}. {q.prompt}</div>
+                <p data-noi18n className="text-sage text-body whitespace-pre-line [overflow-wrap:anywhere] mb-2">{a.text || '—'}</p>
                 <label className="text-xs text-sage-muted flex items-center gap-2">
                   Punkte:
-                  <input type="number" min={0} max={q.points} className="input py-1 w-20 text-sm"
+                  <input type="number" inputMode="numeric" min={0} max={q.points} disabled={released || busy || conflict}
+                    aria-label={`Punkte für Frage ${i + 1}`} className="input min-h-11 w-20 text-base"
                     value={awarded[q.id] ?? ''} onChange={(e) => setAwarded({ ...awarded, [q.id]: e.target.value })} /> / {q.points}
                 </label>
               </div>
@@ -406,14 +424,30 @@ function GradeCard({ exam, att, onDone }) {
           );
         })}
       </div>
-      {exam.questions.length === 0 ? (
+      {released ? (
+        att.feedback && <p className="mt-3 text-subhead text-sage whitespace-pre-line" data-noi18n>{att.feedback}</p>
+      ) : conflict ? (
+        <Button className="mt-3" variant="outline" onClick={onDone}>Aktuellen Stand laden</Button>
+      ) : exam.questions.length === 0 ? (
         <div className="mt-3"><ReturnForm att={att} onDone={onDone} /></div>
-      ) : att.status !== 'released' ? (
-        <div className="flex gap-2 mt-3">
-          <Button variant="outline" size="sm" onClick={() => grade(false)}>Speichern</Button>
-          <Button size="sm" onClick={() => grade(true)}>Bewerten & Freigeben</Button>
-        </div>
-      ) : null}
+      ) : (
+        <>
+          {textQuestions.length > 0 && (
+            <div className="mt-1 pt-3 border-t border-line text-footnote text-sage-muted" role="status">
+              <div className="flex items-center justify-between gap-2 font-semibold text-ivory">
+                <span>Freitext bewertet</span>
+                <span className="tabular-nums">{textQuestions.length - missing} / {textQuestions.length}</span>
+              </div>
+              {invalid ? <p className="mt-1 text-status-absent">Bitte ganze Punkte im angegebenen Bereich eintragen.</p>
+                : missing > 0 && <p className="mt-1">Leere Felder bleiben offen. Trage 0 ein, wenn die Antwort keine Punkte erhält.</p>}
+            </div>
+          )}
+          <div className="flex flex-wrap gap-2 mt-3">
+            {textQuestions.length > 0 && <Button variant="outline" disabled={busy || invalid} onClick={() => grade(false)}>Speichern</Button>}
+            <Button className="flex-1" disabled={busy || invalid || missing > 0} onClick={() => grade(true)}>Freigeben</Button>
+          </div>
+        </>
+      )}
     </Card>
   );
 }
@@ -430,14 +464,18 @@ function ReturnForm({ att, onDone }) {
     setBusy(true);
     try {
       const fd = new FormData();
+      fd.append('revision', String(att.revision ?? 0));
       if (f.points !== '' && f.points != null) fd.append('points', f.points);
       if (f.maxPoints !== '' && f.maxPoints != null) fd.append('maxPoints', f.maxPoints);
       fd.append('feedback', f.feedback || '');
       if (file) fd.append('file', file);
       await api.upload(`/attempts/${att.id}/return`, fd);
       toast.push('Korrigiert zurückgegeben', 'success');
-      onDone();
-    } catch (err) { toast.push(err.message, 'error'); } finally { setBusy(false); }
+      await onDone();
+    } catch (err) {
+      toast.push(err.message, 'error');
+      if (err.status === 409) await onDone();
+    } finally { setBusy(false); }
   };
   return (
     <div className="rounded-lg border border-line p-3 space-y-3">

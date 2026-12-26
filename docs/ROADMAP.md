@@ -64,6 +64,17 @@ kleine Textlinks in Tabellen (aktuell 32 px).
   noch Einladungen und gibt Berichte und Strafen nicht frei; optionales Enddatum (Verwaltung → Person → Rolle)
 - ✅ Prüfungen: Versuch und Abgabe nur für zugewiesene Schüler und nur, solange die Prüfung veröffentlicht ist;
   Eltern sehen Stand und freigegebenes Ergebnis ihrer Kinder (ohne Fragen und Lösungen)
+- ✅ **Prüfungen mit Freitext und Anhängen** (26.12.2026). Bei einer Prüfung mit Fragen bleibt der Upload
+  ein Anhang, bis das Kind die Antworten abgibt. Eine reine Datei- oder Audioaufgabe ist schon mit dem Upload
+  abgegeben. Leere Punktefelder bleiben offen, eine eingetragene Null zählt als Bewertung. Bei nachgereichten
+  Dateien muss die Lehrkraft vor der Freigabe den neuen Stand laden.
+- ✅ **Zeugnisse** (26.12.2026). Jede Stammklasse hat ihren eigenen Bericht pro Kind und Zeitraum.
+  Aufgaben ohne Frist zählen am Erstellungstag in Berliner Zeit. Ohne gewichtete Daten gibt es keinen
+  Notenvorschlag. Die Freigabe fixiert den Stand für die Familie. Änderungen erfordern die Rücknahme der
+  Freigabe. Die Vertretung kann Entwürfe bearbeiten. Die Druckansicht kennzeichnet Entwürfe.
+- ✅ **Gemeinsamer Unterricht** (26.12.2026). Ein Schultag ersetzt die regulären Stunden auf der Startseite,
+  im Kalender und im Kalenderabo. Der gemeinsame QR-Code trägt jedes Kind in seine aktive Stammklasse ein.
+  Beim Beenden erlöschen die Fernöffnung und der Sitzungscode. Späte Ankünfte per festem Türcode bleiben möglich.
 - ✅ Eingabeprüfung bei Hausaufgaben (Frist, Zielschüler) und Bewertung (Ergebnis, Zahlenbereiche)
 - ✅ CSV-Export gegen Formeln geschützt; Tadschwid-Text der fremden Quelle wird am Server entschärft;
   Verhaltensvermerke erscheinen im Push ohne Wortlaut
@@ -136,7 +147,7 @@ Alles, was der Betreiber umgesetzt haben möchte, an einer Stelle. Details stehe
 | ⬜ | Layout der Nachrichten und Benachrichtigungen überarbeiten | Wünsche im Detail |
 | ⬜ | Impressum: E-Mail, Vereinsregister-Nummer, ggf. weitere Vorstände eintragen; Texte rechtlich prüfen lassen | Betreiber (Einstellungen → Impressum & Datenschutz) |
 | ⬜ | Regionen von Render/Supabase bestätigen, Auftragsverarbeitungsverträge abschließen | Betreiber |
-| ⬜ | Verspätungen gezielt nachtragen (heute: Check-in-Verspätungen werden bereits erfasst) | regelmäßige Check-ins |
+| ◐ | Verspätungen einzeln in der laufenden Stunde und im Tagesnachtrag korrigieren. Der Sammelnachtrag übernimmt weiterhin keine Verspätungen. | Sammelnachtrag offen |
 | ⬜ | Import von Schülern per Tabelle (mit Einladungslink) | – |
 | ◐ | Speicher: **Cloudflare R2 (10 GB gratis) gebaut 11.12.2026** – neue Dateien in R2, sobald die Zugangsdaten bei Render stehen; Umzug in Verwaltung → Speicher (1. kopieren und prüfen, 2. mit Bestätigung in Supabase freigeben). E-Mail-Versand zurückgestellt, bis mehr Klassen drin sind | Betreiber: Cloudflare-Konto, Bucket (EU), API-Token, 4–5 Werte bei Render; Audios bewerten |
 | ⬜ | App Store (Stufe 7) | nach den Punkten oben |

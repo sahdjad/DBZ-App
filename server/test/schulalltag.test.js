@@ -50,7 +50,7 @@ before(async () => {
   add('verwaltung1', 'super_admin');
   add('verwaltung2', 'super_admin');
   for (const id of ['k0','k1','k2','k3','k4','kurs']) {
-    db.all('classes').push({ id, name: id, active: true, kind: id === 'kurs' ? 'extra' : 'regular', createdAt });
+    db.all('classes').push({ id, name: id, active: true, weekday: new Date().getDay(), startTime: '12:00', endTime: '16:00', kind: id === 'kurs' ? 'extra' : 'regular', createdAt });
   }
   for (const i of range(10)) add('l' + i, 'klassenlehrer',
     ['k' + Math.floor(i / 2), ...(i === 9 ? ['kurs'] : [])], i === 8 ? { linkedAccountIds: ['e0'] } : {});
@@ -327,4 +327,298 @@ test('Eine Einzelaufgabe zählt in der Wochenquote nur für die zwei gemeinten S
   assert.equal(week.summary.studentsComplete, 1);
   assert.equal(week.summary.expected, 2);
   assert.deepEqual(week.students.map(u => u.id), ['s67','s68']);
+});
+
+const today = () => schoolDay(new Date());
+const sessionUrl = async (n, date = today()) =>
+  '/sessions/' + (await ok('l' + (2 * n), '/classes/k' + n + '/days', { date })).session.id;
+const notices = (userId, type) => db.all('notifications').filter(n => n.userId === userId && n.type === type).length;
+
+test('Gemeinsamer Schultag ersetzt alle regulären Termine der Familie genau einmal', async () => {
+  for (const days of [1, 7]) {
+    const date = schoolDay(future(days));
+    const { day } = await ok('leitung', '/school-days', { date, title: 'Schulversammlung', startTime: '10:30', endTime: '12:30' });
+    for (const who of ['s1', 'e1', 'leitung', 'l9']) {
+      const events = (await ok(who, '/calendar?from=' + date + '&to=' + date)).events.filter(e => e.type === 'lesson');
+      assert.deepEqual(events.map(e => [e.title, e.time]), [['Schulversammlung', '10:30–12:30']]);
+    }
+    await ok('leitung', '/school-days/' + day.id, undefined, 'DELETE');
+  }
+});
+
+test('Schul-QR mit 100 Lernenden und Doppelscan zählt nur die jeweilige Stammklasse', async () => {
+  const pupil = db.all('users').find(u => u.id === 's1');
+  pupil.classIds = ['kurs', 'k0'];
+  const { day } = await ok('leitung', '/school-days', { date: today(), startTime: '00:00', endTime: '23:59' });
+  try {
+    const check = id => ok('s' + id, '/checkin', { token: day.code });
+    const [first, second] = await Promise.all([check(1), check(1)]);
+    for (let i = 0; i < 100; i += 20) await Promise.all(range(20).map(j => check(i + j)));
+    assert.equal([first, second].filter(r => r.already).length, 1);
+    assert.deepEqual([first.className, second.className], ['k0', 'k0']);
+    const { classes } = await ok('leitung', '/school/today');
+    for (const c of classes) {
+      assert.equal(c.present + c.late, c.id === 'kurs' ? 0 : c.students);
+      assert.equal(c.startTime, '00:00');
+    }
+    assert.equal(db.all('attendance').length, 100);
+  } finally {
+    pupil.classIds = ['k0','kurs'];
+    await ok('leitung', '/school-days/' + day.id, undefined, 'DELETE');
+  }
+});
+
+test('Anwesenheit lehnt Lehrkräfte und inaktive Konten ab, zwei Lehrkräfte korrigieren nicht gleichzeitig', async () => {
+  const url = await sessionUrl(1, schoolDay(future(-2))) + '/attendance';
+  const pupil = db.all('users').find(u => u.id === 's23');
+  pupil.status = 'disabled';
+  try {
+    for (const studentId of ['l2', 'hilfe', 's23', 's82']) {
+      assert.equal((await send('l2', url, { studentId, status: 'present' })).status, 400);
+    }
+    assert.ok(!(await ok('l2', url)).attendance.some(row => row.studentId === 's23'));
+  } finally { pupil.status = 'active'; }
+  const { version } = (await ok('l2', url)).attendance.find(r => r.studentId === 's22');
+  const results = await Promise.all(['l2','l3'].map(who => send(who, url, { studentId: 's22', status: 'present', version })));
+  assert.deepEqual(results.map(r => r.status).sort(), [200, 409]);
+});
+
+test('Manuelle Verspätungen und Korrekturen stimmen in Liste und Tagesübersicht überein', async () => {
+  await ok('l4', '/classes/k2/settings', { unexcusedLateAfterMinutes: 15 }, 'PATCH');
+  const url = await sessionUrl(2) + '/attendance';
+  const row = async () => (await ok('l4', url)).attendance.find(r => r.studentId === 's49');
+  for (const [status, minutesLate, expected] of [['late', 16, true], ['late', 15, false], ['late', 23, true], ['present', 0, false]]) {
+    await ok('l4', url, { studentId: 's49', status, minutesLate, version: (await row()).version });
+    assert.equal((await row()).lateUnexcused, expected);
+    assert.equal((await ok('leitung', '/school/today')).classes.find(c => c.id === 'k2').lateUnexcused, Number(expected));
+  }
+});
+
+test('Unterricht beenden schließt Fernöffnung und QR, bewusstes Wiederöffnen entfernt die Endzeit', async () => {
+  const url = await sessionUrl(3);
+  await ok('l6', url + '/checkin-open', {});
+  await ok('l6', url + '/start', {});
+  await ok('l6', url + '/qr', {});
+  const { session } = await ok('l6', url + '/end', {});
+  assert.equal(session.doorOpen, false);
+  assert.equal(session.hasActiveQr, false);
+  assert.equal(session.checkinOpenUntil, null);
+  const reopened = (await ok('l6', url + '/checkin-open', {})).session;
+  assert.equal(reopened.endedAt, null);
+  assert.equal(reopened.doorOpen, true);
+});
+
+test('Bei einer Fernöffnung werden anwesende Schüler und doppelte Hinweise ausgelassen', async () => {
+  const url = await sessionUrl(4);
+  await ok('l8', url + '/attendance', { status: 'present', studentId: 's88' });
+  if ((await ok('l8', url + '/attendance')).attendance.some(r => r.studentId === 's89' && r.status !== 'open')) await ok('l8', url + '/attendance/s89', undefined, 'DELETE');
+  await Promise.all(['l8','l9'].map(who => ok(who, url + '/checkin-open', {})));
+  assert.equal(notices('s88', 'checkin_open'), 0);
+  assert.equal(notices('s89', 'checkin_open'), 1);
+});
+
+test('Vergangene Stunden sind korrigierbar, aber kein Live-Unterricht, ungültige Kalendertage sind gesperrt', async () => {
+  const url = await sessionUrl(2, schoolDay(future(-3)));
+  for (const action of ['start','checkin-open','end','qr']) assert.equal((await send('l4', url + '/' + action, {})).status, 409);
+  const y = new Date().getFullYear();
+  assert.equal((await send('l4', '/classes/k2/days', { date: (y - 1) + '-02-30' })).status, 400);
+  assert.equal((await send('leitung', '/school-days', { date: (y + 1) + '-02-30', startTime: '08:00', endTime: '09:00' })).status, 400);
+});
+
+const period = async fields => (await ok('leitung', '/report-periods', { name: 'Halbjahr', ...fields })).period.id;
+const report = async (studentId, periodId, teacher = 'l2') => (await ok(teacher, '/reports', { studentId, periodId })).report;
+
+test('Zeugnisse und Leistungsstand gehören nur zur Stammklasse, auch bei mehreren Kursen', async () => {
+  const periodId = await period();
+  const r = await report('s21', periodId);
+  const rows = (await ok('leitung', '/reports/overview?periodId=' + periodId)).rows;
+  assert.deepEqual(rows.filter(x => x.studentId === 's21').map(x => x.classId), ['k1']);
+  assert.equal((await send('l9', '/students/s21/standing')).status, 403);
+  assert.equal((await send('l9', '/reports', { studentId: 's21', periodId })).status, 403);
+  assert.equal((await send('l9', '/reports/' + r.id)).status, 403);
+});
+
+test('Vertretung kann Entwürfe schreiben, ein abgelehnter Freigabeversuch verändert nichts', async () => {
+  const periodId = await period();
+  const { id } = await report('s22', periodId);
+  const url = '/reports/' + id;
+  await ok('hilfe', url, { teacherComment: 'Entwurf' }, 'PATCH');
+  assert.equal((await send('hilfe', url, { status: 'released', teacherComment: 'Anders', averageOverride: 5 }, 'PATCH')).status, 403);
+  const { report: saved } = await ok('l2', url);
+  assert.equal(saved.teacherComment, 'Entwurf');
+  assert.equal(saved.averageOverride, null);
+  const { report: released } = await ok('l2', url, { status: 'released' }, 'PATCH');
+  assert.equal((await send('hilfe', url, { teacherComment: 'Neu' }, 'PATCH')).status, 403);
+  await task(1, { targetStudentIds: ['s22'] });
+  assert.deepEqual(await report('s22', periodId), released);
+  assert.deepEqual((await ok('e22', url)).report, released);
+  assert.equal((await send('e21', url)).status, 403);
+  assert.equal((await send('l3', url, { teacherComment: 'Neu' }, 'PATCH')).status, 409);
+  const { report: draft } = await ok('l2', url, { status: 'draft', revision: released.revision }, 'PATCH');
+  assert.equal(draft.releasedAt, null);
+  assert.equal((await send('s22', url)).status, 403);
+});
+
+test('Zeugnis lässt weder falsche Noten noch zeitgleiches Überschreiben zu', async () => {
+  const r = await report('s23', await period());
+  const url = '/reports/' + r.id;
+  for (const body of [{ grades: [{ subject: 'quran', grade: 9 }] }, { averageOverride: 'abc' }]) {
+    assert.equal((await send('l2', url, body, 'PATCH')).status, 400);
+  }
+  const writes = await Promise.all(['l2','l3'].map(who => send(who, url, { teacherComment: who, revision: r.revision }, 'PATCH')));
+  assert.deepEqual(writes.map(r => r.status).sort(), [200, 409]);
+  assert.equal((await ok('l2', url)).report.teacherComment, writes.find(r => r.status === 200).data.report.teacherComment);
+});
+
+test('Beim Klassenwechsel bleiben Zeugnisse und frühere Fehlzeiten getrennt', async () => {
+  const periodId = await period();
+  await ok('l2', await sessionUrl(1, schoolDay(future(-1))) + '/attendance', { studentId: 's25', status: 'unexcused' });
+  const old = await report('s25', periodId);
+  await ok('l2', '/reports/' + old.id, { teacherComment: 'Frühere Klasse' }, 'PATCH');
+  await ok('leitung', '/admin/users/s25', { classIds: ['k2'] }, 'PATCH');
+  const next = await report('s25', periodId, 'l4');
+  assert.notEqual(old.id, next.id);
+  assert.equal(next.teacherComment, '');
+  assert.equal(next.data.attendance.sessions, 0);
+  assert.equal((await send('l4', '/reports/' + old.id)).status, 403);
+  assert.equal((await send('l2', '/reports/' + old.id, { status: 'released' }, 'PATCH')).status, 409);
+  assert.equal((await ok('l4', '/reports/overview?periodId=' + periodId)).rows.find(r => r.studentId === 's25').reportId, next.id);
+});
+
+test('Hausaufgabe ohne Frist zählt am Berliner Erstellungstag, abgegrenzte Periode gilt auch für Übersicht', async () => {
+  const a = await task(1, { targetStudentIds: ['s27'] });
+  db.all('assignments').find(x => x.id === a.id).createdAt = '2024-08-31T22:15:00Z';
+  await submit('s27', a);
+  const periodId = await period({ startsOn: '2024-09-01', endsOn: '2024-09-01' });
+  assert.equal((await report('s27', periodId)).data.homework.submitted, 1);
+  const empty = await period({ startsOn: '2019-01-10', endsOn: '2019-01-10' });
+  const rows = (await ok('l2', '/reports/overview?periodId=' + empty)).rows;
+  assert.equal(rows.find(r => r.studentId === 's27').suggestedGrade, null);
+  assert.equal((await send('leitung', '/report-periods', { name: 'Test', startsOn: '2026-03-01', endsOn: '2026-02-01' })).status, 400);
+});
+
+test('Vergangene Schuljahre sind in Berichtslisten und Einzelansicht gleich behandelt', async () => {
+  const { id } = await report('s24', await period());
+  await ok('l2', '/reports/' + id, { status: 'released' }, 'PATCH');
+  db.all('student_reports').find(r => r.id === id).createdAt = '2019-04-04T10:00:00Z';
+  for (const who of ['s24','e24']) {
+    assert.ok(!(await ok(who, '/reports')).reports.some(r => r.id === id));
+    assert.equal((await send(who, '/reports/' + id)).status, 403);
+  }
+  await ok('l2', '/reports/' + id);
+});
+
+const paper = { classId: 'k1', title: 'Freitext', questions: ['Erstens', 'Zweitens'].map(prompt => ({ prompt, type: 'text', points: 3 })) };
+const createExam = async (target, fields = {}) => {
+  const { exam } = await ok('l2', '/exams', { ...paper, targetStudentIds: [target], ...fields });
+  const url = '/exams/' + exam.id;
+  await ok('l2', url + '/publish', {});
+  return url;
+};
+const takeExam = async (who, url) => {
+  const { attempt } = await ok(who, url + '/attempt', {});
+  await ok(who, url + '/submit', { answers: [{ questionId: 'q0', text: 'Eins' }] });
+  return '/attempts/' + attempt.id;
+};
+
+test('Eine falsche oder veraltete Prüfungszuweisung darf nie die ganze Klasse erreichen', async () => {
+  for (const targetStudentIds of [['s82'], ['s22','s82'], 's22']) {
+    assert.equal((await send('l2', '/exams', { ...paper, targetStudentIds })).status, 400);
+  }
+  const { exam } = await ok('l2', '/exams', { ...paper, targetStudentIds: ['s33'] });
+  await ok('leitung', '/admin/users/s33', { classIds: ['k3'] }, 'PATCH');
+  assert.equal((await send('l2', '/exams/' + exam.id + '/publish', {})).status, 409);
+});
+
+test('Entwurfspunkte bleiben für das Kind unsichtbar und zwei Korrekturen führen nur zu einer Freigabe', async () => {
+  const url = await createExam('s28');
+  await ok('l2', url + '/publish', {});
+  assert.equal(notices('s28', 'exam_published'), 1);
+  const grade = await takeExam('s28', url) + '/grade';
+  await ok('l2', grade, { awarded: { q0: 2 }, revision: 0 });
+  assert.equal((await ok('s28', url)).attempt.answers[0].awardedPoints, undefined);
+  const saved = (await ok('l2', url + '/attempts')).attempts[0];
+  assert.equal((await send('l3', grade, { awarded: { q0: 3 }, revision: 0 })).status, 409);
+  const writes = await Promise.all(['l2','l3'].map(who => send(who, grade, { awarded: { q1: 0 }, release: true, revision: saved.revision })));
+  assert.deepEqual(writes.map(r => r.status).sort(), [200, 409]);
+  assert.equal(notices('s28', 'exam_result'), 1);
+  assert.equal((await ok('s28', url)).attempt.total, 2);
+  assert.equal((await ok('e28', '/exams')).exams.find(x => x.id === url.split('/').pop()).result.total, 2);
+});
+
+test('Offene Freitexte, fehlende Abgabe und ungültige Punkte sind keine Freigabe', async () => {
+  const url = await createExam('s29');
+  const { attempt } = await ok('s29', url + '/attempt', {});
+  const grade = '/attempts/' + attempt.id + '/grade';
+  assert.equal((await send('l2', grade, { release: true })).status, 409);
+  await takeExam('s29', url);
+  for (const awarded of [{ q0: 2 }, { q0: 2, q1: '' }, { q0: 4, q1: 0 }, { q0: '1abc', q1: 0 }]) {
+    assert.equal((await send('l2', grade, { awarded, release: true })).status, 400);
+  }
+  assert.equal((await send('l2', '/attempts/' + attempt.id + '/return', { points: 2, maxPoints: 3 })).status, 400);
+  assert.equal((await ok('l2', url + '/attempts')).attempts[0].answers[0].awardedPoints, undefined);
+  assert.equal(notices('s29', 'exam_result'), 0);
+});
+
+test('Dateiprüfung akzeptiert keine unmöglichen Punktzahlen und sperrt Änderungen nach Rückgabe', async () => {
+  const url = await createExam('s30', { questions: [] });
+  const files = new FormData();
+  files.append('files', new Blob(['%PDF-1.4'], { type: 'application/pdf' }), 'Abgabe.pdf');
+  await ok('s30', url + '/response', files);
+  const att = (await ok('l2', url + '/attempts')).attempts[0];
+  const back = '/attempts/' + att.id + '/return';
+  for (const points of ['abc', -1, 11]) assert.equal((await send('l2', back, { points, maxPoints: 10 })).status, 400);
+  await ok('l2', back, { points: 0, maxPoints: 10 });
+  assert.equal((await send('l2', back, { points: 8, maxPoints: 10 })).status, 409);
+  assert.equal((await send('s30', url + '/response', files)).status, 409);
+  assert.equal((await ok('s30', url)).attempt.percent, 0);
+});
+
+test('Bei einer Prüfung mit Anhang bleibt das Hochladen getrennt von der endgültigen Antwort', async () => {
+  const url = await createExam('s34');
+  await ok('s34', url + '/attempt', {});
+  const files = new FormData();
+  files.append('files', new Blob(['%PDF-1.4'], { type: 'application/pdf' }), 'Antwort.pdf');
+  await ok('s34', url + '/response', files);
+  assert.equal((await ok('s34', url)).attempt.status, 'in_progress');
+  assert.equal((await ok('l2', url + '/attempts')).attempts.length, 0);
+  const grade = await takeExam('s34', url) + '/grade';
+  const submitted = (await ok('l2', url + '/attempts')).attempts[0];
+  assert.equal(submitted.responseFiles.length, 1);
+  await ok('s34', url + '/response', files);
+  assert.equal((await send('l2', grade, { awarded: { q0: 2, q1: 0 }, revision: submitted.revision, release: true })).status, 409);
+  assert.equal((await ok('l2', url + '/attempts')).attempts[0].responseFiles.length, 2);
+});
+
+test('Dashboard und Kalenderabo zeigen denselben Sondertermin, nach Absage verschwindet er', async () => {
+  const date = schoolDay(future(1));
+  const { day } = await ok('leitung', '/school-days', { date, title: 'Gemeinsamer Ausflug', startTime: '10:30', endTime: '12:30' });
+  const { url } = await ok('e1', '/me/calendar-token');
+  const feed = async () => (await send('e1', new URL(url, base).pathname.replace(/^\/api/, ''))).data.toString();
+  try {
+    assert.equal((await feed()).split('Gemeinsamer Ausflug').length, 2);
+    assert.ok(JSON.stringify(await ok('e1', '/dashboard')).includes('Gemeinsamer Ausflug'));
+  } finally { await ok('leitung', '/school-days/' + day.id, undefined, 'DELETE'); }
+  assert.ok(!(await feed()).includes('Gemeinsamer Ausflug'));
+});
+
+test('Ohne gewichtete Leistung gibt es keinen Notenvorschlag, auch bei vorhandenen Daten', async () => {
+  const { computeStanding } = await import('../domain.js');
+  const data = { exams: { count: 1, avgPercent: 100 } };
+  const hidden = computeStanding(data, { exams: 0 });
+  assert.equal(hidden.suggestedGrade, null);
+  assert.equal(hidden.available, false);
+  assert.equal(computeStanding(data, { exams: 0.1 }).suggestedGrade, 1);
+});
+
+test('Hinweis zum Zeugnis verschwindet nach Rücknahme auch bei den Eltern', async () => {
+  const { id } = await report('s26', await period());
+  const url = '/reports/' + id;
+  const seen = async () => (await ok('e26', '/notifications')).items.filter(n => n.type === 'report_released');
+  await ok('l2', url, { status: 'released' }, 'PATCH');
+  assert.equal((await seen()).length, 1);
+  await ok('l2', url, { status: 'draft' }, 'PATCH');
+  assert.equal((await seen()).length, 0);
+  await ok('l2', url, { status: 'released' }, 'PATCH');
+  assert.equal((await seen()).length, 1);
 });
