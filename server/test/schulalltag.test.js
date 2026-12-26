@@ -622,3 +622,160 @@ test('Hinweis zum Zeugnis verschwindet nach Rücknahme auch bei den Eltern', asy
   await ok('l2', url, { status: 'released' }, 'PATCH');
   assert.equal((await seen()).length, 1);
 });
+
+// Posteingang, Benachrichtigungen und Übergabe zwischen Klassenteams.
+const person = id => db.all('users').find(u => u.id === id);
+const threadRow = async (id, who) => (await ok(who, '/threads')).threads.find(t => t.id === id);
+const hints = async (who, id) => (await ok(who, '/notifications')).items.filter(n => n.groupId === id);
+const announce = async (who, classId, title = 'Unterrichtszeiten') =>
+  (await ok(who, '/announcements', { title, body: 'Bitte morgen das Heft mitbringen.', audience: { type: 'class', classId } })).announcement;
+
+test('Ein Rundbrief liest weder die Elternfrage noch die Mitteilung für die Lehrkraft', async () => {
+  const who = 'l6';
+  const chat = await ok('e24', '/threads', { recipientId: 'inbox:klasse:k3:s64', body: 'Wann ist der Elternabend?' });
+  const row = () => threadRow(chat.threadId, who);
+  const unread = (await row()).unread;
+  assert.ok(unread > 0);
+  const { broadcast } = await ok(who, '/broadcasts', { target: 'class:k3:parents', body: 'Der Schulausflug findet statt.' });
+  assert.equal((await row()).unread, unread);
+  assert.equal((await hints(who, chat.threadId))[0].read, false);
+  assert.equal((await ok(who, '/broadcasts/' + broadcast.id)).broadcast.read, 0);
+  await ok(who, '/threads/' + chat.threadId);
+  assert.equal((await row()).unread, 0);
+  assert.equal((await hints(who, chat.threadId))[0].read, true);
+});
+
+test('Lesebestätigungen bleiben beim Personal, eine Vorschau und Reaktion bestätigen keinen Empfang', async () => {
+  for (const [family, extra] of [['s68', {}], ['e28', { childId: 's68' }]]) {
+    const { threadId } = await ok('l6', '/threads', { recipientId: family, body: 'Rückmeldung zum Unterricht', ...extra });
+    const url = '/threads/' + threadId;
+    const view = async (who, peek = true) => (await ok(who, url + (peek ? '?peek=1' : ''))).thread;
+    const preview = await view(family);
+    assert.ok(!('lastSeenAt' in preview));
+    assert.ok(preview.messages.every(m => !('read' in m)));
+    await ok(family, url + '/messages/' + preview.messages.at(-1).id + '/react', { emoji: '👍' });
+    assert.equal((await view('l6')).messages.at(-1).read.seen, false);
+    await view(family, false);
+    const read = (await view('l6')).messages.at(-1).read;
+    assert.ok(read.seen && read.at);
+    assert.ok(!('read' in (await ok(family, url + '/messages', { body: 'Danke' })).message));
+    assert.equal((await view('l6')).messages.at(-1).read, null);
+  }
+});
+
+test('Fünf Kinder, davon zwei in derselben Klasse, haben getrennte Antworten und eindeutig beschriftete Mitteilungen', async () => {
+  const family = person('e35');
+  const previous = family.childIds;
+  family.childIds = ['s12', 's13', 's30', 's51', 's80'];
+  try {
+    const contacts = (await ok('e35', '/message-contacts')).contacts.filter(c => c.classId && c.classId !== 'kurs');
+    assert.equal(contacts.length, 5);
+    const threads = await Promise.all(contacts.map(async c => {
+      const teacher = 'l' + (Number(c.classId.slice(1)) * 2);
+      const { threadId } = await ok('e35', '/threads', { recipientId: c.id, body: 'Wann beginnt der Unterricht?' });
+      const note = (await hints(teacher, threadId)).find(n => n.body === 'Wann beginnt der Unterricht?');
+      assert.ok(note.title.includes(c.childName) && note.title.includes(c.className), note.title);
+      await ok(teacher, '/threads/' + threadId + '/messages', { body: 'Antwort an ' + c.childName });
+      return threadId;
+    }));
+    assert.equal(new Set(threads).size, 5);
+    const rows = (await ok('e35', '/threads')).threads.filter(t => threads.includes(t.id));
+    assert.equal(rows.length, 5);
+    for (const t of rows) assert.equal(t.lastBody, 'Antwort an ' + t.classChat.childName);
+    await ok('e35', '/threads/' + threads[0]);
+    for (const id of threads) assert.equal((await threadRow(id, 'e35')).unread, id === threads[0] ? 0 : 1);
+  } finally { family.childIds = previous; }
+});
+
+test('Für mich ausgeblendete Texte bleiben auch in Glocke und Startseite verborgen', async () => {
+  const { threadId } = await ok('s63', '/threads', { recipientId: 'inbox:klasse', body: 'Vertrauliche Frage' });
+  assert.ok((await hints('l6', threadId)).length);
+  await ok('l6', '/threads/bulk', { ids: [threadId], action: 'delete' });
+  assert.deepEqual(await hints('l6', threadId), []);
+  assert.ok(!(await ok('l6', '/dashboard')).notifications.some(n => n.groupId === threadId));
+  assert.ok((await hints('l7', threadId)).length);
+  await ok('s63', '/threads/' + threadId + '/messages', { body: 'Neue Frage' });
+  assert.deepEqual((await hints('l6', threadId)).map(n => n.body), ['Neue Frage']);
+});
+
+test('Inaktive Konten und abgelaufene Vertretungen werden bei einer Ankündigung nicht angeschrieben oder mitgezählt', async () => {
+  const pupil = person('s27');
+  const status = pupil.status;
+  pupil.status = 'disabled';
+  try {
+    const a = await announce('l2', 'k1');
+    const excluded = ['s27', 'e27', 'ehemalig'];
+    const recipients = db.all('notifications').filter(n => n.refId === a.id).map(n => n.userId);
+    assert.ok(recipients.includes('hilfe'));
+    assert.deepEqual(recipients.filter(id => excluded.includes(id)), []);
+    const { readers } = await ok('l2', '/announcements/' + a.id + '/readers');
+    assert.equal(a.readStats.total, recipients.length);
+    assert.deepEqual(readers.filter(r => excluded.includes(r.id)), []);
+    assert.deepEqual(await hints('ehemalig', a.id), []);
+  } finally { pupil.status = status; }
+});
+
+test('Nach dem letzten Kind in einer Klasse verschwinden Ankündigung und Hinweis, bei einem Geschwisterkind bleiben sie', async () => {
+  const parent = person('e29');
+  const old = parent.childIds;
+  parent.childIds = ['s29', 's30', 's69'];
+  try {
+    const a = await announce('l2', 'k1', 'Nur für Klasse 1');
+    const getBadge = async () => (await ok('e29', '/badges')).announcements;
+    const count = await getBadge();
+    parent.childIds = ['s30', 's69'];
+    const items = await hints('e29', a.id);
+    assert.equal(items.length, 1);
+    parent.childIds = ['s69'];
+    assert.equal((await send('e29', '/announcements/' + a.id + '/react', { emoji: '👍' })).status, 404);
+    assert.deepEqual(await hints('e29', a.id), []);
+    assert.ok((await getBadge()) < count);
+    assert.equal((await send('e29', '/notifications/' + items[0].id + '/read', {})).status, 404);
+    assert.ok(!(await ok('e29', '/dashboard')).notifications.some(n => n.refId === a.id));
+  } finally { parent.childIds = old; }
+});
+
+test('Vertretung verliert mit der Klasse auch die eigene Ankündigung, Leserübersicht und offene Hinweise', async () => {
+  const sub = person('hilfe');
+  const old = sub.classIds;
+  const mine = await announce('hilfe', 'k1');
+  const other = await announce('l2', 'k1');
+  const { request } = await ok('s24', '/absence-requests', { requestType: 'late', comment: 'Mein Bus kommt wegen einer Baustelle später an.', sessionDate: schoolDay(future(7)) });
+  const related = async () => (await ok('hilfe', '/notifications')).items.filter(n => n.refId === other.id || n.deepLink?.includes(request.id));
+  assert.equal((await related()).length, 2);
+  try {
+    sub.classIds = ['k3'];
+    assert.deepEqual(await related(), []);
+    assert.ok(!(await ok('hilfe', '/announcements')).announcements.some(a => a.id === mine.id));
+    assert.equal((await send('hilfe', '/announcements/' + mine.id + '/readers')).status, 404);
+    assert.equal((await send('hilfe', '/announcements/' + mine.id, undefined, 'DELETE')).status, 403);
+    assert.equal((await send('l2', '/announcements/' + mine.id + '/readers')).status, 200);
+  } finally { sub.classIds = old; }
+});
+
+test('Nach Ablauf der Vertretung sind keine früheren Klassenvorschauen in den Kontomitteilungen zu sehen', async () => {
+  const sub = person('hilfe');
+  const old = sub.validUntil;
+  const a = await announce('l2', 'k1');
+  assert.equal((await hints('hilfe', a.id)).length, 1);
+  try {
+    sub.validUntil = schoolDay(future(-2));
+    assert.deepEqual(await hints('hilfe', a.id), []);
+  } finally { sub.validUntil = old; }
+});
+
+test('Prüfungsabgabe bleibt im zuständigen Team und verschwindet nach dem Abzug der Vertretung', async () => {
+  const sub = person('hilfe');
+  const old = sub.classIds;
+  const url = await createExam('s24', { title: 'Lesetest' });
+  await takeExam('s24', url);
+  const related = async who => (await ok(who, '/notifications')).items.filter(n =>
+    n.type === 'exam_submitted' && n.body.includes('Lesetest'));
+  assert.equal((await related('hilfe')).length, 1);
+  try {
+    sub.classIds = ['k2'];
+    assert.deepEqual(await related('hilfe'), []);
+    assert.equal((await related('l2')).length, 1);
+    assert.deepEqual(await related('l4'), []);
+  } finally { sub.classIds = old; }
+});

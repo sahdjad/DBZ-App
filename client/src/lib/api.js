@@ -31,10 +31,10 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 // Einzeldateien, großen Muṣḥaf-Seiten oder kompletten Nachrichten.
 const MAX_CACHED = 32;
 const overview = new Set([
-  '/dashboard', '/quran/surahs', '/quran/me', '/threads', '/assignments', '/classes',
+  '/dashboard', '/quran/surahs', '/quran/me', '/assignments', '/classes',
   '/sessions/today', '/school-days', '/school/today', '/leadership/overview',
-  '/announcements', '/exams', '/me/attendance', '/org', '/rules', '/broadcasts',
-  '/activities', '/notifications', '/surahs', '/protocols', '/review-queue',
+  '/exams', '/me/attendance', '/org', '/rules',
+  '/activities', '/surahs', '/protocols', '/review-queue',
   '/absence-requests', '/subjects', '/materials',
 ]);
 function reusable(path) {
@@ -45,7 +45,9 @@ const getCache = new Map();
 const reads = new Map();
 let epoch = 0;
 // Nur gleichzeitig laufende, rein lesende Anfragen derselben Sitzung teilen.
-const shareable = new Set(['/me/linked-accounts', '/badges', '/push/status']);
+// Berechtigungen können sich auch ohne Kontowechsel ändern (z. B. Ende
+// einer Vertretung). Posteingänge nur während des Abrufs zusammenfassen.
+const shareable = new Set(['/me/linked-accounts', '/badges', '/push/status', '/threads', '/broadcasts', '/notifications', '/announcements']);
 function get(path) {
   if (!cacheOwner || (!shareable.has(path) && !reusable(path))) return request('GET', path);
   if (reads.has(path)) return reads.get(path);
@@ -78,7 +80,8 @@ function remember(method, path, data, owner) {
   // späte Antwort nach einem Kontowechsel wird verworfen).
   if (!owner || owner !== cacheOwner || !reusable(path) || data == null) return;
   getCache.delete(path);
-  getCache.set(path, { owner: cacheOwner, data });
+  const cached = path === '/dashboard' ? { ...data, notifications: [], announcements: [] } : data;
+  getCache.set(path, { owner: cacheOwner, data: cached });
   if (getCache.size > MAX_CACHED) getCache.delete(getCache.keys().next().value);
 }
 

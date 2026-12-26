@@ -1,6 +1,12 @@
 {
 "_comment": "Deutsch -> Englisch. Schlüssel = deutscher Originaltext (exakt, ohne Rand-Leerzeichen). patterns: {} = Platzhalter, {1},{2} im Englischen.",
 "words": {
+"Im Chat suchen": "Search this chat",
+"Suche schließen": "Close search",
+"Vorheriger Treffer": "Previous match",
+"Nächster Treffer": "Next match",
+"Chatverlauf": "Chat history",
+"Zur neuesten Nachricht": "Jump to the latest message",
 "Zeugniszeitraum": "Report period",
 "Freigabe zurücknehmen": "Withdraw release",
 "Freigabe zurückgenommen": "Release withdrawn",

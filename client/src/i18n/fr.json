@@ -1,6 +1,12 @@
 {
 "_comment": "Deutsch -> Französisch (gleiche Schlüssel wie en.json).",
 "words": {
+"Im Chat suchen": "Rechercher dans cette discussion",
+"Suche schließen": "Fermer la recherche",
+"Vorheriger Treffer": "Résultat précédent",
+"Nächster Treffer": "Résultat suivant",
+"Chatverlauf": "Historique de la discussion",
+"Zur neuesten Nachricht": "Aller au dernier message",
 "Zeugniszeitraum": "Période du bulletin",
 "Freigabe zurücknehmen": "Retirer la publication",
 "Freigabe zurückgenommen": "Publication retirée",

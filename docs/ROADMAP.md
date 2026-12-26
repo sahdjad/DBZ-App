@@ -72,6 +72,13 @@ kleine Textlinks in Tabellen (aktuell 32 px).
   Aufgaben ohne Frist zählen am Erstellungstag in Berliner Zeit. Ohne gewichtete Daten gibt es keinen
   Notenvorschlag. Die Freigabe fixiert den Stand für die Familie. Änderungen erfordern die Rücknahme der
   Freigabe. Die Vertretung kann Entwürfe bearbeiten. Die Druckansicht kennzeichnet Entwürfe.
+- ✅ **Nachrichten und Vertretung** (26.12.2026). Der Chat zeigt Kind und Klasse, die Suche läuft
+  im geöffneten Verlauf. Bei einer Nachricht oder einem Anhang wechselt das Mikrofon zum Sendepfeil.
+  Nur Mitarbeitende sehen Lesebestätigungen der Gegenseite. Die Vorschau bestätigt keine Lektüre.
+  Das Versenden eines Rundbriefs markiert offene Elternfragen nicht mehr als gelesen.
+  Die Glocke blendet ausgeblendete Chattexte aus. Die Zielgruppe einer Klassenankündigung und die
+  zugehörige Leseliste berücksichtigen den aktuellen Klassenzugang, auch bei Vertretungen.
+  Automatische Rollentests in `server/test/schulalltag.test.js`, Browserabläufe in `e2e/qa.mjs`.
 - ✅ **Gemeinsamer Unterricht** (26.12.2026). Ein Schultag ersetzt die regulären Stunden auf der Startseite,
   im Kalender und im Kalenderabo. Der gemeinsame QR-Code trägt jedes Kind in seine aktive Stammklasse ein.
   Beim Beenden erlöschen die Fernöffnung und der Sitzungscode. Späte Ankünfte per festem Türcode bleiben möglich.
@@ -144,7 +151,7 @@ Alles, was der Betreiber umgesetzt haben möchte, an einer Stelle. Details stehe
 | ⏸ | **KI-Assistent** – vom Betreiber am 21.11.2026 **zurückgestellt**, bis er ihn wieder aufruft. Plan bleibt in `docs/KI-ASSISTENT.md`. Ohne KI gebaut und weiter in Betrieb: Vorschlag „Anwesenheit vervollständigen“ (Startseite Lehrkraft) und Genehmigungen für kritische Aktionen | Betreiber |
 | ◐ | E-Mail-Versand (Passwort vergessen, Benachrichtigungen per E-Mail, echte E-Mail-Adressen der Schüler). **Gebaut 11.12.2026:** Anbindung an Brevo (kostenlos, 300/Tag) oder Resend; tägliche Zusammenfassung ab 17 Uhr (nur Anzahlen, keine Namen/Inhalte), Schalter im Konto, Abmeldelink und List-Unsubscribe in jeder Mail, Platzhalter-Adressen (dbz.de, dbz-intern.de) ausgenommen. **Wunsch 22.11.2026:** Benachrichtigungs-E-Mails von Anfang an abbestellbar (Schalter im Konto + Abmeldelink in jeder Mail); „Passwort vergessen“ bleibt immer zustellbar | Betreiber: kostenlosen Versanddienst einrichten, `EMAIL_API_URL`/`EMAIL_API_KEY` bei Render |
 | ✅ | Chat ist geschlossener Schul-Chat: kein Blockieren, Schüler/Eltern löschen keine Nachrichten; Lehrkräfte/Leitung behalten „für mich ausblenden“ und „zurückrufen“ (Entscheidung 22.11.2026, steht in Datenschutz und Einwilligung) | – |
-| ⬜ | Layout der Nachrichten und Benachrichtigungen überarbeiten | Wünsche im Detail |
+| ◐ | Chat und Benachrichtigungen überarbeiten | Der Chat ist überarbeitet. Das Layout der separaten Glockenansicht bleibt offen. |
 | ⬜ | Impressum: E-Mail, Vereinsregister-Nummer, ggf. weitere Vorstände eintragen; Texte rechtlich prüfen lassen | Betreiber (Einstellungen → Impressum & Datenschutz) |
 | ⬜ | Regionen von Render/Supabase bestätigen, Auftragsverarbeitungsverträge abschließen | Betreiber |
 | ◐ | Verspätungen einzeln in der laufenden Stunde und im Tagesnachtrag korrigieren. Der Sammelnachtrag übernimmt weiterhin keine Verspätungen. | Sammelnachtrag offen |
