@@ -100,6 +100,72 @@ try {
   }
   assert.ok(base, 'Demo konnte nicht starten');
   browser = await chromium.launch({ executablePath: process.env.PLAYWRIGHT_CHROMIUM || '/usr/bin/chromium' });
+  await run('PDF aus Fach öffnen und mit beiden Zurück-Funktionen zurückkehren', async () => {
+    const teacher = await pageFor('lehrer',390);
+    const pupil = await pageFor('schueler',390);
+    const parent = await pageFor('eltern',390);
+    try {
+      const {default:pdf}=await import('../client/node_modules/pdf-lib/cjs/index.js');
+      const doc=await pdf.PDFDocument.create();
+      for(let i=1;i<=2;i++) doc.addPage().drawText('Arbeitsblatt Seite '+i,{x:40,y:700});
+      await go(teacher,'materialien');
+      await click(teacher,'Neuer Block');
+      await teacher.getByPlaceholder(/Biografie/).fill('Arbeitsblatt DBZ');
+      await teacher.getByPlaceholder(/Vorschlag antippen/).fill('Testfach');
+      await teacher.locator('main input[type=file]').first().setInputFiles({name:'Blatt.pdf',mimeType:'application/pdf',buffer:Buffer.from(await doc.save())});
+      await save(teacher,'/materials',()=>click(teacher,'Teilen'));
+      for(const reader of [pupil,parent]){
+        await go(reader,'materialien');
+        await click(reader,/Testfach/);
+        for(const back of ['App','Browser']){
+          await click(reader,/Blatt.pdf/);
+          await reader.locator('canvas').first().waitFor({timeout:15000});
+          if(back==='Browser') await reader.goBack();
+          else await reader.getByText('Zurück',{exact:true}).last().click();
+          await reader.locator('canvas').first().waitFor({state:'hidden'});
+          await see(reader,/Arbeitsblatt DBZ/);
+        }
+        await click(reader,'Alle Fächer');
+        await click(reader,/Testfach/);
+        await see(reader,/Arbeitsblatt DBZ/);
+      }
+    } finally { await Promise.all([teacher,pupil,parent].map(p=>p.context().close())); }
+  });
+  await run('Spielpunkte im Schüler- und Elternkonto',async()=>{
+    const teacher=await pageFor('lehrer',390);
+    const pupil=await pageFor('schueler',390);
+    const parent=await pageFor('eltern',390);
+    try{
+      await go(teacher,'aktivitaeten');
+      await teacher.locator('#akt-schueler').selectOption('user_yusuf');
+      await teacher.locator('#akt-titel').fill('Testspiel Punkte');
+      await teacher.locator('#akt-kategorie').selectOption('spiel');
+      await teacher.locator('#akt-punkte').fill('8');
+      await teacher.locator('#akt-max').fill('10');
+      await save(teacher,'/activities',()=>click(teacher,'Hinzufügen'));
+      for(const p of [pupil,parent]){
+        await go(p,'aktivitaeten');
+        await see(p,'Testspiel Punkte');
+        await see(p,/8\/10/);
+      }
+    }finally{await Promise.all([teacher,pupil,parent].map(p=>p.context().close()));}
+  });
+  await run('Anmelden, abmelden und Browser zurück',async()=>{
+    const p=await pageFor(null,375);
+    try{
+      await go(p,'login');
+      await p.getByPlaceholder('name@dbz.de').fill('schueler@dbz.de');
+      await p.locator('input[type=password]').first().fill('demo1234');
+      await click(p,'Anmelden');
+      await p.waitForURL(/dashboard/);
+      await go(p,'mehr');
+      await p.getByText('Abmelden',{exact:true}).last().click();
+      await p.waitForURL(/login/);
+      await p.goBack();
+      await p.getByPlaceholder('name@dbz.de').waitFor();
+      assert.ok(p.url().includes('login'));
+    } finally {await p.context().close();}
+  });
   const a = await pageFor('admin');
   const l = await pageFor('leitung');
   const t = await pageFor('lehrer');
