@@ -576,7 +576,7 @@ export default function AppLayout({ children, title, back, actions, mobileTitleA
         </main>
       </div>
 
-      <MobileTabBar tabs={tabs} badges={badges} pathname={pathname} />
+      <MobileTabBar scrollRef={scrollRef} tabs={tabs} badges={badges} pathname={pathname} />
 
       <AccountSwitcher open={accountOpen} onClose={() => setAccountOpen(false)} currentUser={user} onLogout={handleLogout} collapsed={collapsed} fromHeader={!pinned} />
     </div>
@@ -587,7 +587,7 @@ export default function AppLayout({ children, title, back, actions, mobileTitleA
 // Untere Leiste – nur auf dem Handy. Fest am unteren Rand (wie WhatsApp),
 // mattes Glas, Inhalt scrollt darunter durch; eine Linse gleitet weich zum
 // aktiven Bereich (Liquid Touch). Symbole geben beim Drücken sofort nach.
-function MobileTabBar({ tabs, badges, pathname }) {
+function MobileTabBar({ scrollRef, tabs, badges, pathname }) {
   // Platz, den die Leiste unten belegt (inkl. Abstand zum Rand), als CSS-Variable
   // -- darauf sitzen z. B. die Seitenleiste im Qur'an, die Auswahlleiste und der
   // Aufnahme-Balken. Ab iPad ist die Leiste ausgeblendet (0).
@@ -598,13 +598,14 @@ function MobileTabBar({ tabs, badges, pathname }) {
   const innerRef = useRef(null);
   const lensRef = useRef(null);
   const navigate = useNavigate();
+  const location = useLocation();
   useEffect(() => {
     const el = navRef.current;
     if (!el) return undefined;
     const root = document.documentElement;
     const set = () => {
       const r = el.getBoundingClientRect();
-      root.style.setProperty('--dbz-tabbar-h', `${r.height ? Math.ceil(window.innerHeight - r.top) : 0}px`);
+      root.style.setProperty('--dbz-tabbar-h', `${r.height ? Math.ceil(r.height + (parseFloat(getComputedStyle(el).bottom) || 0)) : 0}px`);
     };
     set();
     const ro = new ResizeObserver(set);
@@ -872,7 +873,14 @@ function MobileTabBar({ tabs, badges, pathname }) {
               key={to}
               to={to}
               draggable={false}
-              onClick={(e) => { if (!simple && st.current.suppress) { e.preventDefault(); st.current.suppress = false; } }}
+              onClick={(e) => {
+                if (!simple && st.current.suppress) { e.preventDefault(); st.current.suppress = false; return; }
+                if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+                if (pathname === to && !location.search && !location.hash) {
+                  e.preventDefault();
+                  if (scrollRef.current) scrollRef.current.scrollTop = 0;
+                }
+              }}
               aria-current={i === activeIndex ? 'page' : undefined}
               className={[
                 'dbz-tab relative z-[1] flex-1 min-w-0 flex flex-col items-center gap-[3px] pt-[6px] pb-[5px] rounded-[1.1rem] transition-colors duration-200',
