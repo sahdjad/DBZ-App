@@ -354,6 +354,9 @@ try {
     for (const p of [s, e]) { await go(p, 'aufgaben'); await see(p, /QA Aufgabe/); }
     const task = e.locator('main button[aria-expanded]').filter({ hasText: 'QA Aufgabe' }).first();
     await task.click();
+    // Die Detailansicht hängt vom abgeschlossenen Routenwechsel ab.
+    const expanded = e.locator('main button[aria-expanded="true"]').filter({ hasText: 'QA Aufgabe' }).first();
+    await expanded.waitFor({state:'visible'});
     assert.equal(await task.getAttribute('aria-expanded'), 'true');
     await e.getByRole('link', { name: 'Profil', exact: true }).click();
     await e.waitForURL(/profil\/user_yusuf/);
