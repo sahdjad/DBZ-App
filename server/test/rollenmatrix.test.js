@@ -1,4 +1,3 @@
-// Isolierte Rollenkombinationen. Keine Produktivdaten.
 // Keine Produktivdaten, alle Konten und Dateien leben nur im Testverzeichnis.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
@@ -135,5 +134,48 @@ test('Korrektur und Prüfungsfreigabe je Rolle und Klassenzuordnung', async () =
     await ok(pupil,url+'/submit',{answers:[{questionId:'q0',text:'Antwort'}]});
     const grade=await send(who,'/attempts/'+attempt.id+'/grade',{awarded:{q0:1},release:true,revision:0});
     assert.equal(grade.status,staff.has(role)&&(prefix==='a'||!school.has(role))?200:403,who+' Freigabe');
+  }
+});
+
+async function newReport(name) {
+  const {period}=await ok('aleitung','/report-periods',{name});
+  const {report}=await ok('aklassenlehrer','/reports',{studentId:'aschueler',periodId:period.id});
+  return '/reports/'+report.id;
+}
+
+test('Zeugnisfreigabe in beiden Klassen für jede Rolle', async () => {
+  for(const prefix of ['a','b']) for(const role of roles) {
+    const who=prefix+role;
+    const url=await newReport('Zeugnis '+who);
+    const result=await send(who,url,{status:'released'},'PATCH');
+    const allowed=['leitung','super_admin'].includes(role)||who==='aklassenlehrer';
+    assert.equal(result.status,allowed?200:403,who);
+    assert.equal((await ok('aklassenlehrer',url)).report.status==='released',allowed);
+  }
+});
+
+test('Interessenkonflikte nach regulärer Vergabe einer zusätzlichen Lehrerrolle erheben', async t => {
+  const teacher='aklassenlehrer', pupil='aschueler';
+  for(const person of ['aeltern',pupil]) {
+    const {account}=await ok('asuper_admin','/admin/users/'+person+'/roles',{role:'klassenlehrer',classIds:['a']});
+    const {assignment}=await ok(teacher,'/assignments',{classId:'a',title:'Lesen',type:'text'});
+    const {submission}=await ok(pupil,'/assignments/'+assignment.id+'/submit',{text:'Antwort'});
+    const {exam}=await ok(teacher,'/exams',{classId:'a',title:'Test',questions:[{type:'text',prompt:'Frage',points:2}]});
+    const url='/exams/'+exam.id;
+    await ok(teacher,url+'/publish',{});
+    const {attempt}=await ok(pupil,url+'/attempt',{});
+    await ok(pupil,url+'/submit',{answers:[{questionId:'q0',text:'Antwort'}]});
+    const reportUrl=await newReport('Rollenwechsel '+person);
+    const original=cookies.get(person);
+    try {
+      const switched=await ok(person,'/me/switch/'+account.id,{});
+      assert.equal(switched.user.id,account.id);
+      const review=await send(person,'/submissions/'+submission.id+'/review',{outcome:'passed',revision:submission.revision??0});
+      const grade=await send(person,'/attempts/'+attempt.id+'/grade',{awarded:{q0:1},release:true,revision:0});
+      const release=await send(person,reportUrl,{status:'released'},'PATCH');
+      t.diagnostic('Interessenkonflikt '+person+' Hausaufgabe '+review.status+' Prüfung '+grade.status+' Zeugnis '+release.status);
+      for(const response of [review,grade,release]) assert.ok([200,403,409].includes(response.status));
+      if(release.status===200) assert.equal((await ok(teacher,reportUrl)).report.status,'released');
+    } finally { cookies.set(person,original); }
   }
 });
