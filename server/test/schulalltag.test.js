@@ -84,6 +84,20 @@ const submit = async (who, a) => (await ok(who, '/assignments/' + a.id + '/submi
 
 test('Fünf Klassen mit gleichem Titel, 100 Abgaben und 40 Familien bleiben getrennt', async () => {
   const tasks = await Promise.all(range(5).map(i => task(i)));
+  // Je ein Kind bei fünf verschiedenen Lehrkräften, alle Aufgaben heißen „Lesen“.
+  const family = db.all('users').find(u => u.id === 'e4');
+  const original = family.childIds;
+  try {
+    family.childIds = range(5).map(i => 's' + (i * 20 + 4));
+    const { children } = await ok('e4', '/dashboard');
+    const { assignments } = await ok('e4', '/assignments');
+    assert.equal(children.length, 5);
+    assert.equal(assignments.length, 5);
+    for (const [i, id] of family.childIds.entries()) {
+      assert.equal(children.find(c => c.id === id).openCount, 1);
+      assert.equal(assignments.find(a => a.childId === id).id, tasks[i].id);
+    }
+  } finally { family.childIds = original; }
   for (let i = 0; i < 100; i += 20) {
     await Promise.all(range(20).map(async j => {
       const who = 's' + (i + j);

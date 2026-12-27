@@ -40,7 +40,7 @@ function client() {
     const setCookie = res.headers.get('set-cookie');
     if (setCookie) cookie = setCookie.split(';')[0];
     const data = res.headers.get('content-type')?.includes('json') ? await res.json() : null;
-    return { status: res.status, data };
+    return { status: res.status, data, csv: res.headers.get('content-type')?.includes('text/csv') ? await res.text() : null };
   };
 }
 async function loginAs(email) {
@@ -1083,6 +1083,12 @@ test('Schuljahr wählbar: Anwesenheit und Leistungsstand für ein früheres Schu
   const now = (await teacher('GET', '/classes/class_3/attendance-overview')).data.rows.find((r) => r.id === 'user_amina');
   const before = (await teacher('GET', `/classes/class_3/attendance-overview?schoolYear=${prev}`)).data;
   const row = before.rows.find((r) => r.id === 'user_amina');
+  const url = '/export/attendance.csv?classId=class_3&schoolYear=';
+  assert.equal((await teacher('GET', url + '1990')).status, 400);
+  const { csv } = await teacher('GET', url + prev);
+  const entries = csv.trim().split(/\r?\n/).slice(1);
+  assert.equal(entries.length, before.rows.length);
+  assert.ok(entries.some(line => line.replaceAll('"', '').startsWith([row.name, row.sessions, row.present, row.late, row.excused, 1, ''].join(';'))));
   assert.ok(row, 'im Vorjahr dabei');
   assert.equal(row.unexcused, 1);
   assert.equal(now.sessions >= 0, true);

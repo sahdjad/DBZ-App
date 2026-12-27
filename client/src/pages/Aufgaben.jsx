@@ -1,3 +1,4 @@
+import { useSchoolData } from '../lib/useSchoolData.js';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import FamilyChildren, { familyTasks } from '../components/FamilyChildren.jsx';
@@ -472,9 +473,7 @@ function EditProposal({ p, klass, onDecide }) {
 
 function ManagerView() {
   const { user } = useAuth();
-  const [error, setError] = useState(null);
   const toast = useToast();
-  const [list, setList] = useState(() => peek('/assignments')?.assignments ?? null);
   const [archived, setArchived] = useState(false);
   const [confirm, setConfirm] = useState(null); // { ids, title?, onlyDelete? }
   const selection = useSelection();
@@ -497,11 +496,12 @@ function ManagerView() {
   // eine Hausaufgabe automatisch im Archiv – nur in der Ansicht: Korrektur,
   // Abgaben und Statistik behalten sie. Von Hand Ausgeblendetes steht im
   // Archiv getrennt darunter.
-  const [hidden, setHidden] = useState([]);
-  const load = () => Promise.all([
-    api.get('/assignments'),
-    archived ? api.get('/assignments?archived=1') : Promise.resolve({ assignments: [] }),
-  ]).then(([d, h]) => { setError(null); setList(d.assignments); setHidden(h.assignments); }).catch(setError);
+  const current = useSchoolData('/assignments', true);
+  const archive = useSchoolData(archived ? '/assignments?archived=1' : null);
+  const load = () => { current.reload(); archive.reload(); };
+  const error = current.error || archive.error;
+  const list = current.data?.assignments;
+  const hidden = archive.data?.assignments || [];
   const now = Date.now();
   const isPast = (a) => Boolean(a.dueAt) && new Date(a.dueAt).getTime() < now;
   const visible = useMemo(() => (list ? list.filter((a) => (archived ? isPast(a) : !isPast(a))) : []), [list, archived]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -509,8 +509,12 @@ function ManagerView() {
   const [openWeeks, setOpenWeeks] = useState(() => new Set());
   const toggleWeek = (k) => setOpenWeeks((prev) => { const n = new Set(prev); n.has(k) ? n.delete(k) : n.add(k); return n; });
   const allIds = [...visible, ...hidden].map((a) => a.id);
-  // Aktuelle Liste: zuletzt geladener Stand sofort; Archiv immer frisch laden.
-  useEffect(() => { setList(archived ? null : (peek('/assignments')?.assignments ?? null)); selection.clear(); load(); /* eslint-disable-next-line */ }, [archived]);
+  const changeTab = next => {
+    if (next === archived) return;
+    selection.clear();
+    setArchived(next);
+    current.reload();
+  };
   useEffect(() => {
     api.get('/classes').then((d) => {
       setClasses(d.classes);
@@ -562,11 +566,11 @@ function ManagerView() {
   ));
 
   if (error) return <LoadError error={error} retry={load} />;
-  if (!list) return <Spinner />;
+  if (!list || (archived && !archive.data)) return <Spinner />;
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <Segmented options={[[false, 'Aktuell'], [true, 'Archiv']]} value={archived} onChange={setArchived} />
+        <Segmented options={[[false, 'Aktuell'], [true, 'Archiv']]} value={archived} onChange={changeTab} />
         <div className="flex flex-wrap gap-2">
           {allIds.length > 0 && !selection.active && (
             <Button variant="outline" onClick={() => selection.start()}><ListChecks size={18} /> Auswählen</Button>

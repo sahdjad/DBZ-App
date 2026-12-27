@@ -463,7 +463,28 @@ try {
   });
 
   // Erst nach allen echten Wiederholungen darf der Fehlerzustand erscheinen.
+  await run('Monatswechsel übernimmt Datum und Klasse bleibt bei 320 Pixeln scrollbar', async () => {
+    const p = await pageFor('lehrer', 320);
+    try {
+      await go(p, 'kalender');
+      const selected = p.locator('button[aria-pressed=true][aria-label*="Termine"]');
+      await selected.waitFor();
+      const before = await selected.getAttribute('aria-label');
+      await p.locator('main button[aria-label="Weiter"]').first().click();
+      await p.waitForFunction(old => document.querySelector('button[aria-pressed=true][aria-label*="Termine"]')?.ariaLabel !== old, before);
+      assert.match(await selected.getAttribute('aria-label'), /^1\./);
+      await go(p, 'klassenliste');
+      const grid = p.getByRole('region', {name: /Klassenliste, seitlich/});
+      await grid.locator('tbody tr').first().waitFor();
+      assert.ok(await grid.evaluate(el => el.scrollWidth > el.clientWidth));
+      assert.ok(await p.locator('main').evaluate(el => el.scrollWidth <= el.clientWidth + 1));
+    } finally { await p.context().close(); }
+  });
   const retries = [
+    ['schueler', 'anwesenheit', 'me/attendance', /Sitzungen/],
+    ['lehrer', 'klassenliste', 'classes/*/roster', /Yusuf/],
+    ['lehrer', 'anwesenheit', 'classes/*/attendance-overview', /Yusuf/],
+    ['schueler', 'kalender', 'calendar?*', null],
     ['schueler', 'aufgaben', 'assignments', /QA Aufgabe/],
     ['lehrer', 'unterricht', 'sessions/today', /Check-in-Code/],
     ['lehrer', 'unterricht', 'sessions/*/attendance', /Check-in-Code/],
@@ -491,7 +512,8 @@ try {
       if (path === 'assignments') await screenshot(p, 'Ladefehler');
       failing = false;
       await click(p, 'Erneut laden');
-      await see(p, restored, 12000);
+      if (path === 'calendar?*') await p.locator('main [aria-busy=false] button[aria-pressed=true][aria-label*=Termine]').waitFor({ timeout: 12000 });
+      else await see(p, restored, 12000);
       assert.equal(await p.getByRole('button', { name: 'Erneut laden' }).count(), 0);
       if (path === 'assignments') await screenshot(p, 'Wieder-verbunden');
     } finally { await p.context().close(); }
@@ -660,7 +682,9 @@ try {
       await screenshot(p, 'Familienwoche');
       const filter = p.getByRole('group', {name:'Kind anzeigen'});
       await filter.getByRole('button', {name:'Amina'}).click();
-      assert.equal(await p.getByRole('heading', {name:'Yusuf',exact:true}).count(), 0);
+      await p.waitForURL(/kind=user_amina/);
+      await p.getByRole('heading', {name:'Yusuf',exact:true}).waitFor({state:'detached'});
+      assert.equal(await p.getByRole('link', {name:/Aufgaben von Amina,/}).getAttribute('href'), '#/aufgaben?kind=user_amina&filter=offen');
       await p.getByRole('heading', {name:'Amina',exact:true}).waitFor();
       await p.getByRole('link',{name:'Abwesenheit für Amina'}).click();
       await p.locator('main form select option[value="user_amina"]').waitFor({state:'attached'});

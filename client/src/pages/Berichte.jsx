@@ -395,7 +395,7 @@ function ClassOverview({ rows, onOpen, busy }) {
 
   return (
     <Card className="p-4 sm:p-5">
-      <CardHeader title="Klassenübersicht" subtitle={`Ø der Klasse: ${avgLabel(classAvg)}`} icon={Table2} />
+      <CardHeader title="Klassenübersicht" subtitle={`Ø der Klasse: ${avgLabel(classAvg)} · ${rows.filter(r => r.status === 'released').length} von ${rows.length} freigegeben`} icon={Table2} />
       <div className="overflow-x-auto">
         <table className="w-full text-sm">
           <thead>
@@ -411,7 +411,7 @@ function ClassOverview({ rows, onOpen, busy }) {
           <tbody className="divide-y divide-line">
             {rows.map((r) => (
               <tr key={r.studentId}>
-                <td className="py-2 text-ivory">{r.studentName}</td>
+                <td className="py-2 pr-3 sticky left-0 bg-card text-ivory">{r.studentName}</td>
                 <td className="py-2 text-sage-muted">{r.className}</td>
                 <td className="py-2 text-center font-mono text-mint-light" title="Automatischer Notenvorschlag">{gradeLabel(r.suggestedGrade)}</td>
                 <td className="py-2 text-center font-mono text-ivory">{avgLabel(r.effectiveAverage)}</td>

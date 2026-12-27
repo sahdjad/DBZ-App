@@ -1,9 +1,11 @@
+import { useSchoolData } from '../lib/useSchoolData.js';
+import LoadError from '../components/LoadError.jsx';
 import AttendanceNote from '../components/AttendanceNote.jsx';
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { CalendarCheck, Download, Users2 } from 'lucide-react';
 import AppLayout from '../components/AppLayout.jsx';
-import { api, peek } from '../lib/api.js';
+import { api } from '../lib/api.js';
 import { Card, CardHeader, Button, Ring, StatusBadge, Spinner, useToast } from '../components/ui.jsx';
 import { useAuth } from '../lib/AuthContext.jsx';
 import { currentSchoolYear, schoolYearLabel, pastSchoolYears } from '../lib/schoolYear.js';
@@ -34,12 +36,9 @@ export default function Anwesenheit() {
 // wer krank gemeldet und vom Lehrer bestätigt ist – auf einen Blick, ohne dass
 // er selbst etwas ändern kann (nur lesend, entlastet die Lehrkraft).
 function TodayStatus({ classId }) {
-  const [data, setData] = useState(null);
-  useEffect(() => {
-    if (!classId) return;
-    api.get(`/classes/${classId}/today-status`).then(setData).catch(() => setData({ rows: [] }));
-  }, [classId]);
-
+  const {data, error, reload} = useSchoolData(classId ? `/classes/${classId}/today-status` : null);
+  if (!classId) return null;
+  if (error) return <LoadError error={error} retry={reload} />;
   if (!data) return <Spinner />;
   const green = ['present'];
   return (
@@ -70,14 +69,15 @@ function rate(a) {
 }
 
 function SelfView() {
-  const [stats, setStats] = useState(() => peek('/me/attendance')?.stats ?? null);
-  useEffect(() => { api.get('/me/attendance').then((d) => setStats(d.stats)); }, []);
+  const {data, error, reload} = useSchoolData('/me/attendance', true);
+  if (error) return <LoadError error={error} retry={reload} />;
+  const stats = data?.stats;
   if (!stats) return <Spinner />;
   return (
     <div className="space-y-4">
       <Card className="p-6">
         <div className="flex items-center gap-6 flex-wrap">
-          <Ring value={rate(stats)} size={110} stroke={9} label={`${rate(stats)}%`} sublabel="Anwesend" />
+          <Ring value={rate(stats)} size={110} stroke={9} label={stats.sessions ? `${rate(stats)}%` : '–'} sublabel="Anwesend" />
           <div className="grid grid-cols-2 gap-x-8 gap-y-2 text-sm">
             <Row label="Sitzungen" value={stats.sessions} />
             <Row label="Anwesend" value={stats.present} />
@@ -147,22 +147,16 @@ function Row({ label, value }) {
 
 function ManagerView() {
   const toast = useToast();
-  const [classes, setClasses] = useState([]);
-  const [classId, setClassId] = useState('');
-  const [rows, setRows] = useState(null);
-
-  useEffect(() => {
-    api.get('/classes').then((d) => {
-      setClasses(d.classes);
-      setClassId(d.classes[0]?.id || '');
-    });
-  }, []);
-  const [year, setYear] = useState(''); // '' = laufendes Schuljahr, sonst z. B. „2025“
-  useEffect(() => {
-    if (!classId) return;
-    setRows(null);
-    api.get(`/classes/${classId}/attendance-overview${year ? `?schoolYear=${year}` : ''}`).then((d) => setRows(d.rows)).catch(() => setRows([]));
-  }, [classId, year]);
+  const groups = useSchoolData('/classes');
+  const classes = groups.data?.classes || [];
+  const [chosen, setClassId] = useState('');
+  const classId = chosen || classes[0]?.id;
+  const [year, setYear] = useState('');
+  const overview = useSchoolData(classId ? `/classes/${classId}/attendance-overview${year ? `?schoolYear=${year}` : ''}` : null);
+  const rows = overview.data?.rows;
+  if (groups.error) return <LoadError error={groups.error} retry={groups.reload} />;
+  if (!groups.data) return <Spinner />;
+  if (!classes.length) return <Card className="p-4">Keine Klasse zugewiesen.</Card>;
 
   return (
     <div>
@@ -178,15 +172,23 @@ function ManagerView() {
         </select>
         {classId && (
           <Button variant="outline" size="sm"
-            onClick={() => api.download(`/export/attendance.csv?classId=${classId}`, `anwesenheit_${classId}.csv`).catch((e) => toast.push(e.message, 'error'))}>
+            onClick={() => api.download(`/export/attendance.csv?classId=${classId}&schoolYear=${year}`, `anwesenheit_${classId}_${year || currentSchoolYear()}.csv`).catch((e) => toast.push(e.message, 'error'))}>
             <Download size={16} /> CSV exportieren
           </Button>
         )}
       </div>
       <Card className="p-0 overflow-hidden">
-        <CardHeader title="Klassenübersicht" subtitle="Anwesenheit pro Schüler" icon={CalendarCheck} />
-        {!rows ? <Spinner /> : (
-          <div className="overflow-x-auto">
+        <CardHeader title="Klassenübersicht" subtitle={classes.find(c => c.id === classId)?.name} icon={CalendarCheck} />
+        {overview.error ? <LoadError error={overview.error} retry={overview.reload} /> : !rows ? <Spinner /> : !rows.length ? <p className="p-4">Keine Schüler in diesem Schuljahr.</p> : (
+          <>
+          <ul className="sm:hidden divide-y divide-line">
+            {rows.map(r => <li key={r.id}><Link to={`/profil/${r.id}`} className="block p-4">
+              <div className="flex justify-between gap-2 font-semibold"><span className="break-words min-w-0">{r.name}</span><span>{r.sessions ? rate(r) + '%' : '–'}</span></div>
+              <p className="text-footnote text-sage-muted">{r.present} anwesend · {r.late} verspätet ({r.totalMinutesLate || 0} Min.)</p>
+              <p className="text-footnote">{r.excused} entschuldigt · <span className={r.unexcused ? 'text-status-absent' : ''}>{r.unexcused} unentschuldigt</span></p>
+            </Link></li>)}
+          </ul>
+          <div className="hidden sm:block overflow-x-auto">
             <table className="w-full text-sm">
               <thead>
                 <tr className="text-left text-sage-muted border-b border-line">
@@ -203,18 +205,18 @@ function ManagerView() {
                 {rows.map((r) => (
                   <tr key={r.id} className="border-b border-line">
                     <td className="p-3"><Link to={`/profil/${r.id}`} className="inline-flex items-center min-h-11 min-w-11 -my-2.5 text-ivory hover:text-mint-light hover:underline">{r.name}</Link></td>
-                    <td className="p-3 font-mono">{rate(r)}%</td>
+                    <td className="p-3 font-mono">{r.sessions ? rate(r) + '%' : '–'}</td>
                     <td className="p-3">{r.present}</td>
                     <td className="p-3">{r.late}</td>
                     <td className="p-3 font-mono">{r.totalMinutesLate || 0} Min</td>
                     <td className="p-3">{r.excused}</td>
-                    <td className="p-3">{r.unexcused > 0 ? <StatusBadge status="unexcused" /> : r.unexcused}</td>
+                    <td className="p-3"><span className={r.unexcused ? 'text-status-absent' : ''}>{r.unexcused}</span></td>
                   </tr>
                 ))}
-                {rows.length === 0 && <tr><td colSpan={7} className="p-4 text-sage-muted">Keine Schüler in dieser Klasse.</td></tr>}
               </tbody>
             </table>
           </div>
+          </>
         )}
       </Card>
     </div>
