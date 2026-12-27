@@ -1,3 +1,4 @@
+import { schoolTime, inboxDays } from '../lib/inbox.js';
 import { useEffect, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import FamilyChildren, { familyTasks } from '../components/FamilyChildren.jsx';
@@ -41,10 +42,19 @@ export default function Dashboard() {
   const [attempt, setAttempt] = useState(0);
   useEffect(() => {
     let active = true;
-    api.get('/dashboard').then(result => { if (active) setData(result); })
+    api.get('/dashboard').then(result => { if (active) { setData(result); setError(null); } })
       .catch(e => { if (active) setError(e.message); });
     return () => { active = false; };
   }, [attempt]);
+  useEffect(() => {
+    const refresh = () => { if (!document.hidden) setAttempt(i=>i+1); };
+    window.addEventListener('dbz:notifications', refresh);
+    document.addEventListener('visibilitychange', refresh);
+    return () => {
+      window.removeEventListener('dbz:notifications', refresh);
+      document.removeEventListener('visibilitychange', refresh);
+    };
+  }, []);
   const retry = () => { setError(null); setAttempt(n => n + 1); };
   const problem = error && <Card className="p-4 mb-4" role="alert">
     <p className="text-status-absent">{error}</p>
@@ -71,6 +81,16 @@ export default function Dashboard() {
       {data.storageWarning && <p role="alert" className="mb-4 p-4 bg-card rounded-xl border border-status-absent text-ivory">Der letzte Speicherversuch ist fehlgeschlagen. Der Server versucht es erneut. Änderungen sind möglicherweise noch nicht dauerhaft gespeichert.</p>}
       <DayHero name={data.user.name} subtitle={subtitle} />
       <QuickActions role={role} childId={picked?.id} />
+      {(data.unreadMessages > 0 || data.unread > 0) && (
+        <nav aria-label="Posteingang" className="flex flex-wrap mt-3 gap-x-5 border-b border-line">
+          {data.unreadMessages > 0 && <Link to="/nachrichten" className="flex gap-2 min-h-11 items-center text-footnote text-ivory">
+            <MessagesSquare size={18} className="text-mint-light dark:text-mint"/>Ungelesene Nachrichten <strong>{data.unreadMessages}</strong>
+          </Link>}
+          {data.unread > 0 && <Link to="/benachrichtigungen" className="flex gap-2 min-h-11 items-center text-footnote text-ivory">
+            <Bell size={18} className="text-mint-light dark:text-mint"/>Mitteilungen <strong>{data.unread}</strong>
+          </Link>}
+        </nav>
+      )}
       <div className="home-columns">
         <div className="min-w-0">
           {data.role === 'schueler' && <StudentHome d={data} />}
@@ -81,11 +101,6 @@ export default function Dashboard() {
         </div>
 
         <aside className="min-w-0">
-          {data.unreadMessages > 0 && (
-            <ListGroup className="mb-5">
-              <ListRow to="/nachrichten" icon={MessagesSquare} title="Ungelesene Nachrichten" badge={data.unreadMessages} />
-            </ListGroup>
-          )}
           <LinkedAccountsHome />
           <Upcoming items={data.upcoming} family={data.role === 'eltern'} />
           <Announcements items={data.announcements} />
@@ -519,7 +534,7 @@ function NotificationPeek({ items }) {
   return (
     <Section title="Benachrichtigungen" action={<Link to="/benachrichtigungen" className="text-subhead text-mint-light dark:text-mint font-medium">Alle</Link>}>
       <ListGroup>
-        {items.slice(0, 4).map((n) => (
+        {inboxDays(items).flatMap(d=>d.groups.map(group=>({n:group[0],label:d.label}))).slice(0,4).map(({n,label}) => (
           <button
             key={n.id}
             type="button"
@@ -527,7 +542,8 @@ function NotificationPeek({ items }) {
             className="w-full text-left px-4 py-3 flex items-start gap-3 active:bg-hover hover:bg-hover/60 transition-colors"
           >
             <span className={`mt-[0.45rem] h-2 w-2 rounded-full shrink-0 ${n.read ? 'bg-transparent' : 'bg-mint-light dark:bg-mint'}`} />
-            <span className="min-w-0">
+            <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">
+              <time className="block text-caption text-sage-muted tabular-nums mb-0.5">{label} · {schoolTime(n.createdAt)}</time>
               <span className={`block text-body text-ivory ${n.read ? '' : 'font-semibold'}`}>{n.title}</span>
               <span className="block text-subhead text-sage-muted line-clamp-2">{n.body}</span>
             </span>

@@ -19,6 +19,9 @@ const fmt = (iso) => new Date(iso).toLocaleString('de-DE', { dateStyle: 'short',
 const fmtShort = (iso) => {
   const d = new Date(iso);
   const now = new Date();
+  const yesterday = new Date(now);
+  yesterday.setDate(now.getDate() - 1);
+  if (d.toDateString() === yesterday.toDateString()) return 'Gestern';
   if (d.toDateString() === now.toDateString()) return d.toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' });
   return d.toLocaleDateString('de-DE', { day: '2-digit', month: '2-digit' });
 };
