@@ -68,29 +68,33 @@ function RequestRow({ r, decide, onCommentSent, defaultOpen, onShow }) {
         <div className="flex items-start gap-1 min-w-0 sm:flex-1">
           {/* Antippen öffnet den Antrag mit der kompletten Nachricht. */}
           <button type="button" onClick={() => onShow(r)} className="min-w-0 flex-1 text-left rounded-lg -m-1 p-1 hover:bg-hover" aria-label={`Antrag von ${r.studentName} ganz anzeigen`}>
-            <div className="text-ivory flex items-center gap-x-2 gap-y-1 flex-wrap">
-              <span className="font-medium" data-noi18n>{r.studentName}</span>
-              <span className="text-sage-muted">· {TYPE_LABEL[r.requestType]}</span>
-              {r.studentAbsences > 0 && (
-                <span className={`text-caption px-2 py-0.5 rounded-full ${r.studentAbsences >= 2 ? 'bg-status-late/15 text-status-late' : 'bg-subtle text-sage-muted'}`}>
-                  schon {r.studentAbsences}× abwesend
-                </span>
-              )}
-            </div>
-            <div className="text-footnote text-sage-muted line-clamp-2 mt-0.5">Grund: {reasonLabel(r.reasonCategory)}{r.comment ? ` · ${r.comment}` : ''} · {r.sessionDate ? fmt(r.sessionDate) : fmt(r.createdAt)}</div>
-            <div className="text-caption text-mint mt-1 inline-flex items-center gap-0.5">Ganze Nachricht ansehen <ChevronRight size={12} /></div>
+            <span className="flex gap-2 items-start">
+              <span className="shrink-0 w-12 py-1 bg-subtle text-center rounded-xl text-mint-light dark:text-mint">
+                <span className="block text-caption font-medium">{new Date(r.sessionDate || r.createdAt).toLocaleDateString('de-DE',{month:'short',timeZone:'Europe/Berlin'})}</span>
+                <span className="block text-title3 font-semibold">{new Date(r.sessionDate || r.createdAt).toLocaleDateString('de-DE',{day:'2-digit',timeZone:'Europe/Berlin'})}</span>
+              </span>
+              <span className="flex-1 min-w-0 [overflow-wrap:anywhere]">
+                <strong className="block text-ivory" data-noi18n>{r.studentName}</strong>
+                <span className="block text-footnote text-sage">{r.className} · {TYPE_LABEL[r.requestType]}</span>
+                <span className="block text-caption text-sage-muted">Gesendet {fmtTime(r.createdAt)}</span>
+              </span>
+            </span>
+            <span className="block mt-2 text-subhead font-medium text-ivory">{reasonLabel(r.reasonCategory)}</span>
+            {r.comment && <bdi className="line-clamp-2 text-sage text-footnote [overflow-wrap:anywhere]">{r.comment}</bdi>}
+            {r.studentAbsences > 0 && <span className="block text-caption text-sage-muted mt-1">schon {r.studentAbsences}× abwesend</span>}
+            <span className="text-caption text-mint-light dark:text-mint mt-1 inline-flex items-center gap-0.5">Ganze Nachricht ansehen <ChevronRight size={12} /></span>
           </button>
           <button type="button" onClick={() => setOpen((o) => !o)} aria-expanded={open}
             aria-label={commentCount > 0 ? `${commentCount} Rückfragen anzeigen` : 'Rückfrage schreiben'}
-            className="shrink-0 h-9 min-w-9 px-2 rounded-full text-sage-muted inline-flex items-center justify-center gap-1 text-xs hover:bg-hover hover:text-ivory">
+            className="shrink-0 h-11 min-w-11 px-2 rounded-full text-sage-muted inline-flex items-center justify-center gap-1 text-xs hover:bg-hover hover:text-ivory">
             <MessageCircle size={16} /> {commentCount > 0 ? commentCount : ''}
           </button>
         </div>
         {decide && (
-          <div className="grid grid-cols-3 gap-2 sm:flex sm:shrink-0">
-            <Button size="sm" className="w-full sm:w-auto" onClick={() => decide(r.id, 'approve')}>Genehmigen</Button>
-            <Button size="sm" className="w-full sm:w-auto" variant="outline" onClick={() => decide(r.id, 'needs_info')}>Rückfrage</Button>
-            <Button size="sm" className="w-full sm:w-auto" variant="danger" onClick={() => decide(r.id, 'reject')}>Ablehnen</Button>
+          <div className="flex flex-wrap gap-2 sm:max-w-[45%] sm:justify-end">
+            <Button size="sm" className="flex-auto !min-h-11 !px-2" onClick={() => decide(r.id, 'approve')}>Genehmigen</Button>
+            <Button size="sm" className="flex-auto !min-h-11 !px-2" variant="outline" onClick={() => decide(r.id, 'needs_info')}>Rückfrage</Button>
+            <Button size="sm" className="flex-auto !min-h-11 !px-2" variant="danger" onClick={() => decide(r.id, 'reject')}>Ablehnen</Button>
           </div>
         )}
       </div>
@@ -133,7 +137,7 @@ export default function Entschuldigungen() {
   return (
     <AppLayout title="Entschuldigungen">
       <Card className="p-4 sm:p-5 mb-4">
-        <CardHeader title="Offene Anträge" subtitle={`${pending.length} warten auf Entscheidung`} icon={ClipboardCheck} />
+        <CardHeader title="Offene Anträge" subtitle={pending.length === 1 ? '1 Antrag wartet auf Entscheidung' : `${pending.length} warten auf Entscheidung`} icon={ClipboardCheck} />
         <div className="divide-y divide-line px-1">
           {pending.length === 0 ? <p className="p-4 text-sage-muted text-sm">Keine offenen Anträge.</p> : pending.map((r) => (
             <RequestRow key={r.id} r={r} decide={decide} onCommentSent={load} onShow={(x) => setShownId(x.id)} />
@@ -157,9 +161,9 @@ export default function Entschuldigungen() {
           <CardHeader title="Bearbeitet" />
           <div className="grid gap-2 lg:grid-cols-2 items-start">
             {decided.map((r) => (
-              <button type="button" key={r.id} onClick={() => setShownId(r.id)} className="text-left flex items-center justify-between gap-3 rounded-lg border border-line bg-subtle/40 px-3 py-2.5 hover:bg-hover">
+              <button type="button" key={r.id} onClick={() => setShownId(r.id)} className="text-left flex items-center justify-between gap-3 border-b border-line py-3 hover:bg-hover">
                 <div className="text-sm">
-                  <span className="text-ivory">{r.studentName}</span>
+                  <span className="block font-semibold text-ivory">{r.studentName}</span><span className="text-caption text-sage">{r.className} · {fmt(r.sessionDate || r.createdAt)}</span>
                   <span className="text-sage-muted"> · {TYPE_LABEL[r.requestType]} · {reasonLabel(r.reasonCategory)}</span>
                 </div>
                 <StatusBadge status={r.status} />

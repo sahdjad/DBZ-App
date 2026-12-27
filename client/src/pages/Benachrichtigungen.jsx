@@ -1,6 +1,7 @@
+import { inboxDays, schoolTime } from '../lib/inbox.js';
 import { useEffect, useState, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Bell, CheckCheck, ChevronRight, ListChecks, Trash2 } from 'lucide-react';
+import { Search, MessageCircle, CalendarDays, BookOpen, Megaphone, Bell, CheckCheck, ListChecks, Trash2 } from 'lucide-react';
 import LoadError from '../components/LoadError.jsx';
 import AppLayout from '../components/AppLayout.jsx';
 import { api } from '../lib/api.js';
@@ -28,7 +29,9 @@ export default function Benachrichtigungen() {
   const [busy, setBusy] = useState(false);
   const revision = useRef(0);
   const unread = items?.filter(n => !n.read);
-  const visible = unreadOnly ? unread : items;
+  const [query, setQuery] = useState('');
+  const term = query.trim().toLocaleLowerCase();
+  const visible = (unreadOnly ? unread : items)?.filter(n => !term || [n.title,n.body].join(' ').toLocaleLowerCase().includes(term));
   const load = async () => {
     const current = ++revision.current;
     try {
@@ -40,8 +43,10 @@ export default function Benachrichtigungen() {
     load();
     const update = () => { if (!document.hidden) load(); };
     document.addEventListener('visibilitychange', update);
-    return () => { revision.current++; document.removeEventListener('visibilitychange', update); };
-  }, [unreadOnly]);
+    const timer = setInterval(update, 45000);
+    window.addEventListener('dbz:notifications', update);
+    return () => { clearInterval(timer); window.removeEventListener('dbz:notifications', update); revision.current++; document.removeEventListener('visibilitychange', update); };
+  }, [unreadOnly, user.id]);
 
   const markAllRead = async () => {
     setBusy(true);
@@ -71,6 +76,10 @@ export default function Benachrichtigungen() {
 
   return (
     <AppLayout title="Benachrichtigungen">
+      <div className="max-w-2xl mx-auto">
+      <label className="flex items-center px-3 gap-2 min-h-11 bg-subtle text-sage-muted rounded-xl mb-3 focus-within:ring-2 focus-within:ring-mint">
+        <Search size={18}/><input type="search" className="min-w-0 flex-1 bg-transparent text-ivory min-h-11" placeholder="Mitteilungen suchen" aria-label="Mitteilungen suchen" value={query} disabled={selection.active} onChange={e=>setQuery(e.target.value)}/>
+      </label>
       {error && <LoadError error={error} retry={load} />}
       {items && <div className="flex flex-wrap items-center gap-2 mb-4">
         <button className="min-h-11 rounded-full bg-card border border-line px-3 text-footnote aria-pressed:bg-mint aria-pressed:text-onaccent mr-auto"
@@ -78,21 +87,23 @@ export default function Benachrichtigungen() {
         {visible?.length > 0 && !selection.active && (
           <Button variant="outline" className="min-w-11 !min-h-11" title="Auswählen" size="sm" disabled={busy} onClick={() => selection.start()}><ListChecks size={18} /><span className="sr-only sm:not-sr-only">Auswählen</span></Button>
         )}
-        {!selection.active && <Button disabled={busy || !(counts?.unread ?? unread?.length)} variant="outline" size="sm" title="Alle als gelesen" className="min-w-11 !min-h-11" onClick={markAllRead}><CheckCheck size={18} /><span className="sr-only sm:not-sr-only">Alle als gelesen</span></Button>}
+        {!selection.active && <Button disabled={!!term || busy || !(counts?.unread ?? unread?.length)} variant="outline" size="sm" title="Alle als gelesen" className="min-w-11 !min-h-11" onClick={markAllRead}><CheckCheck size={18} /><span className="sr-only sm:not-sr-only">Alle als gelesen</span></Button>}
       </div>}
       {counts?.total > 200 && <p className="mb-3 text-caption text-sage-muted">Die neuesten 200 von {counts.total} Mitteilungen</p>}
       {!visible ? (error ? null : <Spinner />) : visible.length === 0 ? (
         <Card className="p-8 text-center text-sage-muted">
           <Bell size={32} className="mx-auto mb-3 opacity-50" />
-          <p role="status">{unreadOnly ? 'Keine ungelesenen Benachrichtigungen.' : 'Keine Benachrichtigungen.'}</p>
+          <p role="status">{term ? 'Keine Treffer.' : unreadOnly ? 'Keine ungelesenen Benachrichtigungen.' : 'Keine Benachrichtigungen.'}</p>
         </Card>
       ) : (
-        <div className="grid gap-2 lg:grid-cols-2 items-start">
-          {visible.map((n) => (
-            <NotificationRow key={n.id} n={n} selection={selection} onOpen={() => openNotification(n, navigate)} />
-          ))}
-        </div>
+        inboxDays(visible).map(day => <section key={day.key} className="mb-6">
+          <h2 className="text-subhead font-semibold text-sage mb-1">{day.label}</h2>
+          <div className="divide-y divide-line">
+            {day.groups.map(group => <NoteGroup key={group[0].type==='message' && group[0].groupId ? 'chat:'+group[0].groupId : group[0].id} group={group} selection={selection} navigate={navigate}/>)}
+          </div>
+        </section>)
       )}
+      </div>
       <SelectionBar
         selection={selection}
         allIds={(visible || []).map((n) => n.id)}
@@ -105,29 +116,37 @@ export default function Benachrichtigungen() {
   );
 }
 
+function NoteGroup({group, selection, navigate}) {
+  const [expanded,setExpanded] = useState(false);
+  const show = expanded || selection.active;
+  const first = group[0];
+  const rows = show ? group : [first];
+  return <div>
+    {rows.map(n => <NotificationRow key={n.id} n={n} selection={selection} onOpen={()=>openNotification(n,navigate)}/>)}
+    {group.length > 1 && !selection.active && <button className="ml-12 text-footnote text-mint-light dark:text-mint min-h-11" aria-expanded={expanded} onClick={()=>setExpanded(!expanded)}>
+      {expanded ? 'Weniger anzeigen' : 'Weitere Nachrichten'} ({group.length-1})
+      {!expanded && group.slice(1).some(n=>!n.read) && ' · Ungelesen'}
+    </button>}
+  </div>;
+}
+
 function NotificationRow({ n, selection, onOpen }) {
   const longPress = useLongPress(() => selection.start(n.id));
   const selected = selection.has(n.id);
-  return (
-    <Card
-      {...longPress.handlers}
-      role="button"
-      tabIndex={0}
-      aria-pressed={selection.active ? selected : undefined}
-      onClick={() => { if (longPress.wasLongPress()) return; if (selection.active) selection.toggle(n.id); else onOpen(); }}
-      onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); if (selection.active) selection.toggle(n.id); else onOpen(); } }}
-      className={`p-4 flex items-start gap-3 cursor-pointer hover:bg-hover transition select-none ${selected ? 'border-mint/60 bg-mint/5' : n.read ? '' : 'border-mint/30'}`}
-    >
-      {selection.active ? <span className="mt-0.5"><SelectCheck checked={selected} /></span> : (
-        <span className={`mt-1.5 h-2.5 w-2.5 rounded-full shrink-0 ${n.read ? 'bg-subtle' : dot[n.level] || 'bg-mint'}`} />
-      )}
-      <div className="min-w-0 flex-1 break-words">
-        {!n.read && <span className="sr-only">Ungelesen. </span>}
-        <div className="text-ivory">{n.title}</div>
-        <div className="text-sm text-sage">{n.body}</div>
-        <div className="text-caption text-sage-muted mt-1">{fmt(n.createdAt)}</div>
-      </div>
-      {!selection.active && <ChevronRight size={18} className="text-sage-muted shrink-0 mt-1" aria-hidden="true" />}
-    </Card>
-  );
+  const Icon = n.type === 'message' ? MessageCircle : n.type?.startsWith('absence') ? CalendarDays :
+    n.type === 'announcement' ? Megaphone : /review|submission|assignment|exam/.test(n.type) ? BookOpen : Bell;
+  return <button type="button" {...longPress.handlers} aria-pressed={selection.active ? selected : undefined}
+    onClick={()=>{if(longPress.wasLongPress()) return; if(selection.active) selection.toggle(n.id); else onOpen();}}
+    className="flex w-full text-left items-start gap-3 py-3 active:bg-hover hover:bg-hover/60">
+    {selection.active ? <SelectCheck checked={selected}/> :
+      <span className={'grid place-items-center shrink-0 rounded-full h-10 w-10 '+(n.read?'bg-subtle text-sage-muted':'bg-mint/10 text-mint-light dark:text-mint')}><Icon size={20}/></span>}
+    <span className="flex-1 min-w-0 [overflow-wrap:anywhere]">
+      <span className="flex gap-2 items-baseline">
+        <bdi className={'flex-1 min-w-0 '+(n.read?'text-sage':'font-semibold text-ivory')}>{n.title}</bdi>
+        <time title={fmt(n.createdAt)} dateTime={n.createdAt} className="text-caption tabular-nums text-sage-muted">{schoolTime(n.createdAt)}</time>
+        {!n.read && <span className={'w-2 h-2 rounded-full '+(dot[n.level]||'bg-mint')}><span className="sr-only">Ungelesen</span></span>}
+      </span>
+      <bdi className="block text-footnote text-sage mt-0.5">{n.body}</bdi>
+    </span>
+  </button>;
 }

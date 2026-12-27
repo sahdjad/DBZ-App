@@ -1160,6 +1160,28 @@ try {
     } finally { await Promise.all([teacher, parent].map(p => p.context().close())); }
   });
 
+  await run('Glocke aktualisiert sich bei Push und lässt Geschwister getrennt', async () => {
+    const teacher = await pageFor('lehrer', 390);
+    const parent = await pageFor('eltern', 375);
+    try {
+      await go(parent, 'benachrichtigungen');
+      const search = parent.getByRole('searchbox', { name: 'Mitteilungen suchen' });
+      await search.fill('Lesekreis');
+      for (const [childId, body] of [['user_yusuf','Lesekreis Montag'],['user_yusuf','Lesekreis Dienstag'],['user_amina','Lesekreis Mittwoch']]) {
+        const res = await teacher.request.post(base + '/api/threads', {
+          data: {recipientId:'user_eltern',childId,body},
+        });
+        assert.ok(res.ok());
+      }
+      await parent.evaluate(() => window.dispatchEvent(new Event('dbz:notifications')));
+      await see(parent, 'Lesekreis Mittwoch');
+      await see(parent, 'Lesekreis Dienstag');
+      await click(parent, /Weitere Nachrichten/);
+      await see(parent, 'Lesekreis Montag');
+      assert.equal(await button(parent,'Alle als gelesen').isDisabled(), true);
+    } finally { await Promise.all([teacher,parent].map(p=>p.context().close())); }
+  });
+
   await run('Keine unerwarteten Browserfehler', () => assert.deepEqual(errors, []));
   console.log(`${results.filter(Boolean).length}/${results.length} Abläufe bestanden`);
 } finally {

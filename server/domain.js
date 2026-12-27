@@ -79,6 +79,13 @@ export function notify(userId, fields) {
   return notifyBatch([{ ...fields, userId }])[0];
 }
 
+// Web-Push ersetzt eine frühere Anzeige mit demselben Tag. Nur innerhalb
+// desselben Kontos und Gesprächs bzw. Vorgangs zusammenfassen.
+export function notificationTag(note, custom) {
+  const subject = note.type === 'message' ? note.groupId : note.refId;
+  return JSON.stringify([note.userId, note.type, custom || subject || note.id]);
+}
+
 // Eine Zustellung ist ein Speichervorgang, unabhängig von der Teamgröße.
 // Push erst nach dem gemeinsamen Commit. Keine asynchrone Lücke beim Einfügen.
 export function notifyBatch(deliveries) {
@@ -94,7 +101,7 @@ export function notifyBatch(deliveries) {
   added.forEach(({ userId, title, body, deepLink, type }, i) => {
     pushToUser(userId, {
       title: ['message', 'submission_new'].includes(type) ? 'DBZ' : title, body: deliveries[i].pushBody ?? body ?? '',
-      url: deepLink || null, tag: deliveries[i].pushTag || type, badge: counts.get(userId) || 0,
+      url: deepLink || null, tag: notificationTag(added[i], deliveries[i].pushTag), badge: counts.get(userId) || 0,
     }).catch(() => {});
   });
   return added;

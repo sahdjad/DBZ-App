@@ -188,16 +188,18 @@ export default function Abwesenheit() {
           <div className="divide-y divide-line">
             {!requests ? (error ? null : <Spinner />) : requests.length === 0 ? (
               <p className="p-4 text-sage-muted text-sm">Noch keine Meldungen.</p>
-            ) : requests.map((r) => (
+            ) : [...requests].sort((a,b)=>Number(b.status==='needs_info')-Number(a.status==='needs_info') || b.createdAt.localeCompare(a.createdAt)).map((r) => (
               <div key={r.id} className="py-3">
-                <div className="flex items-center justify-between gap-3">
-                  <div>
-                    {user.role === 'eltern' && <strong data-noi18n>{r.studentName}</strong>}
-                    <div className="text-ivory text-sm">{TYPES.find((t) => t[0] === r.requestType)?.[1]} · {reasonLabel(r.reasonCategory)}</div>
-                    <div className="text-xs text-sage-muted" data-noi18n>{r.sessionDate ? fmt(r.sessionDate) : fmt(r.createdAt)}{r.comment ? ` · ${r.comment}` : ''}</div>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="min-w-0 [overflow-wrap:anywhere]">
+                    <strong data-noi18n>{user.role === 'eltern' ? r.studentName : TYPES.find(t=>t[0]===r.requestType)?.[1]}</strong>
+                    <div className="text-footnote text-sage">{fmt(r.sessionDate || r.createdAt)}{r.className && ' · '+r.className}</div>
                   </div>
                   <StatusBadge status={r.status} />
                 </div>
+                <p className="mt-2 text-subhead font-medium text-ivory">{user.role === 'eltern' && TYPES.find(t=>t[0]===r.requestType)?.[1]+' · '}{reasonLabel(r.reasonCategory)}</p>
+                {r.comment && <p dir="auto" className="text-sage text-footnote [overflow-wrap:anywhere]" data-noi18n>{r.comment}</p>}
+                <p className="text-caption mt-1 text-sage-muted">Gesendet {fmtTime(r.createdAt)}</p>
                 {r.status === 'needs_info' && (
                   <>
                     <p className="text-xs text-status-late mt-2 inline-flex items-center gap-1"><MessageCircle size={13} /> Die Lehrkraft hat eine Rückfrage – bitte antworten:</p>

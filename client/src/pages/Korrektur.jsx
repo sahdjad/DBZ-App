@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useState } from 'react';
-import { EyeOff, Pin, ChevronLeft, ChevronUp, ChevronDown, Search, Mic, Inbox as InboxIcon, Clock } from 'lucide-react';
+import { useRef, useEffect, useMemo, useState } from 'react';
+import { RotateCcw, Download, EyeOff, Pin, ChevronLeft, ChevronUp, ChevronDown, Search, Mic, Inbox as InboxIcon, Clock } from 'lucide-react';
 import LoadError from '../components/LoadError.jsx';
 import AppLayout from '../components/AppLayout.jsx';
 import SameDayWarning from '../components/SameDayWarning.jsx';
@@ -111,6 +111,39 @@ function ReviewForm({ sub, onSaved, saveLabel = 'Feedback freigeben' }) {
   );
 }
 
+// Zeitmarken und Abspieltempo bleiben nur im geöffneten Player.
+function ReviewAudio({subId, file, index}) {
+  const player = useRef(null);
+  const [speed, setSpeed] = useState(1);
+  const [ready,setReady] = useState(false);
+  const [error,setError] = useState(false);
+  const url = `/api/submissions/${subId}/file/${file.id}`;
+  return <section className="rounded-2xl bg-subtle px-3 pt-3 pb-1 min-w-0">
+    <div className="flex items-center gap-2 mb-2">
+      <Mic size={19} className="shrink-0 text-mint-light dark:text-mint"/>
+      <div className="min-w-0 flex-1">
+        <h4 className="font-semibold text-subhead text-ivory">Aufnahme {index}</h4>
+        <div className="truncate text-caption text-sage-muted" data-noi18n>{file.originalName}</div>
+      </div>
+      <a href={url} download={file.originalName || true} aria-label="Auf dem Gerät speichern" className="grid place-items-center w-11 h-11 text-sage"><Download size={19}/></a>
+    </div>
+    <audio controls data-review="" ref={player} src={url} preload="metadata" className="w-full block h-11" aria-label={'Aufnahme '+index}
+      onLoadedMetadata={()=>{setReady(true);setError(false);}}
+      onError={()=>{setError(true);setReady(false);}}
+      onRateChange={e=>setSpeed(e.currentTarget.playbackRate)}
+      onPlay={e=>{for(const other of document.querySelectorAll('audio[data-review]')) if(other!==e.currentTarget && !other.paused) other.pause();}}/>
+    {error && <p role="alert" className="text-sm text-status-absent">Aufnahme konnte nicht geladen werden.</p>}
+    <div className="flex flex-wrap items-center justify-between gap-1 mt-1 text-sage text-footnote">
+      <button type="button" className="inline-flex items-center gap-1 min-h-11 disabled:opacity-50" disabled={!ready}
+        onClick={()=>{const el=player.current;el.currentTime=Math.max(0,el.currentTime-5);}}><RotateCcw size={16}/>5 Sek. zurück</button>
+      <select aria-label="Tempo" className="min-h-11 bg-transparent text-base font-semibold" value={speed}
+        onChange={e=>{const rate=Number(e.target.value); player.current.defaultPlaybackRate=rate;player.current.playbackRate=rate;setSpeed(rate);}}>
+        {[...new Set([0.5,0.75,1,1.25,1.5,2,speed])].sort((a,b)=>a-b).map(r=><option key={r} value={r}>{r.toLocaleString('de-DE')} ×</option>)}
+      </select>
+    </div>
+  </section>;
+}
+
 // Dateien und Text einer Abgabe.
 function SubmissionContent({ sub }) {
   return (
@@ -118,10 +151,12 @@ function SubmissionContent({ sub }) {
       {sub.text && <p data-noi18n className="text-body text-sage whitespace-pre-line">{sub.text}</p>}
       {sub.files?.length > 0 && (
         <div className="space-y-2">
-          {sub.files.map((f) => (
+          {sub.files.map((f,i) => (
             <div key={f.id}>
-              <FileAttachment url={`/api/submissions/${sub.id}/file/${f.id}`} name={f.originalName} mediaType={f.mediaType} />
-              {String(f.mediaType || '').startsWith('audio') && <KeepToggle subId={sub.id} file={f} />}
+              {String(f.mediaType || '').startsWith('audio') ? <>
+                <ReviewAudio subId={sub.id} file={f} index={audioCount({files:sub.files.slice(0,i+1)})}/>
+                <KeepToggle subId={sub.id} file={f}/>
+              </> : <FileAttachment url={`/api/submissions/${sub.id}/file/${f.id}`} name={f.originalName} mediaType={f.mediaType} />}
             </div>
           ))}
         </div>
@@ -180,6 +215,7 @@ function Inbox({ onFocusChange }) {
   const [classId, setClassId] = useState('');
   const [assignmentId, setAssignmentId] = useState('');
   const [query, setQuery] = useState('');
+  const [audioOnly,setAudioOnly] = useState(false);
   const [order, setOrder] = useState('oldest');
   const [selectedId, setSelectedId] = useState(null);
   const [error, setError] = useState(null);
@@ -203,7 +239,7 @@ function Inbox({ onFocusChange }) {
   if (error) return <LoadError error={error} retry={load} />;
   if (!list) return <Spinner />;
   const openCount = list.filter(isOpen).length;
-  const groups = groupByDay(filterQueue(list, { status, classId, assignmentId, query }), order);
+  const groups = groupByDay(filterQueue(audioOnly ? list.filter(audioCount) : list, { status, classId, assignmentId, query }), order);
   const ordered = groups.flatMap((g) => g.items);
   const selected = ordered.find((s) => s.id === selectedId) || list.find((s) => s.id === selectedId) || null;
   // iPad/Mac: ohne Auswahl die erste Abgabe zeigen.
@@ -223,7 +259,7 @@ function Inbox({ onFocusChange }) {
     try { await api.post('/review-queue/hide', { ids }); toast.push('Ausgeblendet', 'success'); setSelectedId(null); load(); }
     catch (err) { toast.push(err.message, 'error'); }
   };
-  const resetFilters = () => { setClassId(''); setAssignmentId(''); setQuery(''); };
+  const resetFilters = () => { setAudioOnly(false); setClassId(''); setAssignmentId(''); setQuery(''); };
 
   const toolbar = (
     <div className="space-y-2.5">
@@ -232,6 +268,7 @@ function Inbox({ onFocusChange }) {
         <Search size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-sage-muted pointer-events-none" aria-hidden="true" />
         <input type="search" className="input pl-9" placeholder="Name oder Hausaufgabe suchen" value={query} onChange={(e) => setQuery(e.target.value)} aria-label="Suchen" />
       </label>
+      <button type="button" aria-pressed={audioOnly} className="min-h-11 inline-flex gap-2 items-center rounded-full px-3 text-footnote bg-subtle text-sage aria-pressed:bg-mint aria-pressed:text-onaccent" onClick={()=>{setAudioOnly(!audioOnly);setSelectedId(null);}}><Mic size={16}/>Nur Audio</button>
       <div className="grid grid-cols-2 gap-2">
         {classes.length > 1 && (
           <select className="input py-2 min-w-0" value={classId} onChange={(e) => { setClassId(e.target.value); setAssignmentId(''); }} aria-label="Klasse">
@@ -257,8 +294,8 @@ function Inbox({ onFocusChange }) {
       {ordered.length === 0 ? (
         <Card>
           <EmptyState icon={InboxIcon} title={status === 'open' ? 'Nichts zu bewerten' : 'Keine Abgaben'}
-            text={classId || assignmentId || query ? 'In dieser Auswahl gibt es keine Abgaben.' : status === 'open' ? 'Alle Abgaben sind bewertet.' : 'Hier erscheinen bewertete Abgaben.'}
-            action={classId || assignmentId || query ? <Button size="sm" variant="ghost" onClick={resetFilters}>Filter zurücksetzen</Button> : null} />
+            text={audioOnly || classId || assignmentId || query ? 'In dieser Auswahl gibt es keine Abgaben.' : status === 'open' ? 'Alle Abgaben sind bewertet.' : 'Hier erscheinen bewertete Abgaben.'}
+            action={audioOnly || classId || assignmentId || query ? <Button size="sm" variant="ghost" onClick={resetFilters}>Filter zurücksetzen</Button> : null} />
         </Card>
       ) : (
         <div className="bg-card border border-line/70 rounded-2xl shadow-card overflow-hidden">

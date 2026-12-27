@@ -166,8 +166,8 @@ function StudentView() {
     <Link key={`${a.childId || ''}:${a.id}`} to={a.readOnly ? `/profil/${a.childId}` : `/aufgaben/${a.id}`} className="block">
       <div className="px-4 py-3 active:bg-hover hover:bg-hover/60 transition-colors flex items-center justify-between gap-3">
         <div className="min-w-0">
-          <div className="text-ivory line-clamp-2">{a.childName && <strong data-noi18n>{a.childName} · </strong>}{a.title}</div>
-          <div className="text-xs text-sage-muted">{a.subjectName || 'Aufgabe'} · Frist {fmt(a.dueAt)}</div>
+          <div className="text-ivory font-medium [overflow-wrap:anywhere]">{a.childName && <strong className="block text-footnote text-mint-light dark:text-mint" data-noi18n>{a.childName}</strong>}{a.title}</div>
+          <div className="text-xs text-sage-muted">{a.subjectName || 'Aufgabe'}{a.dueAt && <time className="block mt-1 tabular-nums text-sage">Frist {fmt(a.dueAt)}</time>}</div>
         </div>
         <StatusBadge status={a.studentStatus} />
       </div>
