@@ -1433,6 +1433,7 @@ test('Einladung: erstellen, prüfen, registrieren; Rolle/Klasse aus Einladung', 
   const leitung = await loginAs('leitung@dbz.de');
   const created = await leitung('POST', '/admin/invites', { role: 'schueler', classId: 'class_3', maxUses: 1, expiresInDays: 7 });
   assert.equal(created.status, 200);
+  assert.equal(created.data.invite.classId, 'class_3');
   const token = created.data.token;
   assert.ok(token);
 
@@ -1984,10 +1985,10 @@ test('Kalender: Klassentermin nur für die Klasse, Leitung sieht ihn nur lesend;
   await admin('POST', '/admin/users', { name: 'Kal Schüler', email: otherEmail, password: 'demo1234', role: 'schueler', classIds: [other.id] });
   const otherStudent = await loginAs(otherEmail);
 
-  const created = await teacher('POST', '/events', { scope: 'class', classId: 'class_3', title: 'Ausflug Klasse 3', date, allDay: true });
+  const created = await teacher('POST', '/events', { scope: 'class', classId: 'class_3', title: 'Prüfung Klasse 3', category: 'exam', date, allDay: true });
   assert.equal(created.status, 200);
   const evId = created.data.event.id;
-  assert.ok((await student('GET', q)).data.events.some((e) => e.id === evId && e.scope === 'class'), 'Schüler der Klasse sieht ihn');
+  assert.ok((await student('GET', q)).data.events.some((e) => e.id === evId && e.scope === 'class' && e.category === 'exam'), 'Schüler der Klasse sieht ihn');
   assert.ok(!(await otherStudent('GET', q)).data.events.some((e) => e.id === evId), 'andere Klasse sieht ihn nicht');
   const lView = (await leitung('GET', q)).data.events.find((e) => e.id === evId);
   assert.ok(lView && lView.className && lView.color, 'Leitung sieht ihn mit Klassenname und Farbe');
@@ -1996,9 +1997,9 @@ test('Kalender: Klassentermin nur für die Klasse, Leitung sieht ihn nur lesend;
   assert.equal((await leitung('POST', '/events', { scope: 'class', classId: 'class_3', title: 'x', date })).status, 403);
   assert.equal((await student('POST', '/events', { scope: 'school', title: 'x', date })).status, 403);
 
-  const school = await leitung('POST', '/events', { scope: 'school', title: 'Elternabend DBZ', date, allDay: true });
+  const school = await leitung('POST', '/events', { scope: 'school', title: 'Ferienbeginn', category: 'holiday', date, allDay: true });
   assert.equal(school.status, 200);
-  assert.ok((await otherStudent('GET', q)).data.events.some((e) => e.id === school.data.event.id), 'Schultermin für alle');
+  assert.ok((await otherStudent('GET', q)).data.events.some((e) => e.id === school.data.event.id && e.category === 'holiday'), 'Schultermin für alle');
   assert.ok((await otherStudent('GET', '/notifications')).data.items.some((n) => n.type === 'event' && n.refId === school.data.event.id), 'Benachrichtigung verschickt');
 
   // Klassensprecher schlägt vor -> erst nach Bestätigung sichtbar

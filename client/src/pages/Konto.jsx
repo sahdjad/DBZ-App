@@ -55,7 +55,7 @@ export default function Konto() {
             <Avatar name={user.name} size={72} />
             <div className="min-w-0 flex-1">
               <div className="text-title2 font-bold text-ivory truncate" data-noi18n>{user.name}</div>
-              <div className="text-subhead text-sage-muted">{user.roleLabel} · {user.email}</div>
+              <div className="text-subhead text-sage-muted [overflow-wrap:anywhere]">{user.roleLabel} · {user.email}</div>
               {user.studentNumber && <div className="text-footnote text-sage-muted">Schülernummer <span className="font-mono" data-noi18n>{user.studentNumber}</span></div>}
             </div>
             {['schueler', 'klassensprecher'].includes(user.role) && (
@@ -71,15 +71,18 @@ export default function Konto() {
           </form>
         </Card>
 
+        <h2 className="sm:col-span-2 mt-3 px-1 text-lg font-semibold text-ivory">App und Darstellung</h2>
         <LanguageCard />
         <ThemeCard />
         <NotificationsCard />
         <AppVersionCard />
 
+        <h2 className="sm:col-span-2 mt-3 px-1 text-lg font-semibold text-ivory">Konten und Verknüpfungen</h2>
         {user.role === 'eltern' && <ParentChildrenCard />}
         {LINKABLE.includes(user.role) && <FamilyCodeCard />}
 
         <LinkedAccountsCard />
+        <h2 className="sm:col-span-2 mt-3 px-1 text-lg font-semibold text-ivory">Sicherheit und Datenschutz</h2>
         <PasswordCard />
         <DataCopy key={user.id} />
         {!user.isDemo && !user.demo && <DeleteAccountCard />}

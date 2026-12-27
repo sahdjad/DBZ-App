@@ -1,3 +1,5 @@
+import { useSchoolData } from '../lib/useSchoolData.js';
+import LoadError from '../components/LoadError.jsx';
 import { useEffect, useMemo, useState } from 'react';
 import { ChevronLeft, ChevronRight, CalendarDays, GraduationCap, Clock, Plus, Trash2, X, Rss, Copy, RefreshCw, Users, School, Check } from 'lucide-react';
 import AppLayout from '../components/AppLayout.jsx';
@@ -13,6 +15,8 @@ const mondayIndex = (d) => (d.getDay() + 6) % 7;
 const addDays = (d, n) => { const x = new Date(d); x.setDate(x.getDate() + n); return x; };
 
 const CATS = {
+  exam: { label: 'Prüfung', color: '#A44162' },
+  holiday: { label: 'Ferien', color: '#0D9488' },
   dbz: { label: 'DBZ', color: '#15653F' },
   personal: { label: 'Privat', color: '#7C3AED' },
   school: { label: 'Schule', color: '#2563EB' },
@@ -22,6 +26,7 @@ const CATS = {
 };
 const SCHOOL_COLOR = '#15653F';
 function eventColor(e) {
+  if (['exam', 'holiday'].includes(e.category)) return CATS[e.category].color;
   if (e.scope === 'class') return e.color || '#2563EB';
   if (e.scope === 'school') return SCHOOL_COLOR;
   if (e.type === 'lesson') return '#15653F';
@@ -29,8 +34,9 @@ function eventColor(e) {
   return CATS[e.category]?.color || '#64748B';
 }
 function eventLabel(e) {
-  if (e.scope === 'class') return `${e.className || 'Klasse'}${e.status === 'pending' ? ' · Vorschlag, wartet auf Bestätigung' : ''}`;
-  if (e.scope === 'school') return 'DBZ – ganze Schule';
+  const prefix = ['exam', 'holiday'].includes(e.category) ? CATS[e.category].label + ' · ' : '';
+  if (e.scope === 'class') return prefix + `${e.className || 'Klasse'}${e.status === 'pending' ? ' · Vorschlag, wartet auf Bestätigung' : ''}`;
+  if (e.scope === 'school') return prefix + 'DBZ – ganze Schule';
   if (e.type === 'lesson') return 'Unterricht';
   if (e.type === 'deadline') return 'Abgabefrist';
   return CATS[e.category]?.label || 'Termin';
@@ -45,7 +51,6 @@ export default function Kalender() {
   const [view, setView] = useState('month'); // month | week | day | year
   const [cursor, setCursor] = useState(() => new Date(today.getFullYear(), today.getMonth(), today.getDate()));
   const [selected, setSelected] = useState(() => new Date(today.getFullYear(), today.getMonth(), today.getDate()));
-  const [events, setEvents] = useState(() => peek(calendarUrl(monthGrid(new Date())))?.events ?? null);
   const [editing, setEditing] = useState(null); // Termin-Objekt oder {} für neu
   const [subOpen, setSubOpen] = useState(false);
 
@@ -62,13 +67,8 @@ export default function Kalender() {
     return monthGrid(cursor); // 6-Wochen-Raster
   }, [view, cursor]);
 
-  const reload = () => {
-    const url = calendarUrl(range);
-    setEvents(peek(url)?.events ?? null); // schon geladener Zeitraum: sofort zeigen
-    api.get(url).then((d) => setEvents(d.events)).catch(() => setEvents([]));
-  };
-  useEffect(reload, [range.from, range.to]); // eslint-disable-line
-
+  const { data, error, reload } = useSchoolData(calendarUrl(range), true);
+  const events = data?.events;
   const byDate = useMemo(() => {
     const m = {};
     (events || []).forEach((e) => { (m[e.date] ||= []).push(e); });
@@ -79,7 +79,12 @@ export default function Kalender() {
     if (view === 'day') setCursor(addDays(cursor, delta));
     else if (view === 'week') setCursor(addDays(cursor, delta * 7));
     else if (view === 'year') setCursor(new Date(cursor.getFullYear() + delta, cursor.getMonth(), 1));
-    else setCursor(new Date(cursor.getFullYear(), cursor.getMonth() + delta, 1));
+    else { const next = new Date(cursor.getFullYear(), cursor.getMonth() + delta, 1); setCursor(next); setSelected(next); }
+  };
+  const changeView = next => {
+    if (view === 'month') setCursor(selected);
+    else if (next === 'month') setSelected(cursor);
+    setView(next);
   };
   const goToday = () => { setCursor(new Date()); setSelected(new Date()); };
 
@@ -94,7 +99,7 @@ export default function Kalender() {
     return cursor.toLocaleDateString('de-DE', { month: 'long', year: 'numeric' });
   }, [view, cursor]);
 
-  const openNew = (date) => setEditing({ date: key(date || selected), category: 'personal', allDay: true, scope: 'personal' });
+  const openNew = (date) => setEditing({ date: key(date || (view === 'month' ? selected : cursor)), category: 'personal', allDay: true, scope: 'personal' });
   const openEdit = (e) => { if (e.editable) setEditing({ ...e }); };
   const decide = async (e, approve) => {
     try {
@@ -125,12 +130,12 @@ export default function Kalender() {
       <Card className="p-4 sm:p-5">
         {/* Kopfzeile: Monat groß, Blättern + Heute rechts, darunter die Ansicht */}
         <div className="flex items-center gap-1 mb-3">
-          <h2 className="text-title2 font-bold text-ivory capitalize mr-auto min-w-0 leading-tight">{title}</h2>
+          <h2 className="text-lg sm:text-title2 break-words font-bold text-ivory capitalize mr-auto min-w-0 leading-tight">{title}</h2>
           <button onClick={goToday} className="text-subhead font-medium px-3 h-9 rounded-full text-mint-light dark:text-mint hover:bg-hover">Heute</button>
-          <button onClick={() => move(-1)} className="grid place-items-center h-9 w-9 rounded-full text-mint-light dark:text-mint hover:bg-hover" aria-label="Zurück"><ChevronLeft size={22} /></button>
-          <button onClick={() => move(1)} className="grid place-items-center h-9 w-9 rounded-full text-mint-light dark:text-mint hover:bg-hover" aria-label="Weiter"><ChevronRight size={22} /></button>
+          <button onClick={() => move(-1)} className="grid place-items-center shrink-0 h-11 w-11 rounded-full text-mint-light dark:text-mint hover:bg-hover" aria-label="Zurück"><ChevronLeft size={22} /></button>
+          <button onClick={() => move(1)} className="grid place-items-center shrink-0 h-11 w-11 rounded-full text-mint-light dark:text-mint hover:bg-hover" aria-label="Weiter"><ChevronRight size={22} /></button>
         </div>
-        <Segmented className="w-full mb-3" options={[['year', 'Jahr'], ['month', 'Monat'], ['week', 'Woche'], ['day', 'Tag']]} value={view} onChange={setView} />
+        <Segmented className="w-full mb-3" options={[['year', 'Jahr'], ['month', 'Monat'], ['week', 'Woche'], ['day', 'Tag']]} value={view} onChange={changeView} />
         <div className="flex flex-wrap items-center gap-2 mb-4">
           <Button size="sm" variant="ghost" onClick={() => setSubOpen((v) => !v)}><Rss size={15} /> Abonnieren</Button>
           <Button size="sm" variant="outline" className="ml-auto" onClick={() => openNew()}><Plus size={16} /> Termin</Button>
@@ -139,11 +144,12 @@ export default function Kalender() {
         {subOpen && <SubscribeCard onClose={() => setSubOpen(false)} />}
 
         {/* Raster sofort zeigen; Termine erscheinen, sobald sie da sind (kein Sprung) */}
-        <div aria-busy={!events} className={`transition-opacity duration-200 ${events ? '' : 'opacity-60'}`}>
+        {error && <LoadError error={error} retry={reload} />}
+        <div aria-busy={!events && !error} className={`transition-opacity duration-200 ${events ? '' : 'opacity-60'}`}>
             {view === 'month' && <MonthView cursor={cursor} today={today} selected={selected} setSelected={setSelected} byDate={byDate} onAdd={openNew} />}
             {view === 'week' && <WeekView cursor={cursor} today={today} byDate={byDate} onPick={(d) => { setCursor(d); setView('day'); }} onEvent={openEdit} />}
             {view === 'day' && <DayView cursor={cursor} byDate={byDate} onEvent={openEdit} onAdd={openNew} />}
-            {view === 'year' && <YearView cursor={cursor} today={today} byDate={byDate} onPickMonth={(m) => { setCursor(new Date(cursor.getFullYear(), m, 1)); setView('month'); }} />}
+            {view === 'year' && <YearView cursor={cursor} today={today} byDate={byDate} onPickMonth={(m) => { setCursor(new Date(cursor.getFullYear(), m, 1)); setSelected(new Date(cursor.getFullYear(), m, 1)); setView('month'); }} />}
         </div>
 
         <Legend events={events} />
@@ -155,7 +161,7 @@ export default function Kalender() {
             <CardHeader title={selected.toLocaleDateString('de-DE', { weekday: 'long', day: 'numeric', month: 'long' })} icon={CalendarDays} />
             <Button size="sm" variant="outline" aria-label="Termin hinzufügen" onClick={() => openNew(selected)}><Plus size={16} /></Button>
           </div>
-          {events ? <DayAgenda events={byDate[key(selected)] || []} onEvent={openEdit} onDecide={decide} /> : <SkeletonRows rows={2} className="mt-1" />}
+          {error ? null : events ? <DayAgenda events={byDate[key(selected)] || []} onEvent={openEdit} onDecide={decide} /> : <SkeletonRows rows={2} className="mt-1" />}
         </Card>
       )}
       </div>
@@ -174,6 +180,8 @@ function Legend({ events }) {
       <span className="flex items-center gap-1.5"><Dot c="#15653F" /> Unterricht / DBZ (ganze Schule)</span>
       <span className="flex items-center gap-1.5"><Dot c="#B45309" /> Abgabefrist</span>
       <span className="flex items-center gap-1.5"><Dot c="#7C3AED" /> eigene Termine</span>
+      {['exam','holiday'].filter(k => events?.some(e => e.category === k)).map(k =>
+        <span key={k} className="flex items-center gap-1.5"><Dot c={CATS[k].color} /> {CATS[k].label}</span>)}
       {classColors.map(([name, c]) => <span key={name} className="flex items-center gap-1.5"><Dot c={c} /> {name}</span>)}
     </div>
   );
@@ -193,7 +201,7 @@ function MonthView({ cursor, today, selected, setSelected, byDate, onAdd }) {
         const isToday = sameDay(d, today);
         const isSel = sameDay(d, selected);
         return (
-          <button key={key(d)} onDoubleClick={() => onAdd(d)} onClick={() => setSelected(new Date(d))}
+          <button key={key(d)} aria-pressed={isSel} aria-label={`${d.toLocaleDateString('de-DE')} · ${evs.length} Termine`} onDoubleClick={() => onAdd(d)} onClick={() => setSelected(new Date(d))}
             className={['min-h-[3.25rem] md:min-h-[4.5rem] flex flex-col items-center pt-1 gap-1 transition-colors rounded-xl active:bg-hover hover:bg-hover/60',
               inMonth ? 'text-ivory' : 'text-sage-muted/40'].join(' ')}>
             <span className={['h-8 w-8 grid place-items-center rounded-full text-[1.0625rem] font-mono',
@@ -421,9 +429,9 @@ function EventModal({ init, user, classes, onClose, onSave, onDelete }) {
           <div className="grid grid-cols-2 gap-3">
             <label className="block"><span className="text-sm text-sage">Datum</span>
               <input type="date" className="input mt-1" value={f.date} onChange={(e) => set({ date: e.target.value })} /></label>
-            <label className={`block ${target !== 'personal' || (init.scope && init.scope !== 'personal') ? 'invisible' : ''}`}><span className="text-sm text-sage">Kategorie</span>
+            <label className="block"><span className="text-sm text-sage">Kategorie</span>
               <select className="input mt-1" value={f.category} onChange={(e) => set({ category: e.target.value })}>
-                {Object.entries(CATS).map(([k, v]) => <option key={k} value={k}>{v.label}</option>)}
+                {Object.entries(CATS).map(([k, v]) => <option key={k} value={k}>{target !== 'personal' && k === 'personal' ? 'Termin' : v.label}</option>)}
               </select></label>
           </div>
           <label className="flex items-center gap-2 text-sm text-sage">

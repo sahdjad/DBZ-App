@@ -129,7 +129,7 @@ function StudentHome({ d, rep = false }) {
       )}
       <NextLesson next={d.nextLesson} />
       <Reminders data={d.reminders} />
-      <Section title="Offene Aufgaben" className="mt-7" action={<Link to="/aufgaben" className="text-subhead text-mint-light dark:text-mint font-medium">Alle</Link>}>
+      <Section title="Offene Aufgaben" className="mt-7" action={<Link to="/aufgaben" className="text-subhead text-mint-light dark:text-mint font-medium">Alle{d.openCount > 0 ? ` (${d.openCount})` : ''}</Link>}>
         {open.length === 0 ? (
           <Card><EmptyState icon={CheckCircle2} title="Keine offenen Aufgaben" className="!py-4" /></Card>
         ) : (
@@ -232,6 +232,7 @@ function TeacherHome({ d }) {
     { to: '/entschuldigungen', icon: ClipboardCheck, label: 'Entschuldigungen prüfen', n: p.absences },
     { to: '/protokolle', icon: ClipboardList, label: 'Protokolle freigeben', n: p.protocols },
   ];
+  todo.sort((a,b) => (b.n || 0) - (a.n || 0));
   const openCount = todo.reduce((s, t) => s + (t.n || 0), 0);
   return (
     <>
@@ -367,6 +368,9 @@ function ParentHome({ d, child, onSelect }) {
                   <ChevronRight size={18} className="text-sage-muted/60 shrink-0" />
                 </div>
               </Link>
+              {c.openCount > 0 && <Link to={familyTasks(c.id, null, 'offen')} className="px-4 flex items-center justify-between min-h-11 border-t border-line text-sm text-mint-light dark:text-mint" aria-label={`Aufgaben von ${c.name}, ${c.openCount} offen`}>
+                <span>{c.openCount === 1 ? '1 offene Aufgabe' : `${c.openCount} offene Aufgaben`}</span><ChevronRight size={16} aria-hidden="true" />
+              </Link>}
               <div className="home-child-links">
                 <Link to={`/profil/${c.id}`} aria-label={`Profil von ${c.name}`}>Profil</Link>
                 {c.hasClass && <Link to="/abwesenheit" state={{ studentId: c.id }} aria-label={`Abwesenheit für ${c.name}`}>Abwesenheit</Link>}
@@ -534,7 +538,7 @@ function NotificationPeek({ items }) {
   return (
     <Section title="Benachrichtigungen" action={<Link to="/benachrichtigungen" className="text-subhead text-mint-light dark:text-mint font-medium">Alle</Link>}>
       <ListGroup>
-        {inboxDays(items).flatMap(d=>d.groups.map(group=>({n:group[0],label:d.label}))).slice(0,4).map(({n,label}) => (
+        {inboxDays(items).flatMap(d=>d.groups.map(group=>({n:group.find(item => !item.read) || group[0],label:d.label}))).slice(0,4).map(({n,label}) => (
           <button
             key={n.id}
             type="button"

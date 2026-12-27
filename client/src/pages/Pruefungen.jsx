@@ -29,10 +29,10 @@ function StudentView() {
         const card = (
           <Card className={`p-4 flex items-center justify-between gap-3 ${e.readOnly ? '' : 'hover:bg-hover transition'}`}>
             <div className="min-w-0">
-              <div className="text-ivory truncate">{e.title}</div>
+              <div className="text-ivory font-semibold break-words">{e.title}</div>
               <div className="text-xs text-sage-muted">{e.childName ? <span data-noi18n>{e.childName} · </span> : null}{e.subjectName || 'Prüfung'} · {e.linkOnly ? 'Externe Prüfung (Link)' : `${e.questionCount} Fragen`}</div>
             </div>
-            <div className="flex items-center gap-2 shrink-0">
+            <div className="flex items-center flex-wrap gap-2">
               {e.link && <Badge tone="neutral">Link</Badge>}
               {e.result?.total != null && <span className="font-mono text-sm text-mint-light">{e.result.total}/{e.result.max}</span>}
               <StatusBadge status={e.studentStatus === 'open' ? 'not_opened' : e.studentStatus} />
@@ -65,14 +65,14 @@ function ManagerView() {
         <Card className="p-6 text-sage-muted">Noch keine Prüfungen erstellt.</Card>
       ) : (
         <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3 items-start">
-        {list.map((e) => (
+        {[...list].sort((a,b) => (b.pendingGrading || 0) - (a.pendingGrading || 0)).map((e) => (
           <Link key={e.id} to={`/pruefung/${e.id}`} className="block">
-            <Card className="p-4 hover:bg-hover transition flex items-center justify-between gap-3">
+            <Card className="p-4 hover:bg-hover transition flex flex-col gap-3">
               <div className="min-w-0">
-                <div className="text-ivory truncate">{e.title}</div>
+                <div className="text-ivory font-semibold break-words">{e.title}</div>
                 <div className="text-xs text-sage-muted">{e.className} · {e.subjectName || 'Prüfung'} · {e.questionCount} Fragen</div>
               </div>
-              <div className="flex items-center gap-2 shrink-0">
+              <div className="flex items-center flex-wrap gap-2">
                 <Badge tone={e.status === 'published' ? 'present' : 'neutral'}>{e.status === 'published' ? 'Veröffentlicht' : 'Entwurf'}</Badge>
                 {e.pendingGrading > 0 && <Badge tone="late">{e.pendingGrading} zu bewerten</Badge>}
               </div>

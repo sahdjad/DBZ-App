@@ -63,6 +63,7 @@ def check(browser, base, mode):
                 page.set_viewport_size({"width":w,"height":h})
                 nav.get_by_text("Mehr", exact=True).tap()
                 page.wait_for_url(base + "/#/mehr")
+                page.locator('[data-route="/mehr"]').get_by_placeholder("Bereich suchen").wait_for()
                 main = page.locator("main.dbz-scroll")
                 page.wait_for_function("""() => {
                     const el = document.querySelector('main.dbz-scroll');
@@ -71,8 +72,7 @@ def check(browser, base, mode):
                         parseFloat(getComputedStyle(el).scrollPaddingBottom) >= innerHeight - bar.top;
                 }""")
                 main.evaluate("el => el.scrollTop = el.scrollHeight")
-                assert main.evaluate("el => el.scrollTop > 0 && window.scrollY === 0")
-                page.wait_for_function("document.querySelector('main.dbz-scroll').scrollTop > 0")
+                page.wait_for_function("() => document.querySelector('main.dbz-scroll').scrollTop > 0 && window.scrollY === 0")
                 page.evaluate("new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))))")
                 nav.get_by_text("Mehr", exact=True).tap()
                 page.wait_for_function("() => document.querySelector('main.dbz-scroll').scrollTop === 0", polling=100)

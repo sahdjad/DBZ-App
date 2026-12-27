@@ -937,6 +937,7 @@ function inviteView(inv) {
     id: inv.id,
     role: inv.intendedRole,
     roleLabel: ROLE_LABELS[inv.intendedRole] || inv.intendedRole,
+    classId: inv.classId || null,
     className: inv.classId ? findClass(inv.classId)?.name : null,
     childName: inv.childId ? findUserById(inv.childId)?.name : null,
     expiresAt: inv.expiresAt,
@@ -2281,24 +2282,30 @@ router.get('/classes/:id/attendance-overview', requireAuth, (req, res) => {
   const klass = findClass(req.params.id);
   if (!klass) return res.status(404).json({ error: 'Klasse nicht gefunden' });
   if (!canManageClass(req.user, klass.id)) return res.status(403).json({ error: 'Kein Zugriff' });
+  const overview = classAttendance(klass, req.query.schoolYear);
+  if (!overview) return res.status(400).json({ error: 'Ungültiges Schuljahr' });
+  res.json(overview);
+});
+
+function classAttendance(klass, year) {
   // Früheres Schuljahr (?schoolYear=2025): wer damals laut Klassenverlauf in der
   // Klasse war, und nur die Einträge dieser Klasse.
-  const past = req.query.schoolYear && schoolYearWin(req.query.schoolYear);
-  if (req.query.schoolYear && !past) return res.status(400).json({ error: 'Ungültiges Schuljahr' });
+  const past = year && schoolYearWin(year);
+  if (year && !past) return null;
   if (past && past.from !== schoolYearStart()) {
     const sessDate = new Map(db.all('sessions').filter((x) => x.classId === klass.id).map((x) => [x.id, x.date]));
     const hadEntry = new Set(db.all('attendance').filter((a) => inWindow(sessDate.get(a.sessionId), past)).map((a) => a.studentId));
     const members = db.all('users').filter((u) => STUDENT_ROLES.includes(u.role) && (hadEntry.has(u.id)
       || enrollmentsOf(u).some((e) => e.classId === klass.id && e.from <= past.to && (!e.to || e.to > past.from))));
     const rows = members.map((s) => ({ id: s.id, name: s.name, role: s.role, ...attendanceStats(s.id, past, { classId: klass.id, includeExtra: true }) }));
-    return res.json({ rows, schoolYear: Number(req.query.schoolYear) });
+    return { rows, schoolYear: Number(year) };
   }
   const students = db
     .all('users')
     .filter(u => activeStudentIn(u, klass.id));
   const rows = students.map((s) => ({ id: s.id, name: s.name, role: s.role, ...attendanceStats(s.id, null, { classId: klass.id, includeExtra: true }) }));
-  res.json({ rows });
-});
+  return { rows };
+}
 
 // Klassenliste mit Kennzahlen (Verwalter/Leitung): Anwesenheit, offene Aufgaben,
 // offene Strafen und negative Verhaltensvermerke je Schüler – für einen schnellen
@@ -2648,7 +2655,7 @@ router.get('/calendar', requireAuth, (req, res) => {
 
 // --- Persönliche Kalendertermine --------------------------------------------
 
-const EVENT_CATS = ['dbz', 'personal', 'school', 'work', 'sport', 'other'];
+const EVENT_CATS = ['exam', 'holiday', 'dbz', 'personal', 'school', 'work', 'sport', 'other'];
 
 /** Expandiert einen Termin (inkl. Wiederholung) zu den Vorkommen im Bereich. */
 function expandEvent(ev, fromD, toD) {
@@ -8074,7 +8081,7 @@ router.get('/dashboard', requireAuth, (req, res) => {
       // Klassensprecher-Karte (Protokoll) zeigen kann.
       role: req.user.role === ROLES.KLASSENSPRECHER ? 'klassensprecher' : 'schueler',
       attendance: attendanceStats(req.user.id),
-      openAssignments: open, reminders, nextLesson,
+      openCount: work.filter(a => a.open).length, openAssignments: open, reminders, nextLesson,
       learning: {
         total: work.length,
         passed: work.filter(a => a.studentStatus === 'passed').length,
@@ -8113,7 +8120,8 @@ router.get('/dashboard', requireAuth, (req, res) => {
   }
 
   if (req.user.role === ROLES.ELTERN) {
-    const children = learners.map(({ student, weeks, reminders }) => ({
+    const children = learners.map(({ student, work, weeks, reminders }) => ({
+      openCount: work.filter(a => a.open).length,
       id: student.id, name: student.name, hasClass: !!homeClassId(student), attendance: attendanceStats(student.id),
       weeks, reminders,
     }));
@@ -9204,12 +9212,12 @@ router.get('/export/attendance.csv', requireAuth, requireRole(CLASS_MANAGERS), (
   const klass = findClass(req.query.classId);
   if (!klass) return res.status(404).json({ error: 'Klasse nicht gefunden' });
   if (!canManageClass(req.user, klass.id)) return res.status(403).json({ error: 'Kein Zugriff' });
-  const students = db.all('users').filter((u) => STUDENT_ROLES.includes(u.role) && (u.classIds || []).includes(klass.id));
+  const overview = classAttendance(klass, req.query.schoolYear);
+  if (!overview) return res.status(400).json({ error: 'Ungültiges Schuljahr' });
   const rows = [['Name', 'Sitzungen', 'Anwesend', 'Verspätet', 'Entschuldigt', 'Unentschuldigt', 'Ø Versp. (Min)', 'Quote %']];
-  for (const s of students) {
-    const a = attendanceStats(s.id);
-    const rate = a.sessions ? Math.round(((a.present + a.late) / a.sessions) * 100) : 0;
-    rows.push([s.name, a.sessions, a.present, a.late, a.excused, a.unexcused, a.avgMinutesLate, rate]);
+  for (const a of overview.rows) {
+    const rate = a.sessions ? Math.round(((a.present + a.late) / a.sessions) * 100) : '';
+    rows.push([a.name, a.sessions, a.present, a.late, a.excused, a.unexcused, a.avgMinutesLate, rate]);
   }
   audit(req.user.id, 'export.attendance', 'class', klass.id);
   sendCsv(res, `anwesenheit_${klass.name.replace(/\s+/g, '_')}.csv`, rows);

@@ -1,3 +1,5 @@
+import { useSchoolData } from '../lib/useSchoolData.js';
+import LoadError from '../components/LoadError.jsx';
 import { useEffect, useMemo, useState } from 'react';
 import { useNavigate, Link, useSearchParams } from 'react-router-dom';
 import { Search, Star, CircleDot, Link2, Copy, XCircle, ChevronDown, ChevronUp, UserMinus, UserPlus, RotateCcw, MoreHorizontal } from 'lucide-react';
@@ -88,7 +90,7 @@ function ClassInviteCard({ classId, className }) {
   const [form, setForm] = useState({ role: 'schueler', expiresInDays: 14, maxUses: 30 });
   const [created, setCreated] = useState(null);
 
-  const load = () => api.get('/admin/invites').then((d) => setInvites(d.invites.filter((i) => i.className === className)));
+  const load = () => api.get('/admin/invites').then((d) => setInvites(d.invites.filter((i) => i.classId === classId)));
   useEffect(() => {
     if (!open) return;
     setCreated(null);
@@ -268,7 +270,7 @@ function SchoolRoster({ onBack }) {
             <table className="w-full text-sm">
               <thead>
                 <tr className="text-left text-sage-muted border-b border-line">
-                  <th className="py-3 px-4 font-medium">Name</th>
+                  <th className="py-3 px-4 font-medium sticky left-0 bg-card">Name</th>
                   <th className="py-3 px-3 font-medium">Klasse</th>
                   <th className="py-3 px-3 font-medium">Form</th>
                   <th className="py-3 px-3 font-medium text-center">Anw.</th>
@@ -307,23 +309,16 @@ export default function Klassenliste() {
   const { user } = useAuth();
   const isTeacher = TEACHER_ROLES.includes(user.role);
   const isLeadership = ['leitung', 'super_admin'].includes(user.role);
-  const [classes, setClasses] = useState(null);
+  const groups = useSchoolData('/classes');
+  const classes = groups.data?.classes;
   const [params] = useSearchParams();
-  const [classId, setClassId] = useState(params.get('klasse') || '');
-  const [data, setData] = useState(null);
+  const [choice, choose] = useState(params.get('klasse') || '');
+  const classId = classes?.some(c => c.id === choice) ? choice : isLeadership ? (choice === ALL ? ALL : '') : classes?.[0]?.id;
   const [q, setQ] = useState('');
   const [busyId, setBusyId] = useState(null);
-  const [menuFor, setMenuFor] = useState(null); // Zeile, deren Aktionsmenü offen ist
-
-  useEffect(() => {
-    api.get('/classes').then((d) => {
-      setClasses(d.classes);
-      // Leitung/Admin wählen erst die Klasse (Ordner-Ansicht), Lehrkräfte starten direkt in ihrer Klasse.
-      if (!isLeadership) setClassId((cur) => (cur && d.classes.some((c) => c.id === cur) ? cur : d.classes[0]?.id || ''));
-    });
-  }, []);
-
-  const load = () => api.get(`/classes/${classId}/roster`).then(setData).catch(() => setData({ rows: [] }));
+  const [menuFor, setMenuFor] = useState(null);
+  const setClassId = id => { choose(id); setQ(''); setMenuFor(null); };
+  const { data, error, reload: load } = useSchoolData(classId && classId !== ALL ? `/classes/${classId}/roster` : null);
   const [reqRev, setReqRev] = useState(0);
   // Antrag an Leitung/Administrator (Stufe 3) – nichts wird sofort geändert.
   const requestChange = async (row, type) => {
@@ -336,13 +331,6 @@ export default function Klassenliste() {
       setReqRev((n) => n + 1);
     } catch (err) { toast.push(err.message, 'error'); }
   };
-  useEffect(() => {
-    if (!classId || classId === ALL) return;
-    setData(null);
-    load();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [classId]);
-
   const toggleKlassensprecher = async (e, row) => {
     e.stopPropagation();
     const promote = row.role !== 'klassensprecher';
@@ -398,6 +386,7 @@ export default function Klassenliste() {
 
   const currentClass = classes?.find((c) => c.id === classId);
 
+  if (groups.error) return <AppLayout title="Klassenliste"><LoadError error={groups.error} retry={groups.reload} /></AppLayout>;
   if (isLeadership && (!classId || classId === ALL)) {
     const groups = (classes || []).map((c) => ({ id: c.id, name: c.name, count: c.studentCount, hint: `${c.type === 'online' ? 'Online' : 'Präsenz'} · ${WEEKDAY_SHORT[c.weekday] || ''} ${c.startTime || ''}–${c.endTime || ''}` }));
     return (
@@ -425,16 +414,16 @@ export default function Klassenliste() {
   return (
     <AppLayout title="Klassenliste" wide>
       <div className="space-y-4">
-        {isLeadership && <ClassFolders groups={(classes || []).map((c) => ({ id: c.id, name: c.name }))} selected={classId} onSelect={(id) => { setClassId(id || ''); setData(null); }} />}
-        {isTeacher && currentClass && <ClassInviteCard classId={classId} className={currentClass.name} />}
+        {isLeadership && <ClassFolders groups={(classes || []).map((c) => ({ id: c.id, name: c.name }))} selected={classId} onSelect={(id) => { setClassId(id || ''); }} />}
+        {isTeacher && currentClass && <ClassInviteCard key={classId} classId={classId} className={currentClass.name} />}
         {user.role === 'klassenlehrer' && <MyRequestsCard key={reqRev} />}
-        {user.role === 'klassenlehrer' && currentClass && currentClass.kind !== 'extra' && <PendingStudentsCard classId={classId} className={currentClass.name} onTaken={load} />}
+        {user.role === 'klassenlehrer' && currentClass && currentClass.kind !== 'extra' && <PendingStudentsCard key={classId} classId={classId} className={currentClass.name} onTaken={load} />}
         {currentClass && ['klassenlehrer', 'leitung', 'super_admin'].includes(user.role) && (
-          <ClassResetCard classId={classId} className={currentClass.name} onDone={load} />
+          <ClassResetCard key={classId} classId={classId} className={currentClass.name} onDone={load} />
         )}
         <div className="flex flex-wrap items-center gap-3">
           {!isLeadership && classes && classes.length > 1 && (
-            <select aria-label="Klasse" className="input w-auto" value={classId} onChange={(e) => setClassId(e.target.value)}>
+            <select aria-label="Klasse" className="input w-auto max-w-full" value={classId} onChange={(e) => setClassId(e.target.value)}>
               {classes.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
             </select>
           )}
@@ -445,18 +434,18 @@ export default function Klassenliste() {
           {data && <span className="text-sm text-sage-muted">{rows.length} Schüler</span>}
         </div>
 
-        {!data ? (
+        {error ? <LoadError error={error} retry={load} /> : classes && !classes.length ? <p>Keine Klasse zugewiesen.</p> : !data ? (
           <Spinner />
         ) : rows.length === 0 ? (
           <Card className="p-6 text-sage-muted text-sm">Keine Schüler gefunden.</Card>
         ) : (
           <Card className="overflow-hidden">
             <p className="sm:hidden px-4 pt-3 text-caption text-sage-muted">Tabelle lässt sich seitlich scrollen →</p>
-            <div className="overflow-x-auto" role="region" aria-label="Klassenliste, seitlich scrollbar" tabIndex={0}>
+            <div className="relative overflow-x-auto" role="region" aria-label="Klassenliste, seitlich scrollbar" tabIndex={0}>
               <table className="w-full text-sm">
                 <thead>
                   <tr className="text-left text-sage-muted border-b border-line">
-                    <th className="py-3 px-4 font-medium">Name</th>
+                    <th className="py-3 px-4 font-medium sticky left-0 bg-card">Name</th>
                     <th className="py-3 px-3 font-medium text-center"><abbr title="Anwesenheitsquote">Anw.</abbr></th>
                     <th className="py-3 px-3 font-medium text-center"><abbr title="Unentschuldigte Fehltage">Unent.</abbr></th>
                     <th className="py-3 px-3 font-medium text-center"><abbr title="Verspätung gesamt in Minuten">Versp.</abbr></th>
@@ -475,12 +464,12 @@ export default function Klassenliste() {
                       onClick={() => navigate(`/profil/${r.id}`)}
                       className="border-b border-line last:border-0 hover:bg-hover cursor-pointer"
                     >
-                      <td className="py-3 px-4 text-ivory whitespace-nowrap">
+                      <td className="py-3 px-4 text-ivory sticky left-0 bg-card">
                         {r.probation && <CircleDot size={10} className="inline mr-1.5 -mt-0.5 text-blue-400" aria-label="Probezeit" />}
                         <Link
                           to={`/profil/${r.id}`}
                           onClick={(e) => e.stopPropagation()}
-                          className="inline-flex items-center min-h-11 min-w-11 -my-2.5 hover:underline rounded"
+                          className="inline-flex items-center min-h-11 min-w-11 max-w-[35vw] [overflow-wrap:anywhere] -my-2.5 hover:underline rounded"
                         >
                           {r.name}
                         </Link>
@@ -523,7 +512,7 @@ export default function Klassenliste() {
                           onClick={(e) => { e.stopPropagation(); setMenuFor(r); }}
                           disabled={busyId === r.id}
                           aria-label={`Aktionen für ${r.name}`}
-                          className="grid place-items-center h-9 w-9 rounded-lg border border-line text-sage hover:bg-subtle transition"
+                          className="grid place-items-center h-11 w-11 rounded-lg border border-line text-sage hover:bg-subtle transition"
                         >
                           <MoreHorizontal size={18} />
                         </button>}
