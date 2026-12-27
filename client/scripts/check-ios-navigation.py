@@ -16,7 +16,8 @@ def check(browser, base, mode):
     try:
         page = context.new_page()
         page.set_default_timeout(10000)
-        page.add_init_script("""
+        if mode != "web":
+            page.add_init_script("""
             window.Capacitor = {
               isNativePlatform: () => true,
               getPlatform: () => 'ios',
@@ -31,7 +32,8 @@ def check(browser, base, mode):
         """.replace("MODE", mode))
         page.goto(base + "/#/login", wait_until="domcontentloaded")
         toggle = page.get_by_role("button", name="Kompatibilitätsmodus")
-        toggle.wait_for()
+        if mode != "web":
+            toggle.wait_for()
         if mode == "manual":
             toggle.tap()
             page.reload(wait_until="domcontentloaded")
@@ -56,6 +58,31 @@ def check(browser, base, mode):
             page.wait_for_url(base + "/#" + path)
             if mode != "ok":
                 nav.wait_for(state="visible")
+        if mode == "web":
+            for w,h in [(320,568), (667,375), (390,844)]:
+                page.set_viewport_size({"width":w,"height":h})
+                nav.get_by_text("Mehr", exact=True).tap()
+                page.wait_for_url(base + "/#/mehr")
+                main = page.locator("main.dbz-scroll")
+                page.wait_for_function("""() => {
+                    const el = document.querySelector('main.dbz-scroll');
+                    const bar = document.querySelector('.dbz-tabbar').getBoundingClientRect();
+                    return el.scrollHeight > el.clientHeight &&
+                        parseFloat(getComputedStyle(el).scrollPaddingBottom) >= innerHeight - bar.top;
+                }""")
+                main.evaluate("el => el.scrollTop = el.scrollHeight")
+                assert main.evaluate("el => el.scrollTop > 0 && window.scrollY === 0")
+                page.wait_for_function("document.querySelector('main.dbz-scroll').scrollTop > 0")
+                page.evaluate("new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))))")
+                nav.get_by_text("Mehr", exact=True).tap()
+                page.wait_for_function("() => document.querySelector('main.dbz-scroll').scrollTop === 0", polling=100)
+                search = page.get_by_placeholder("Bereich suchen")
+                search.tap()
+                nav.wait_for(state="hidden")
+                search.blur()
+                nav.wait_for(state="visible")
+                nav.get_by_text("Start", exact=True).tap()
+                page.wait_for_url(base + "/#/dashboard")
         if mode == "manual":
             page.goto(base + "/#/konto")
             toggle.tap()
@@ -85,6 +112,6 @@ def check(browser, base, mode):
 if __name__ == "__main__":
     with sync_playwright() as pw:
         browser = pw.webkit.launch()
-        for case in ("manual", "reject", "hang", "ok"):
+        for case in ("web", "manual", "reject", "hang", "ok"):
             check(browser, f"http://127.0.0.1:{int(sys.argv[1])}", case)
         browser.close()
