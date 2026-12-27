@@ -1,3 +1,4 @@
+import ServiceMetrics from '../components/ServiceMetrics.jsx';
 import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Users, GraduationCap, UserCheck, Scale } from 'lucide-react';
@@ -75,16 +76,7 @@ export default function Leitung() {
             <span className="block font-medium text-ivory">Vertretungen</span>
             <span className="text-footnote text-sage-muted">{d.coverage.undated ? `${d.coverage.undated} ohne Enddatum · bitte prüfen` : 'Keine offenen Enddaten'}</span>
           </button>
-          {d.diagnostics && <details className="py-1">
-            <summary className="cursor-pointer min-h-11 py-2.5 font-medium text-ivory">Fehlerdiagnose</summary>
-            {d.diagnostics.map(item => <div key={item.name} className="mb-3 text-footnote text-sage">
-              <strong>{item.name === 'messages' ? 'Nachrichten' : 'Anwesenheit'}</strong>
-              <p>{item.count} Vorgänge · {item.conflicts} Konflikte · {item.errors} Serverfehler</p>
-              {item.p95 != null && <p>95 % innerhalb von {item.p95} ms</p>}
-            </div>)}
-            <p className="text-caption text-sage-muted mb-2">Jeweils die letzten 200 Schreibvorgänge seit dem Serverstart. Ohne Namen und Inhalte.</p>
-            <button type="button" className="min-h-11 font-medium text-mint-light dark:text-mint" onClick={load}>Aktualisieren</button>
-          </details>}
+          <ServiceMetrics rows={d.diagnostics} refresh={load} />
         </Card>
       </Section>}
       <Section title="Strafen" className="md:mt-0" action={<button type="button" onClick={() => navigate('/strafen')} className="text-subhead text-mint-light dark:text-mint font-medium">Öffnen</button>}>

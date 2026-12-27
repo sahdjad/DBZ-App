@@ -21,7 +21,7 @@ function FamilyCodeCard({ studentId }) {
     <Card className="p-4 sm:p-5 mt-4">
       <CardHeader title="Familien-Code" subtitle="Den Eltern geben, damit sie ihr Kind verknüpfen können" icon={Users} />
       <div>
-        {!code ? <Spinner /> : <span className="font-mono text-2xl tracking-[0.3em] text-ivory bg-subtle rounded-lg px-4 py-2">{code}</span>}
+        {!code ? <Spinner /> : <span data-noi18n className="inline-block max-w-full break-all font-mono text-[clamp(20px,6vw,1.5rem)] tracking-[0.16em] text-ivory bg-subtle rounded-lg px-4 py-2">{code}</span>}
       </div>
     </Card>
   );
@@ -59,6 +59,8 @@ export default function StudentProfil() {
   if (!data || data.student.id !== id) return <AppLayout title="Profil"><Spinner /></AppLayout>;
 
   const a = data.attendance;
+  const passed = data.assignments.filter(item => item.status === 'passed').length;
+  const corrections = data.assignments.filter(item => item.status === 'revision_required').length;
   return (
     <AppLayout title={data.student.name}>
       <button onClick={() => navigate(-1)} className="hidden">
@@ -74,8 +76,8 @@ export default function StudentProfil() {
         {/* Anwesenheit */}
         <Card className="p-4 sm:p-5">
           <CardHeader title="Anwesenheit" icon={CalendarCheck} />
-          <div className="flex items-center gap-4">
-            <Ring value={rate(a)} size={84} stroke={8} label={`${rate(a)}%`} sublabel="Anwesend" />
+          <div className="flex flex-wrap items-center gap-4">
+            <Ring value={rate(a)} size={84} stroke={8} label={a.sessions ? `${rate(a)}%` : '–'} sublabel="Anwesend" />
             <div className="text-sm space-y-1">
               <div>Anwesend: <span className="text-ivory">{a.present}</span></div>
               <div>Verspätet: <span className="text-ivory">{a.late}</span></div>
@@ -92,12 +94,17 @@ export default function StudentProfil() {
         {/* Aufgaben */}
         <Card className="md:col-span-2 p-5">
           <CardHeader title="Aufgaben" icon={BookOpen} />
+          {!!data.assignments.length && <div className="home-progress mb-3">
+            <div className="flex flex-wrap justify-between gap-2 text-subhead"><strong>{passed} von {data.assignments.length} bestanden</strong>
+              {corrections > 0 && <span className="text-status-late">Überarbeiten · {corrections}</span>}</div>
+            <progress aria-label="Bestandene Aufgaben" max={data.assignments.length} value={passed} />
+          </div>}
           <div className="divide-y divide-line">
             {data.assignments.length === 0 ? (
               <p className="p-4 text-sage-muted text-sm">Keine Aufgaben.</p>
             ) : (
               data.assignments.map((asg) => (
-                <div key={asg.id} className="relative py-3 flex items-center justify-between gap-3">
+                <div key={asg.id} className="relative py-3 flex flex-wrap items-center justify-between gap-3">
                   <div className="min-w-0">
                     {user.role === 'eltern'
                       ? <Link className="block text-mint-light dark:text-mint font-medium py-1 [overflow-wrap:anywhere] after:absolute after:inset-0" data-noi18n to={familyTasks(id, asg.id)}>{asg.title}</Link>
@@ -121,12 +128,12 @@ export default function StudentProfil() {
           <CardHeader title="Verspätungen & Fehlzeiten" subtitle="Wann genau und wie viele Minuten" icon={CalendarCheck} />
           <ul className="divide-y divide-line">
             {a.records.filter((r) => r.status !== 'present').map((r, i) => (
-              <li key={i} className="py-2.5 flex items-center justify-between gap-3">
+              <li key={i} className="py-2.5 flex flex-wrap items-center justify-between gap-3">
                 <div>
                   <div className="text-ivory text-sm">{fmtDay(r.date)}</div>
                   {r.note && <div className="text-caption text-sage-muted">{r.note}</div>}
                 </div>
-                <div className="flex items-center gap-3">
+                <div className="flex flex-wrap items-center gap-3">
                   {r.status === 'late' && r.minutesLate > 0 && (
                     <span className="font-mono text-status-late text-sm">{r.minutesLate} Min</span>
                   )}

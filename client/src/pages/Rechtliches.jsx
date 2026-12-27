@@ -7,7 +7,7 @@ import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { ArrowLeft } from 'lucide-react';
 
-const STAND = 'November 2026';
+const STAND = 'Dezember 2026';
 
 function useLegal() {
   const [legal, setLegal] = useState(null);
@@ -217,6 +217,7 @@ export function Datenschutz() {
         Tab. Nach der Abgabe wird dieser Entwurf entfernt. Das ist für den Betrieb erforderlich (§ 25 Abs. 2 TDDDG); eine Einwilligung ist dafür nicht nötig.
       </P>
 
+      <P>Die Gerätediagnose zählt Fehler und Verzögerungen nur bis zum Neuladen und übermittelt diese Zähler nicht. Für die Betriebsübersicht hält der Server je Bereich bis zu 200 Messungen mit Antwortzeit und Status im Arbeitsspeicher. Diese Messungen enthalten keine Namen oder Nachrichten.</P>
       <H2>9. Wie lange wir Daten speichern</H2>
       <UL>
         <li>Konto- und Schuldaten: solange die Person Schülerin/Schüler, Elternteil oder Mitarbeitende/r ist. Danach löschen wir sie, soweit keine gesetzlichen Pflichten entgegenstehen. Ein Konto lässt sich in der App unter „Konto“ selbst löschen.</li>

@@ -129,11 +129,11 @@ export default function Kalender() {
       <div className={view === 'month' ? 'lg:grid lg:grid-cols-[minmax(0,1fr)_22rem] xl:grid-cols-[minmax(0,1fr)_26rem] lg:gap-6 items-start' : ''}>
       <Card className="p-4 sm:p-5">
         {/* Kopfzeile: Monat groß, Blättern + Heute rechts, darunter die Ansicht */}
-        <div className="flex items-center gap-1 mb-3">
+        <div className="school-calendar-head flex flex-wrap items-center gap-1 mb-3">
           <h2 className="text-lg sm:text-title2 break-words font-bold text-ivory capitalize mr-auto min-w-0 leading-tight">{title}</h2>
-          <button onClick={goToday} className="text-subhead font-medium px-3 h-9 rounded-full text-mint-light dark:text-mint hover:bg-hover">Heute</button>
-          <button onClick={() => move(-1)} className="grid place-items-center shrink-0 h-11 w-11 rounded-full text-mint-light dark:text-mint hover:bg-hover" aria-label="Zurück"><ChevronLeft size={22} /></button>
-          <button onClick={() => move(1)} className="grid place-items-center shrink-0 h-11 w-11 rounded-full text-mint-light dark:text-mint hover:bg-hover" aria-label="Weiter"><ChevronRight size={22} /></button>
+          <button onClick={goToday} className="text-subhead font-medium px-3 min-h-[44px] rounded-full text-mint-light dark:text-mint hover:bg-hover">Heute</button>
+          <button onClick={() => move(-1)} className="grid place-items-center shrink-0 h-[44px] w-[44px] rounded-full text-mint-light dark:text-mint hover:bg-hover" aria-label="Zurück"><ChevronLeft size={22} /></button>
+          <button onClick={() => move(1)} className="grid place-items-center shrink-0 h-[44px] w-[44px] rounded-full text-mint-light dark:text-mint hover:bg-hover" aria-label="Weiter"><ChevronRight size={22} /></button>
         </div>
         <Segmented className="w-full mb-3" options={[['year', 'Jahr'], ['month', 'Monat'], ['week', 'Woche'], ['day', 'Tag']]} value={view} onChange={changeView} />
         <div className="flex flex-wrap items-center gap-2 mb-4">
@@ -222,18 +222,18 @@ function WeekView({ cursor, today, byDate, onPick, onEvent }) {
   return (
     <>
       {/* iPhone: Agenda – Tage untereinander, leere Tage kompakt */}
-      <div className="md:hidden divide-y divide-line/70 border-y border-line/70 -mx-4 sm:-mx-5">
+      <div className="school-week md:hidden divide-y divide-line/70 border-y border-line/70 -mx-4 sm:-mx-5">
         {days.map((d) => {
           const evs = byDate[key(d)] || [];
           const isToday = sameDay(d, today);
           return (
             <div key={key(d)} className="flex gap-3 px-4 sm:px-5 py-2.5">
-              <button onClick={() => onPick(d)} className="w-11 shrink-0 text-center leading-none pt-0.5" aria-label={`${d.toLocaleDateString('de-DE', { weekday: 'long', day: 'numeric', month: 'long' })} öffnen`}>
-                <span className={`block text-caption font-semibold uppercase ${isToday ? 'text-status-absent' : 'text-sage-muted'}`}>{WEEKDAYS[mondayIndex(d)]}</span>
+              <button onClick={() => onPick(d)} className="w-11 min-h-11 self-start shrink-0 text-center leading-none pt-0.5" aria-label={`${d.toLocaleDateString('de-DE', { weekday: 'long', day: 'numeric', month: 'long' })} öffnen`}>
+                <span className={`block text-caption font-semibold uppercase ${isToday ? 'text-mint-light dark:text-mint' : 'text-sage-muted'}`}>{WEEKDAYS[mondayIndex(d)]}</span>
                 <span className={`mt-1 mx-auto grid place-items-center h-8 w-8 rounded-full text-body font-semibold font-mono ${isToday ? 'bg-mint text-onaccent' : 'text-ivory'}`}>{d.getDate()}</span>
               </button>
               <div className="min-w-0 flex-1 space-y-1 self-center">
-                {evs.length === 0 ? <span className="text-footnote text-sage-muted/70">–</span> : evs.map((e, i) => <EventChip key={i} e={e} onClick={() => onEvent(e)} />)}
+                {evs.length === 0 ? <span className="text-footnote text-sage-muted">Keine Termine</span> : evs.map((e, i) => <EventChip key={i} e={e} wrap onClick={() => onEvent(e)} />)}
               </div>
             </div>
           );
@@ -248,7 +248,7 @@ function WeekView({ cursor, today, byDate, onPick, onEvent }) {
           return (
             <div key={key(d)} className={`min-h-[12rem] flex flex-col ${isToday ? 'bg-mint/[0.04]' : ''}`}>
               <button onClick={() => onPick(d)} className="px-2 pt-2 pb-1.5 text-left border-b border-line/60 hover:bg-hover/60">
-                <div className={`text-caption font-semibold uppercase ${isToday ? 'text-status-absent' : 'text-sage-muted'}`}>{WEEKDAYS[mondayIndex(d)]}</div>
+                <div className={`text-caption font-semibold uppercase ${isToday ? 'text-mint-light dark:text-mint' : 'text-sage-muted'}`}>{WEEKDAYS[mondayIndex(d)]}</div>
                 <div className={`mt-0.5 inline-grid place-items-center h-7 min-w-[1.75rem] px-1 rounded-full text-body font-semibold font-mono ${isToday ? 'bg-mint text-onaccent' : 'text-ivory'}`}>{d.getDate()}</div>
               </button>
               <div className="p-1.5 space-y-1 flex-1">
@@ -308,7 +308,7 @@ function YearView({ cursor, today, byDate, onPickMonth }) {
 function EventChip({ e, onClick, wrap = false }) {
   const c = eventColor(e);
   return (
-    <button onClick={onClick} className={`w-full text-left text-caption font-medium text-ivory rounded-md px-1.5 py-1 flex gap-1.5 hover:brightness-95 ${wrap ? 'items-start' : 'items-center truncate'}`} style={{ background: `${c}24`, boxShadow: `inset 2px 0 0 ${c}` }}>
+    <button onClick={onClick} disabled={!e.editable} className={`school-event w-full text-left text-caption font-medium text-ivory rounded-md px-1.5 py-1 flex gap-1.5 hover:brightness-95 ${wrap ? 'items-start' : 'items-center truncate'}`} style={{ background: `${c}24`, boxShadow: `inset 2px 0 0 ${c}` }}>
       <span className="h-1.5 w-1.5 rounded-full shrink-0" style={{ background: c }} />
       <span className={wrap ? 'line-clamp-3 break-words' : 'truncate'}>{e.time && !e.allDay ? `${e.time} ` : ''}{e.scope === 'class' && e.className ? `${e.className}: ` : ''}{e.title}</span>
     </button>

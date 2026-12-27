@@ -282,7 +282,9 @@ test('Betriebsstatus nur für Super-Admin und Passwortlink über lokalen Testdie
     delete process.env.EXPOSE_RESET_LINK;
     const { data } = await admin('GET', '/admin/services');
     assert.equal(data.mail && data.sender, true);
-    assert.deepEqual(Object.keys(data).sort(), ['apple','contact','mail','register','sender','uploads']);
+    assert.ok(data.diagnostics.some(row => row.name === 'dashboard'));
+    for (const row of data.diagnostics) assert.deepEqual(Object.keys(row).sort(), ['conflicts','count','errors','name','p95']);
+    assert.deepEqual(Object.keys(data).sort(), ['apple','contact','diagnostics','mail','register','sender','uploads']);
     const email = 'mailtest@example.org';
     const created = await admin('POST', '/admin/users', { email, role: 'schueler', password: 'demo1234', classIds: ['class_3'], name: 'Mail Test' });
     assert.ok(created.data.user);

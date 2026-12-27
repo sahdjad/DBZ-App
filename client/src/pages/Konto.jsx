@@ -1,3 +1,4 @@
+import { deviceHealth } from '../lib/deviceHealth.js';
 import SimpleModeButton from '../components/SimpleModeButton.jsx';
 import { setTabFallback, useTabFallback } from '../lib/simpleMode.js';
 import { useEffect, useState } from 'react';
@@ -673,6 +674,13 @@ function AppVersionCard() {
   return (
     <Card className="p-4 sm:p-5">
       <CardHeader title="App-Version" subtitle="Die App aktualisiert sich beim Öffnen automatisch" icon={RefreshCw} />
+      <details className="text-footnote mb-3" onToggle={e=>{
+        if(e.currentTarget.open) e.currentTarget.querySelector('output').textContent = deviceHealth.errors + ' / ' + deviceHealth.stalls;
+      }}>
+        <summary className="min-h-11 py-3 font-medium">Gerätediagnose</summary>
+        <p>Fehler / Verzögerungen <output className="font-semibold tabular-nums" /></p>
+        <p className="text-sage-muted">Nur auf diesem Gerät seit dem letzten Laden. Verzögerungen über 1,5 Sekunden können auch durch das Betriebssystem entstehen.</p>
+      </details>
       <div className="flex items-center justify-between gap-3 flex-wrap">
         <div className="text-sm text-sage">Stand: <span className="text-ivory">{buildLabel()}</span></div>
         <Button size="sm" variant="outline" onClick={check} loading={busy}><RefreshCw size={16} /> Nach Updates suchen</Button>

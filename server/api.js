@@ -537,8 +537,13 @@ function requireAuth(req, res, next) {
   if (substituteExpired(user) && !OPEN_WHEN_EXPIRED.test(req.path))
     return res.status(403).json({ error: `Deine Vertretung ist am ${user.validUntil.split('-').reverse().join('.')} abgelaufen. Bitte wende dich an die Leitung.`, expired: true });
   req.user = user;
-  if (!inSandbox() && req.method === 'POST') {
-    const area = /^[/]threads(?:[/][^/]+[/]messages)?$|^[/]broadcasts$/.test(req.path) ? recent.messages
+  if (!inSandbox()) {
+    const readArea = { '/dashboard': recent.dashboard, '/review-queue': recent.review,
+      '/assignments': recent.homework, '/notifications': recent.notifications };
+    const area = req.method === 'GET' ? readArea[req.path] : req.method !== 'POST' ? null
+      : /^[/]assignments[/][^/]+[/]submit$/.test(req.path) ? recent.homework
+      : /^[/]submissions[/][^/]+[/]review$/.test(req.path) ? recent.review
+      : /^[/]threads(?:[/][^/]+[/]messages)?$|^[/]broadcasts$/.test(req.path) ? recent.messages
       : /^[/]sessions[/][^/]+[/]attendance$/.test(req.path) ? recent.attendance : null;
     if (area) {
       const start = performance.now();
@@ -2437,7 +2442,7 @@ router.post('/students/:id/probation', requireAuth, requireRole(TEACHING_ROLES),
 
 // Pro Prozess maximal 200 Messungen je Bereich. Keine Texte, Konten, URLs
 // oder IDs. Die Demo darf die Live-Messungen weder sehen noch verändern.
-const recent = { messages: [], attendance: [] };
+const recent = { messages: [], attendance: [], dashboard: [], homework: [], review: [], notifications: [] };
 function serviceStats() {
   if (inSandbox()) return null;
   return Object.entries(recent).map(([name, rows]) => {
@@ -9052,6 +9057,7 @@ router.get('/admin/services', requireAuth, requireRole(ROLES.SUPER_ADMIN), (_req
   const mail = emailMode() === 'http';
   const legal = legalInfo();
   res.json({
+    diagnostics: serviceStats(),
     mail, sender: mail && !!process.env.EMAIL_FROM?.trim(),
     apple: apnsEnabled(), uploads: useR2() ? 'R2' : useSupabaseFiles ? 'Supabase' : 'Lokal',
     contact: !!legal.email?.trim(), register: !!legal.register?.trim(),

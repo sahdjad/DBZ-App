@@ -1,3 +1,4 @@
+import { watchDevice } from './lib/deviceHealth.js';
 import React from 'react';
 import ReactDOM from 'react-dom/client';
 import { HashRouter } from 'react-router-dom';
@@ -16,6 +17,8 @@ import './index.css';
 import { initI18n } from './i18n/index.js';
 
 // Theme (System/Hell/Dunkel) vor dem Rendern anwenden – kein Aufblitzen.
+const stopWatching = watchDevice();
+if (import.meta.hot) import.meta.hot.dispose(stopWatching);
 initTheme();
 initDisplay();
 installHaptics();

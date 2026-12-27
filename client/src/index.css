@@ -1348,3 +1348,28 @@ html.dbz-simple-ios *, html.dbz-simple-ios *::before, html.dbz-simple-ios *::aft
 }
 .chat-write button { width: 44px; height: 44px; padding: 0; color: rgb(var(--c-mint)); border-radius: 50%; }
 .chat-write button:active { background: rgb(var(--c-subtle)); }
+
+/* Gemeinsame Bedienelemente der Schulansichten */
+:root { --school-touch: 44px; --school-gap: .75rem; --school-radius: 1rem; }
+.dbz-page :is(a,button,summary,input,textarea,select):focus-visible {
+  outline: 2px solid rgb(var(--c-mint));
+  outline-offset: 2px;
+}
+.school-week .school-event {
+  border-radius: var(--school-radius);
+  min-height: var(--school-touch);
+  gap: var(--school-gap);
+  padding: .6rem .8rem;
+  font-size: .925rem;
+}
+@media (max-width:767px) {
+  .dbz-page :is(.input,select,textarea) { min-height: var(--school-touch); font-size:max(16px,1rem); }
+  .dbz-page summary { min-height: var(--school-touch); }
+  .dbz-page :is(h2,h3,h4,dt,dd) { overflow-wrap:anywhere; }
+  html:is([data-text='max'],[data-text='xxl']) .dbz-page :is(.school-event,.home-progress > div) { flex-wrap:wrap; }
+}
+@media (max-width:767px) {
+  html:is([data-text='max'],[data-text='xxl']) .school-calendar-head h2 { flex-basis:100%; }
+  html:is([data-text='max'],[data-text='xxl']) .school-calendar-head button:first-of-type { margin-right:auto; padding-inline:4px; }
+  html:is([data-text='max'],[data-text='xxl']) [data-route^="/profil/"] .whitespace-nowrap { white-space:normal; overflow-wrap:anywhere; }
+}

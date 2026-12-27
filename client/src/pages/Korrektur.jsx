@@ -1,4 +1,6 @@
-import { useRef, useEffect, useMemo, useState } from 'react';
+import ReviewWave from '../components/ReviewWave.jsx';
+import { mmss } from '../lib/recording.js';
+import { useImperativeHandle, useRef, useEffect, useMemo, useState } from 'react';
 import { RotateCcw, Download, EyeOff, Pin, ChevronLeft, ChevronUp, ChevronDown, Search, Mic, Inbox as InboxIcon, Clock } from 'lucide-react';
 import LoadError from '../components/LoadError.jsx';
 import AppLayout from '../components/AppLayout.jsx';
@@ -47,13 +49,20 @@ export default function Korrektur() {
 const EMPTY_FORM = { outcome: 'passed', gradeLabel: '', feedbackText: '', shareWithParents: false, tajwid: '', pronunciation: '', fluency: '', memorization: '', errorCount: '' };
 const SCORES = [['tajwid', 'Tajwid'], ['pronunciation', 'Aussprache'], ['fluency', 'Flüssigkeit'], ['memorization', 'Hifz'], ['errorCount', 'Fehler']];
 
-function ReviewForm({ sub, onSaved, saveLabel = 'Feedback freigeben' }) {
+function ReviewForm({ marker, sub, onSaved, saveLabel = 'Feedback freigeben' }) {
   const toast = useToast();
   const [form, setForm] = useState(() => ({
     ...Object.fromEntries(Object.keys(EMPTY_FORM).map((k) => [k, sub.review?.[k] ?? EMPTY_FORM[k]])),
     outcome: sub.status === 'revision_required' ? 'revision' : 'passed',
     revision: sub.revision ?? 0,
   }));
+  const field = useRef(null);
+  useImperativeHandle(marker, () => (index, seconds) => {
+    const stamp = '[#' + index + ' · ' + mmss(seconds) + '] ';
+    setForm(prev => ({ ...prev, feedbackText: (prev.feedbackText ? prev.feedbackText.trimEnd() + '\n' : '') + stamp }));
+    field.current?.focus();
+    requestAnimationFrame(() => { const el=field.current; if(el) el.setSelectionRange(el.value.length,el.value.length); });
+  }, []);
   const [conflict, setConflict] = useState(null);
   const [busy, setBusy] = useState(false);
   const set = (k) => (e) => setForm({ ...form, [k]: e.target.value });
@@ -75,7 +84,7 @@ function ReviewForm({ sub, onSaved, saveLabel = 'Feedback freigeben' }) {
       <Segmented className="w-full" options={[['passed', 'Bestanden'], ['revision', 'Überarbeiten']]} value={form.outcome} onChange={(v) => setForm({ ...form, outcome: v })} />
       <label className="block">
         <span className="text-footnote font-medium text-sage">Rückmeldung an den Schüler</span>
-        <textarea className="input mt-1" rows={3} value={form.feedbackText} onChange={set('feedbackText')} placeholder="z. B. Schön gelesen, achte auf die Madd-Längen" />
+        <textarea ref={field} className="input mt-1" rows={3} value={form.feedbackText} onChange={set('feedbackText')} placeholder="z. B. Schön gelesen, achte auf die Madd-Längen" />
       </label>
       <label className="flex min-h-11 items-center gap-3 cursor-pointer">
         <input type="checkbox" className="h-5 w-5 shrink-0 accent-mint"
@@ -112,7 +121,7 @@ function ReviewForm({ sub, onSaved, saveLabel = 'Feedback freigeben' }) {
 }
 
 // Zeitmarken und Abspieltempo bleiben nur im geöffneten Player.
-function ReviewAudio({subId, file, index}) {
+function ReviewAudio({subId, file, index, mark}) {
   const player = useRef(null);
   const [speed, setSpeed] = useState(1);
   const [ready,setReady] = useState(false);
@@ -132,6 +141,7 @@ function ReviewAudio({subId, file, index}) {
       onError={()=>{setError(true);setReady(false);}}
       onRateChange={e=>setSpeed(e.currentTarget.playbackRate)}
       onPlay={e=>{for(const other of document.querySelectorAll('audio[data-review]')) if(other!==e.currentTarget && !other.paused) other.pause();}}/>
+    {ready && <ReviewWave key={url} player={player} url={url} index={index} mark={mark} />}
     {error && <p role="alert" className="text-sm text-status-absent">Aufnahme konnte nicht geladen werden.</p>}
     <div className="flex flex-wrap items-center justify-between gap-1 mt-1 text-sage text-footnote">
       <button type="button" className="inline-flex items-center gap-1 min-h-11 disabled:opacity-50" disabled={!ready}
@@ -145,7 +155,7 @@ function ReviewAudio({subId, file, index}) {
 }
 
 // Dateien und Text einer Abgabe.
-function SubmissionContent({ sub }) {
+function SubmissionContent({ sub, mark }) {
   return (
     <>
       {sub.text && <p data-noi18n className="text-body text-sage whitespace-pre-line">{sub.text}</p>}
@@ -154,7 +164,7 @@ function SubmissionContent({ sub }) {
           {sub.files.map((f,i) => (
             <div key={f.id}>
               {String(f.mediaType || '').startsWith('audio') ? <>
-                <ReviewAudio subId={sub.id} file={f} index={audioCount({files:sub.files.slice(0,i+1)})}/>
+                <ReviewAudio mark={mark} subId={sub.id} file={f} index={audioCount({files:sub.files.slice(0,i+1)})}/>
                 <KeepToggle subId={sub.id} file={f}/>
               </> : <FileAttachment url={`/api/submissions/${sub.id}/file/${f.id}`} name={f.originalName} mediaType={f.mediaType} />}
             </div>
@@ -168,6 +178,7 @@ function SubmissionContent({ sub }) {
 
 // Kompakte Karte für die Wochenübersicht (unverändertes Verhalten).
 function ReviewCard({ sub, onDone }) {
+  const marker = useRef(null);
   const [open, setOpen] = useState(false);
   return (
     <Card className="p-3 bg-subtle/40">
@@ -179,8 +190,8 @@ function ReviewCard({ sub, onDone }) {
         <Button size="sm" variant="outline" onClick={() => setOpen((o) => !o)}>{open ? 'Schließen' : 'Bewerten'}</Button>
       </div>
       <SameDayWarning sameDay={sub.sameDay} />
-      <div className="mt-3 space-y-2"><SubmissionContent sub={sub} /></div>
-      {open && <div className="mt-4 border-t border-line pt-4"><ReviewForm key={`${sub.id}:${sub.revision}`} sub={sub} onSaved={onDone} /></div>}
+      <div className="mt-3 space-y-2"><SubmissionContent sub={sub} mark={open ? (...args)=>marker.current?.(...args) : null} /></div>
+      {open && <div className="mt-4 border-t border-line pt-4"><ReviewForm marker={marker} key={`${sub.id}:${sub.revision}`} sub={sub} onSaved={onDone} /></div>}
     </Card>
   );
 }
@@ -359,6 +370,7 @@ function InboxRow({ s, active, onOpen }) {
 }
 
 function Detail({ sub, pos, total, onPrev, onNext, onBack, onSaved, hasNext }) {
+  const marker = useRef(null);
   const late = isLate(sub);
   const r = sub.review;
   return (
@@ -386,7 +398,7 @@ function Detail({ sub, pos, total, onPrev, onNext, onBack, onSaved, hasNext }) {
           </p>
           <SameDayWarning sameDay={sub.sameDay} />
         </header>
-        <div className="space-y-3"><SubmissionContent sub={sub} /></div>
+        <div className="space-y-3"><SubmissionContent sub={sub} mark={(...args)=>marker.current?.(...args)} /></div>
         {r && (
           <div className="rounded-xl bg-subtle/50 border border-line/60 p-3 text-footnote text-sage space-y-1">
             <div className="font-semibold text-ivory">Bisherige Bewertung{r.gradeLabel ? `: ${r.gradeLabel}` : ''}</div>
@@ -397,7 +409,7 @@ function Detail({ sub, pos, total, onPrev, onNext, onBack, onSaved, hasNext }) {
         )}
         <div className="border-t border-line/60 pt-4">
           <h3 className="text-headline font-semibold text-ivory mb-3">{r ? 'Neu bewerten' : 'Bewerten'}</h3>
-          <ReviewForm key={`${sub.id}:${sub.revision}`} sub={sub} onSaved={onSaved} saveLabel={hasNext ? 'Speichern und weiter' : 'Speichern'} />
+          <ReviewForm marker={marker} key={`${sub.id}:${sub.revision}`} sub={sub} onSaved={onSaved} saveLabel={hasNext ? 'Speichern und weiter' : 'Speichern'} />
         </div>
       </div>
     </Card>

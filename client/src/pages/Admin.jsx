@@ -1,3 +1,4 @@
+import ServiceMetrics from '../components/ServiceMetrics.jsx';
 import { useEffect, useState } from 'react';
 import { useSearchParams, useNavigate } from 'react-router-dom';
 import { Users2, School, Settings, ScrollText, Plus, Download, Mail, Copy, KeyRound, CheckCircle2, ShieldCheck, XCircle, Link2, UserCheck, RotateCcw, Search, ChevronRight, Check, Database, CalendarClock } from 'lucide-react';
@@ -1166,6 +1167,7 @@ function ServiceStatus() {
               </div>
             ))}
           </dl>
+          <ServiceMetrics rows={status.diagnostics} refresh={load} />
           <p className="mt-2 text-caption text-sage-muted">Die Anzeige prüft die Einstellungen. Bitte den Empfang von E-Mails und Push-Mitteilungen am Gerät testen.</p>
         </>
       )}

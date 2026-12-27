@@ -38,6 +38,18 @@ function StudentAssignment({ id }) {
   const [text, setText] = useState('');
   const [files, setFiles] = useState([]); // File[]
   const [busy, setBusy] = useState(false);
+  const sending = useRef(false);
+  const [offline,setOffline] = useState(!navigator.onLine);
+  const [failed,setFailed] = useState(false);
+  useEffect(() => {
+    const update = () => setOffline(!navigator.onLine);
+    window.addEventListener('online',update);
+    window.addEventListener('offline',update);
+    return () => {
+      window.removeEventListener('online',update);
+      window.removeEventListener('offline',update);
+    };
+  }, []);
 
   // Audioaufnahme: läuft über Seitenwechsel weiter (lib/RecorderContext.jsx).
   const recorder = useHomeworkRecorder();
@@ -58,14 +70,16 @@ function StudentAssignment({ id }) {
   useEffect(() => { load(); /* eslint-disable-next-line */ }, [id]);
 
   const submit = async () => {
-    if (busy || conflict) return;
-    // Läuft noch eine Aufnahme für diese Hausaufgabe: erst beenden (wird gesichert).
-    if (recorder.state !== 'idle' && recorder.target?.id === id) await recorder.stop();
-    const takes = recorder.takesFor(id);
-    const all = [...files, ...takes.map((t, i) => recorder.toFile(t, i))];
-    if (!text.trim() && all.length === 0) return toast.push('Bitte Text oder Datei hinzufügen', 'error');
+    if (busy || conflict || offline || sending.current) return;
+    sending.current = true;
     setBusy(true);
+    setFailed(false);
     try {
+      // Läuft noch eine Aufnahme für diese Hausaufgabe: erst beenden (wird gesichert).
+      if (recorder.state !== 'idle' && recorder.target?.id === id) await recorder.stop();
+      const takes = recorder.takesFor(id);
+      const all = [...files, ...takes.map((t, i) => recorder.toFile(t, i))];
+      if (!text.trim() && all.length === 0) return toast.push('Bitte Text oder Datei hinzufügen', 'error');
       const form = new FormData();
       form.set('revision', String(data.submission ? data.submission.revision ?? 0 : -1));
       if (text.trim()) form.set('text', text.trim());
@@ -78,9 +92,11 @@ function StudentAssignment({ id }) {
       setFiles([]);
       await load();
     } catch (err) {
+      if (!err.status || err.status >= 500) setFailed(true);
       if (err.status === 409) setConflict(err.message);
       toast.push(err.message, 'error');
     } finally {
+      sending.current = false;
       setBusy(false);
     }
   };
@@ -262,7 +278,10 @@ function StudentAssignment({ id }) {
               <p>{conflict}</p>
               <Button variant="outline" type="button" onClick={load}>Neue Fassung laden</Button>
             </div>}
-            <Button onClick={() => submit()} disabled={busy || !!conflict || (blockedToday && (files.some(isAudio) || recorder.takesFor(id).length > 0)) || (blockedWritten && (text.trim() || files.some((f) => !isAudio(f))))}>
+            {(offline || failed) && <p role="status" className="text-sm text-sage py-2">
+              {offline ? 'Offline. Lass diese Seite geöffnet und sende nach der Verbindung erneut.' : 'Versand nicht bestätigt. Prüfe den Abgabestand vor einem neuen Versuch.'}
+            </p>}
+            <Button onClick={() => submit()} disabled={offline || busy || !!conflict || (blockedToday && (files.some(isAudio) || recorder.takesFor(id).length > 0)) || (blockedWritten && (text.trim() || files.some((f) => !isAudio(f))))}>
               <Upload size={18} /> {busy ? 'Senden …' : recorder.state !== 'idle' && recorder.target?.id === id ? 'Aufnahme beenden und abgeben' : 'Abgeben'}
             </Button>
             <p className="text-caption text-sage-muted flex items-start gap-1.5"><Lock size={13} className="shrink-0 mt-0.5" aria-hidden="true" /> Abgegebene Aufnahmen können nicht mehr gelöscht werden. Du kannst aber jederzeit weitere Aufnahmen nachreichen, solange die Abgabe offen ist.</p>
