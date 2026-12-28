@@ -461,7 +461,7 @@ export default function AppLayout({ children, title, back, actions, mobileTitleA
 
   return (
     <NavContext.Provider value={nav}>
-    <div className="app-h flex bg-bg overflow-hidden">
+    <div className={`app-h flex bg-bg overflow-hidden ${isNativeShell() ? "" : "dbz-web-layout"}`}>
       {/* Angeheftet – iPad hochkant (md): schmale Leiste */}
       {pinned && <aside className="hidden md:flex lg:hidden w-[5.5rem] shrink-0 app-h">
         <div className="nav-surface nav-glass flex flex-col h-full w-full" style={{ paddingTop: 'calc(env(safe-area-inset-top) + var(--dbz-edge, 0px))' }}>
