@@ -1,5 +1,5 @@
 import { pack, inspect } from '../server/archive.js';
-import { loadBackup } from '../server/backup.js';
+import { loadBackup, backupProblems } from '../server/backup.js';
 import { readFile } from '../server/files.js';
 import { runArchives } from './dailyArchive.mjs';
 
@@ -12,7 +12,7 @@ async function manual() {
   } else if (!(command === 'verify' || (command === 'extract' && arg))) {
     throw Error('daily | watch | pack ZIEL SICHERUNGSNAME | verify ARCHIV | extract ARCHIV NEUES_ZIEL');
   }
-  const count = await inspect(dir, secret, command === 'extract' ? arg : undefined);
+  const count = await inspect(dir, secret, command === 'extract' ? arg : undefined, command === 'verify' ? backupProblems : undefined);
   console.log('Datenbestand und ' + count + ' Anhänge geprüft.');
 }
 

@@ -240,7 +240,17 @@ test('Verspätungsimport prüft erneut und überschreibt keinen Eintrag', async 
     rows = [{ date: date(-3), name: pupil, minutes: 22 }];
   const u = db.all('users').find((x) => x.id === pupil);
   u.createdAt = date(-10) + 'T10:00:00Z';
-  await day(-3);
+  const sessionId=(await day(-3)).split('/').pop();
+  const lesson=db.all('sessions').find(s=>s.id===sessionId);
+  db.all('sessions').push({...lesson,id:'parallel'});
+  try {
+    assert.equal((await ok(teacher,url,{rows})).confirm,null);
+  } finally { db.all('sessions').pop(); }
+  const expected=lesson.expectedIds;
+  lesson.expectedIds=[];
+  try {
+    assert.equal((await ok(teacher,url,{rows})).confirm,null);
+  } finally { lesson.expectedIds=expected; }
   assert.equal((await send('bklassenlehrer', url, { rows })).status, 403);
   assert.equal((await ok(teacher, url, { rows: [...rows, ...rows] })).confirm, null);
   const { confirm, preview } = await ok(teacher, url, { rows });

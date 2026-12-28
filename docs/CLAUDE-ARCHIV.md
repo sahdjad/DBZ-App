@@ -1,0 +1,13 @@
+# DBZ · Übergabe für den produktiven Archivdienst
+
+Der Betreiber übernimmt die Inbetriebnahme zusammen mit Claude. Der Produktionsbetrieb ist noch nicht bestätigt. Bestehende Sicherungen unangetastet lassen. Keine Passwörter oder Datenbankinhalte in Chat, Git oder Ausgaben kopieren.
+
+1. Prüfe auf dem vorgesehenen Rechner, welcher Dienst die Sicherung ausführt. Bei einem separaten Dienst `node scripts/archive.mjs watch` verwenden. Der Timer im Webdienst ist optional und läuft nur im wachen Prozess. Keine zweite Automatik ohne Prüfung parallel starten.
+2. Prüfe die vorhandene Konfiguration gemäß docs/SICHERUNG.md. Erforderlich sind die echte Quelle der Tageskopie und der Anhänge, ein dauerhaftes separates Ziel DBZ_ARCHIVE_DIR außerhalb des Projekts und ein getrennt verwahrtes Geheimnis DBZ_ARCHIVE_PASSWORD mit mindestens 20 Zeichen. Das bestehende Passwort darf nicht ersetzt werden. Wenn das Archiv mit einem älteren Schlüssel erstellt wurde, muss dieser verfügbar bleiben.
+3. Erst nach Klärung der Quelle auf dem Archivdienst `node scripts/archive.mjs daily` aufrufen. Das liest die aktuelle Tageskopie und Anhänge und erstellt oder prüft den Tagesordner. Die neue Prüfung kontrolliert zusätzlich die Struktur der Datenbank, das Vorhandensein eines aktiven Administrators mit Passwort-Hash und die Anhanggrößen.
+4. Eine vorhandene Kopie mit `node scripts/archive.mjs verify /absoluter/Pfad/dbz-JJJJ-MM-TT` prüfen. Bei Fehler keine produktive Wiederherstellung auslösen. Keine Archive in den Projektordner legen.
+5. Für einen Wiederherstellungstest ein isoliertes, verschlüsseltes Testlaufwerk ohne Produktionszugriff und ohne ausgehende Benachrichtigungen verwenden. Mit `node scripts/archive.mjs extract ARCHIV NEUES_ZIEL` in ein neues Unterverzeichnis entpacken. Dieses enthält danach unverschlüsselte personenbezogene Daten. Nur berechtigte Personen dürfen darauf zugreifen. Niemals das Live-Datenverzeichnis als Ziel wählen.
+6. Das Testsystem ohne produktive Speicher-, E-Mail- oder Push-Verbindungen starten. Anmelden, Klassen- und Anwesenheitszahlen mit dem gesicherten Stand vergleichen und stichprobenartig einen Anhang, eine Korrektur und ein Zeugnis öffnen. Testdaten anschließend nach dem Löschkonzept entfernen.
+7. Dokumentiere Datum, Ergebnis, anonymisierte Anzahlen, Wiederherstellungsdauer und nächsten Prüftermin. Kontrolliere den automatischen Lauf am Folgetag. Der Status im Adminbereich bestätigt nur Läufe des Webdienstes seit dessen Neustart. Der separate Dienst benötigt eigene Überwachung.
+
+Die Demo hat Archivierung und Wiederherstellung bis zum Login geprüft. Für historische Schülerzeiten gibt es keine Originaldatei. Keine Daten aus Beispielen oder Quoten rekonstruieren.

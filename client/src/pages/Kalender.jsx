@@ -4,7 +4,7 @@ import { useEffect, useMemo, useState, useRef } from 'react';
 import { ChevronLeft, ChevronRight, CalendarDays, GraduationCap, Clock, Plus, Trash2, X, Rss, Copy, RefreshCw, Users, School, Check } from 'lucide-react';
 import AppLayout from '../components/AppLayout.jsx';
 import { api, peek } from '../lib/api.js';
-import { Card, CardHeader, Button, Spinner, SkeletonRows, useToast, Segmented } from '../components/ui.jsx';
+import { Card, Button, Spinner, SkeletonRows, useToast, Segmented } from '../components/ui.jsx';
 import { useAuth } from '../lib/AuthContext.jsx';
 import { dateKey, monthGrid, calendarUrl } from '../lib/calendarRange.js';
 
@@ -162,7 +162,7 @@ export default function Kalender() {
         {/* Raster sofort zeigen; Termine erscheinen, sobald sie da sind (kein Sprung) */}
         {error && <LoadError error={error} retry={reload} />}
         <div key={view+title} onTouchStart={e=>{touch.current=e.touches.length===1?e.touches[0]:null;}} onTouchEnd={e=>{const a=touch.current,b=e.changedTouches[0];touch.current=null;if(a&&b&&view!=='year'&&a.clientX>24&&Math.abs(a.clientX-b.clientX)>75&&Math.abs(a.clientY-b.clientY)<38)move(a.clientX>b.clientX?1:-1);}} aria-busy={!events && !error} className={`dbz-content-change transition-opacity duration-200 ${events ? '' : 'opacity-60'}`}>
-            {view === 'month' && <MonthView cursor={cursor} today={today} selected={selected} setSelected={setSelected} byDate={byDate} onAdd={openNew} />}
+            {view === 'month' && <MonthView cursor={cursor} setCursor={setCursor} today={today} selected={selected} setSelected={setSelected} byDate={byDate} onAdd={openNew} />}
             {view === 'week' && <WeekView cursor={cursor} today={today} byDate={byDate} onPick={(d) => { setCursor(d); setView('day'); }} onEvent={openEdit} />}
             {view === 'day' && <DayView onPick={setCursor} onDecide={decide} cursor={cursor} byDate={byDate} onEvent={openEdit} onAdd={openNew} />}
             {view === 'year' && <YearView cursor={cursor} today={today} byDate={byDate} onPickMonth={(m) => { setCursor(new Date(cursor.getFullYear(), m, 1)); setSelected(new Date(cursor.getFullYear(), m, 1)); setView('month'); }} />}
@@ -173,11 +173,17 @@ export default function Kalender() {
 
       {view === 'month' && (
         <Card className="p-4 sm:p-5 mt-4 calendar-agenda">
-          <div className="flex items-center justify-between">
-            <CardHeader title={selected.toLocaleDateString('de-DE', { weekday: 'long', day: 'numeric', month: 'long' })} icon={CalendarDays} />
-            <Button size="sm" variant="outline" aria-label="Termin hinzufügen" onClick={() => openNew(selected)}><Plus size={16} /></Button>
+          <div className="agenda-date">
+            <div>
+              <p className="text-sm font-semibold text-mint-light">{selected.toLocaleDateString('de-DE',{ weekday:'long' })}</p>
+              <h3 className="text-xl font-semibold">{selected.toLocaleDateString('de-DE',{ day:'numeric', month:'long' })}</h3>
+            </div>
+            <button type="button" className="grid place-items-center h-11 w-11 rounded-full bg-subtle text-mint-light shrink-0" aria-label="Termin hinzufügen" onClick={()=>openNew(selected)}><Plus size={21}/></button>
           </div>
-          {error ? null : events ? <DayAgenda events={byDate[key(selected)] || []} onEvent={openEdit} onDecide={decide} /> : <SkeletonRows rows={2} className="mt-1" />}
+          {error ? null : events ? <>
+            <DayAgenda events={byDate[key(selected)] || []} onEvent={openEdit} onDecide={decide} />
+            <Upcoming selected={selected} byDate={byDate} pick={day=>{setSelected(day);setCursor(day);}}/>
+          </> : <SkeletonRows rows={2} className="mt-1" />}
         </Card>
       )}
       </div>
@@ -204,7 +210,7 @@ function Legend({ events }) {
 }
 const Dot = ({ c }) => <span className="h-2 w-2 rounded-full" style={{ background: c }} />;
 
-function MonthView({ cursor, today, selected, setSelected, byDate, onAdd }) {
+function MonthView({ cursor, setCursor, today, selected, setSelected, byDate, onAdd }) {
   const first = new Date(cursor.getFullYear(), cursor.getMonth(), 1);
   const start = addDays(first, -mondayIndex(first));
   const grid = Array.from({ length: 42 }, (_, i) => addDays(start, i));
@@ -217,7 +223,7 @@ function MonthView({ cursor, today, selected, setSelected, byDate, onAdd }) {
         const isToday = sameDay(d, today);
         const isSel = sameDay(d, selected);
         return (
-          <button key={key(d)} aria-current={isToday?'date':undefined} aria-pressed={isSel} aria-label={`${d.toLocaleDateString('de-DE')} · ${evs.length} Termine`} onDoubleClick={() => onAdd(d)} onClick={() => setSelected(new Date(d))}
+          <button key={key(d)} aria-current={isToday?'date':undefined} aria-pressed={isSel} aria-label={`${d.toLocaleDateString('de-DE')} · ${evs.length} Termine`} onDoubleClick={() => onAdd(d)} onClick={() => {setSelected(new Date(d));if(!inMonth)setCursor(new Date(d));}}
             className={['min-w-0 min-h-[3rem] md:min-h-[4.5rem] xl:min-h-[5rem] flex flex-col items-center pt-1 gap-1 transition-colors rounded-xl active:bg-hover hover:bg-hover/60',
               isSel ? 'bg-subtle text-ivory' : inMonth ? 'text-ivory' : 'text-sage-muted/60'].join(' ')}>
             <span className={['h-8 w-8 grid place-items-center rounded-full text-[1.0625rem] font-mono',
@@ -332,6 +338,25 @@ function EventChip({ e, onClick, wrap = false }) {
       <span className={wrap ? 'line-clamp-3 break-words' : 'truncate'}>{e.time && !e.allDay ? `${e.time} ` : ''}{e.scope === 'class' && e.className ? `${e.className}: ` : ''}{e.title}</span>
     </button>
   );
+}
+
+function Upcoming({selected,byDate,pick}) {
+  const next=Object.keys(byDate).filter(date=>date>key(selected)).sort().slice(0,3);
+  if (!next.length) return null;
+  return <section className="border-t border-line pt-4 mt-2">
+    <h4 className="text-sm font-semibold text-sage-muted">Nächste Termine</h4>
+    {next.map(date=>{
+      const day=new Date(date+'T12:00:00'), entries=byDate[date], first=entries[0];
+      return <button key={date} type="button" className="agenda-next" onClick={()=>pick(day)}>
+        <span className="text-center text-sm">{WEEKDAYS[mondayIndex(day)]}<strong className="block text-lg">{day.getDate()}.{day.getMonth()+1}.</strong></span>
+        <span className="min-w-0 border-l-[3px] pl-3" style={{borderColor:eventColor(first)}}>
+          <span className="block font-medium truncate">{first.title}</span>
+          <span className="text-sm text-sage-muted">{first.allDay?'Ganztägig':first.time || eventLabel(first)}{entries.length>1?' · +'+(entries.length-1):''}</span>
+        </span>
+        <ChevronRight size={16} aria-hidden="true"/>
+      </button>;
+    })}
+  </section>;
 }
 
 function DayAgenda({ events, onEvent, onDecide }) {

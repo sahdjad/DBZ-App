@@ -303,6 +303,47 @@ try {
     await click(t, 'Check-in-Code');
     await see(t, /Gültig bis/);
   });
+  await run('Kamerafreigabe nach Abbruch, QR-Erkennung und erneuter Scan',async()=>{
+    const teacher=t, p=await pageFor('sprecher',390);
+    try {
+      const qr=teacher.locator('.qr-stage').filter({hasText:'Gültig bis'}).locator('img');
+      await qr.waitFor();
+      const src=await qr.getAttribute('src');
+      await p.addInitScript(src=>{
+        Object.defineProperty(window,'BarcodeDetector',{value:undefined});
+        window.tracks=[];
+        navigator.mediaDevices.getUserMedia=async()=>{
+          const c=document.createElement('canvas');
+          c.width=640;c.height=480;
+          const ctx=c.getContext('2d');
+          const img=new Image();
+          img.src=src;await img.decode();
+          ctx.fillStyle='#eee';ctx.fillRect(0,0,640,480);
+          ctx.translate(320,240);ctx.rotate(.12);
+          ctx.drawImage(img,-136,-136,272,272);
+          const stream=c.captureStream(12);
+          window.tracks.push(stream.getVideoTracks()[0]);
+          if (window.tracks.length===1) await new Promise(resolve=>{window.permit=resolve;});
+          setTimeout(()=>ctx.drawImage(img,-136,-136,272,272),130);
+          return stream;
+        };
+      },src);
+      await go(p,'checkin');
+      await click(p,'QR-Code scannen');
+      await p.waitForFunction(()=>!!window.permit);
+      await click(p,'Abbrechen');
+      await p.evaluate(()=>window.permit());
+      await p.waitForFunction(()=>window.tracks[0].readyState==='ended');
+      for(const repeat of [false,true]){
+        const [response]=await Promise.all([p.waitForResponse(r=>r.url().endsWith('/api/checkin')),click(p,'QR-Code scannen')]);
+        assert.equal(response.status(),200);
+        assert.equal(!!(await response.json()).already,repeat);
+        await p.waitForFunction(()=>window.tracks.every(t=>t.readyState==='ended'));
+      }
+      await see(p,/bereits eingecheckt/);
+      await screenshot(p,'Checkin');
+    } finally {await p.context().close();}
+  });
   await run('Lehrkraft speichert einen Vermerk', async () => {
     let release;
     const delayed = new Promise((resolve) => { release = resolve; });

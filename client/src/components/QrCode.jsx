@@ -130,6 +130,7 @@ export function QrScanner({ onResult, onError }) {
 
   useEffect(() => {
     let stopped = false;
+    setActive(true);
 
     const stop = () => {
       stopped = true;
@@ -144,14 +145,17 @@ export function QrScanner({ onResult, onError }) {
           video: { facingMode: { ideal: 'environment' } },
           audio: false,
         });
-        streamRef.current = stream;
         const video = videoRef.current;
-        if (!video) return;
+        if (stopped || !video) {
+          stream.getTracks().forEach(track => track.stop());
+          return;
+        }
+        streamRef.current = stream;
         video.srcObject = stream;
         video.setAttribute('playsinline', 'true');
         await video.play();
 
-        const detector = await makeBarcodeDetector();
+        let detector = await makeBarcodeDetector();
         const canvas = canvasRef.current || document.createElement('canvas');
         canvasRef.current = canvas;
 
@@ -175,8 +179,9 @@ export function QrScanner({ onResult, onError }) {
               if (found?.data) value = found.data;
             }
           } catch {
-            /* einzelne Frames können fehlschlagen – weiter versuchen */
+            detector = null; // Bei defekter nativer Erkennung auf jsQR wechseln.
           }
+          if (stopped) return;
           if (value) {
             stop();
             onResult(value);
@@ -186,6 +191,8 @@ export function QrScanner({ onResult, onError }) {
         };
         tick();
       } catch (err) {
+        if (stopped) return;
+        stop();
         onError?.(err);
       }
     })();

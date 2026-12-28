@@ -45,7 +45,7 @@ async function existing(dir, password) {
   });
   if (!entry) return null;
   if (!entry.isDirectory()) throw new ArchiveError('Archivziel ist kein eigener Ordner.');
-  return inspect(dir, password);
+  return inspect(dir, password, undefined, backupProblems);
 }
 
 export async function archiveDay(now = new Date()) {
@@ -66,14 +66,14 @@ export async function archiveDay(now = new Date()) {
   const bundle = join(stage, 'archive');
   try {
     const written = await pack(data, bundle, password, fetchFile);
-    if (await inspect(bundle, password) !== written) throw new ArchiveError('Anzahl der Anhänge stimmt nicht.');
+    if (await inspect(bundle, password, undefined, backupProblems) !== written) throw new ArchiveError('Anzahl der Anhänge stimmt nicht.');
     try {
       await rename(bundle, target);
       return { day, count: written, created: true };
     } catch (error) {
       // Ein zeitgleicher Lauf hat sein geprüftes Verzeichnis zuerst veröffentlicht.
       if (!['EEXIST', 'ENOTEMPTY'].includes(error.code)) throw error;
-      return { day, count: await inspect(target, password), created: false };
+      return { day, count: await inspect(target, password, undefined, backupProblems), created: false };
     }
   } finally {
     await rm(stage, { recursive: true, force: true });

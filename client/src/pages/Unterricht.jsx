@@ -274,6 +274,13 @@ function TeacherUnterricht({ requested, selectSession }) {
           </div>
           <Badge tone={session?.status === 'active' ? 'present' : 'neutral'}>{statusLabel}</Badge>
         </div>
+        {session && session.status !== 'ended' && Date.parse(session.scheduledEnd) <= Date.now() && (
+          <p role="status" className="mt-3 border-l-2 border-current pl-3 text-status-late text-sm">
+            Die geplante Stunde ist vorbei. Ein Scan zählt ab dem geplanten Beginn
+            um {new Date(session.scheduledStart).toLocaleTimeString('de-DE',{hour:'2-digit',minute:'2-digit',timeZone:'Europe/Berlin'})} Uhr.
+            Frühere Ankünfte bitte mit der tatsächlichen Zeit nachtragen.
+          </p>
+        )}
         {session?.lateFrom&&session.status!=='ended'&&<p className="text-sm text-sage mt-2">Ab {new Date(session.lateFrom).toLocaleTimeString('de-DE',{hour:'2-digit',minute:'2-digit',timeZone:'Europe/Berlin'})} Uhr verspätet · Minuten zählen ab Unterrichtsbeginn</p>}
         <div className="mt-4 flex flex-wrap gap-2">
           {session?.status !== 'active' && session?.status !== 'ended' && (

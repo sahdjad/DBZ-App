@@ -13,6 +13,8 @@ test('Archiv prüft und extrahiert Anhänge, verweigert beschädigte Archive und
   const file = { filename:'file_abc_123.pdf', size:3 };
   const db = {users:[{id:'sample'}],materials:[file,file],file_trash:[{filename:'file_abc_456'}]};
   assert.equal(await pack(db,archive,password,async () => Buffer.from('PDF')),1);
+  const {backupProblems}=await import('../backup.js');
+  await assert.rejects(inspect(archive,password,undefined,backupProblems),/wiederherstellbaren/);
   assert.equal(await inspect(archive,password,dest),1);
   assert.deepEqual(JSON.parse(await readFile(join(dest,'db.json'))),db);
   assert.equal(await readFile(join(dest,'uploads',file.filename),'utf8'),'PDF');

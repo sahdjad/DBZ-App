@@ -1,4 +1,5 @@
 import { useState, useEffect } from 'react';
+import { ChevronRight } from 'lucide-react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { api } from '../lib/api.js';
 import { Button, Spinner, useToast } from './ui.jsx';
@@ -80,6 +81,7 @@ export function MyWork({ role }) {
 export function Learning({ id }) {
   const [rows, set] = useState(null),
     [busy, wait] = useState(false),
+    [query, search] = useState(''),
     [filter, toggle] = useState(false),
     [error, fail] = useState(''),
     toast = useToast();
@@ -117,6 +119,7 @@ export function Learning({ id }) {
   }
   if (error) return <p role="alert">{error}</p>;
   if (!rows) return <Spinner />;
+  const matches = rows.filter(r=>(!filter || r.hints.length) && r.name.toLocaleLowerCase('de').includes(query.trim().toLocaleLowerCase('de')));
   return (
     <section className="pb-6">
       <h2 className="text-title3 font-bold">Lernbegleitung</h2>
@@ -124,23 +127,24 @@ export function Learning({ id }) {
         Letzte 28 Tage im Vergleich zum vorherigen Zeitraum. Hinweise sind Gesprächsanlässe und beeinflussen
         keine Note.
       </p>
-      <label className="block py-3">
-        <input type="checkbox" checked={filter} onChange={() => toggle(!filter)} /> Nur mit Hinweisen (
-        {rows.filter((r) => r.hints.length).length})
-      </label>
-      {rows
-        .filter((r) => !filter || r.hints.length)
-        .map((r) => (
-          <details key={r.id} className="border-t border-line">
-            <summary className="cursor-pointer py-4 font-medium">
-              {r.name}{' '}
-              <span className="text-sm text-sage-muted">
-                {' '}
-                · {r.goals.filter((g) => !g.done).length}{' '}
-                {r.goals.filter((g) => !g.done).length === 1 ? 'Ziel' : 'Ziele'} offen
-              </span>{' '}
-              {r.hints.length > 0 && <span className="text-status-late"> · Gespräch prüfen</span>}
+      <div className="flex items-center justify-between flex-wrap gap-2 py-3">
+        <input type="search" className="input sm:max-w-xs" placeholder="Schüler suchen" aria-label="Schüler suchen" value={query} onChange={e=>search(e.target.value)}/>
+        <label className="flex gap-2 items-center min-h-11 text-sm">
+          <input type="checkbox" checked={filter} onChange={() => toggle(!filter)} /> Nur mit Hinweisen ({rows.filter(r=>r.hints.length).length})
+        </label>
+      </div>
+      {!matches.length && <p role="status">Keine passenden Schüler.</p>}
+      {rows.map(r => (
+          <details key={r.id} hidden={!matches.includes(r)} className="learning-person border-b border-line">
+            <summary className="school-row">
+              <ChevronRight className="school-caret" size={18} aria-hidden="true"/>
+              <strong>{r.name}</strong>
+              {r.hints.length>0 && <span className="text-status-late text-sm">Gespräch prüfen</span>}
+              <span className="ml-auto text-sm text-sage-muted">
+                {r.goals.filter(g=>!g.done).length} {r.goals.filter(g=>!g.done).length===1?'Ziel':'Ziele'} offen
+              </span>
             </summary>
+            <div className="learning-insights">
             <figure className="mb-4">
               <figcaption className="text-sm font-semibold">Verspätungen in Minuten · je 28 Tage</figcaption>
               {[[r.previous,'Vorher'],[r.current,'Jetzt']].map(([period,label])=>
@@ -178,6 +182,7 @@ export function Learning({ id }) {
                 ))}
               </tbody>
             </table>
+            </div>
             {r.hints.map((h) => (
               <p key={h} className="py-2 text-sm">
                 {h}
@@ -221,7 +226,7 @@ export function Learning({ id }) {
             ))}
             {r.editable && (
               <form
-                className="space-y-2 py-4"
+                className="learning-form space-y-2 py-4"
                 onSubmit={(e) => {
                   e.preventDefault();
                   save(
@@ -234,14 +239,14 @@ export function Learning({ id }) {
                 <p className="text-sm text-sage-muted">Sichtbar für den Schüler und verknüpfte Eltern.</p>
                 <input
                   className="input"
-                  placeholder="Konkretes Lernziel"
+                  aria-label="Konkretes Lernziel" placeholder="Konkretes Lernziel"
                   name="target"
                   required
                   maxLength={240}
                 />
                 <input
                   className="input"
-                  placeholder="Nächster Schritt"
+                  aria-label="Nächster Schritt" placeholder="Nächster Schritt"
                   name="step"
                   required
                   maxLength={240}

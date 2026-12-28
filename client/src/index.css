@@ -1453,3 +1453,41 @@ html.dbz-simple-ios *, html.dbz-simple-ios *::before, html.dbz-simple-ios *::aft
 @media (prefers-reduced-transparency:reduce) {
   .dbz-web-layout .nav-glass { backdrop-filter:none; -webkit-backdrop-filter:none; background:#123e34; }
 }
+
+.school-office {container-type:inline-size}
+.school-today {display:grid; margin:1.4rem 0 .75rem; border-radius:1.4rem; overflow:hidden; background:rgb(var(--c-card)); border:1px solid rgb(var(--c-line))}
+.school-census {display:flex; align-items:center; justify-content:space-between; gap:.65rem; padding:clamp(1rem,3cqi,2rem); background:linear-gradient(115deg,#07382e,#105342); color:#fff}
+.school-census a {font-size:.92rem; color:#b5f3d9}
+.school-ring {display:grid; position:relative; flex:none; width:clamp(5.5rem,27cqi,8rem); aspect-ratio:1; justify-items:center; align-content:center; font-variant-numeric:tabular-nums}
+.school-ring svg {position:absolute;inset:0;width:100%;height:100%}
+.school-ring strong {font-size:clamp(1.25rem,6cqi,2.1rem);letter-spacing:-.04em;line-height:1.2}
+.school-ring span {font-size:.8rem}
+.school-totals {display:grid; align-content:center; gap:1rem; padding:clamp(.875rem,3cqi,1.8rem)}
+.school-totals dl {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,8.6rem),1fr));gap:.9rem}
+.school-totals dt {display:flex; align-items:center;gap:.45rem; color:rgb(var(--c-sage-muted));font-size:.85rem}
+.school-totals dd {font-size:1.45rem;font-weight:600; font-variant-numeric:tabular-nums}
+.school-row {display:flex;align-items:center;flex-wrap:wrap;gap:.35rem .7rem;cursor:pointer;min-height:3.75rem;padding:.65rem .15rem;list-style:none;overflow-wrap:anywhere}
+.school-row::-webkit-details-marker {display:none}
+.school-caret {color:rgb(var(--c-sage-muted))}
+details[open]>.school-row .school-caret {transform:rotate(90deg)}
+.school-status {margin-left:auto;color:rgb(var(--c-sage-muted)); font-size:.9rem}
+.learning-insights {background:rgb(var(--c-card));padding:1rem;display:grid;gap:.8rem; border-radius:1.1rem; align-items:center;margin-bottom:1rem}
+.learning-insights figure {min-width:0;margin:0}
+.learning-form {max-width:40rem}
+@container (min-width:46rem) {
+  .school-today {grid-template-columns: minmax(0,1.1fr) minmax(0,1fr)}
+  .learning-insights {grid-template-columns: 1fr 1fr;gap:2.5rem; padding:1.6rem}
+}
+@container (max-width:21rem) {
+  .school-totals dl>div {display:flex;align-items:center;justify-content:space-between}
+  .school-totals dl {gap:.4rem;grid-template-columns:1fr}
+  .school-census {flex-wrap:wrap}
+}
+.agenda-date {display:flex; align-items:center;justify-content:space-between;gap:.5rem;border-bottom:1px solid rgb(var(--c-line));padding-bottom:1rem}
+.agenda-next {display:grid;align-items:center;width:100%;gap:.6rem;grid-template-columns:3.6rem minmax(0,1fr) 1rem;text-align:left;padding:.8rem 0}
+.agenda-next:hover {background:rgb(var(--c-hover))}
+.calendar-agenda {min-width:0;max-height:75vh;overflow:auto}
+@media (prefers-reduced-motion:no-preference) {
+ .school-caret {transition:transform .18s ease}
+ .school-ring circle {transition:stroke-dasharray .35s ease}
+}

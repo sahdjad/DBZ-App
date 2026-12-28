@@ -59,10 +59,12 @@ export async function pack(snapshot, dir, password, fetchFile) {
 }
 
 // Ohne Ziel nur prüfen. Wiederherstellung nur in einen neuen Ordner, DB zuletzt.
-export async function inspect(dir, password, target) {
+export async function inspect(dir, password, target, validate) {
   const key = derive(password, await readFile(join(dir,'salt')));
   const db = await open(dir,key,'index');
-  const files = uploads(JSON.parse(db));
+  const snapshot = JSON.parse(db);
+  if (validate?.(snapshot).length) throw Error('Archiv enthält keinen wiederherstellbaren Datenbestand.');
+  const files = uploads(snapshot);
   if (target) {
     await mkdir(target,{mode:0o700});
     await mkdir(join(target,'uploads'),{mode:0o700});
@@ -70,6 +72,7 @@ export async function inspect(dir, password, target) {
   let i = 0;
   for (const name of files.keys()) {
     const bytes = await open(dir,key,String(++i));
+    if (files.get(name) != null && bytes.length !== Number(files.get(name))) throw Error('Anhang unvollständig.');
     if (target) await write(join(target,'uploads',name),bytes);
   }
   if (target) await write(join(target,'db.json'),db);
