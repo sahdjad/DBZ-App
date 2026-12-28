@@ -2032,6 +2032,7 @@ function attendanceStats(studentId, givenWin, opts = {}) {
   const dateOf = (a) => sdateMap.get(a.sessionId) || String(a.checkInAt || a.updatedAt || '').slice(0, 10);
   // Zusatzkurse zählen nicht in die Quote (opts.includeExtra: alles zeigen).
   const recs = db.all('attendance').filter((a) => a.studentId === studentId
+    && (!opts.lessonMap || opts.lessonMap.has(a.sessionId))
     && (!opts.classId || a.classId === opts.classId)
     && (!opts.classIds || opts.classIds.includes(a.classId))
     && (opts.includeExtra || countsForGrade(a.classId))
@@ -2417,19 +2418,47 @@ function classAttendance(klass, year) {
   // Klasse war, und nur die Einträge dieser Klasse.
   const past = year && schoolYearWin(year);
   if (year && !past) return null;
-  if (past && past.from !== schoolYearStart()) {
-    const sessDate = new Map(db.all('sessions').filter((x) => x.classId === klass.id).map((x) => [x.id, x.date]));
-    const hadEntry = new Set(db.all('attendance').filter((a) => inWindow(sessDate.get(a.sessionId), past)).map((a) => a.studentId));
-    const members = db.all('users').filter((u) => STUDENT_ROLES.includes(u.role) && (hadEntry.has(u.id)
-      || enrollmentsOf(u).some((e) => e.classId === klass.id && e.from <= past.to && (!e.to || e.to > past.from))));
-    const rows = members.map((s) => ({ id: s.id, name: s.name, role: s.role, ...attendanceStats(s.id, past, { classId: klass.id, includeExtra: true }) }));
-    return { rows, schoolYear: Number(year) };
+  const win = past || schoolYearWin(schoolYearStart().slice(0, 4));
+  const historical = win.from !== schoolYearStart();
+  const today = todayKey();
+  const lessons = db.all('sessions')
+    .filter(x => x.classId === klass.id && x.date <= today && inWindow(x.date, win) && ['active', 'ended'].includes(x.status))
+    .sort((a,b) => b.date.localeCompare(a.date) || String(b.scheduledStart).localeCompare(String(a.scheduledStart)));
+  const bySession = new Map(lessons.map(x => [x.id, new Map()]));
+  const recorded = new Set();
+  for (const entry of db.all('attendance')) {
+    if (entry.classId !== klass.id || !bySession.has(entry.sessionId)) continue;
+    bySession.get(entry.sessionId).set(entry.studentId, entry);
+    recorded.add(entry.studentId);
   }
-  const students = db
-    .all('users')
-    .filter(u => activeStudentIn(u, klass.id));
-  const rows = students.map((s) => ({ id: s.id, name: s.name, role: s.role, ...attendanceStats(s.id, null, { classId: klass.id, includeExtra: true }) }));
-  return { rows };
+  const history = new Map();
+  for (const e of db.all('enrollments')) {
+    if (!history.has(e.studentId)) history.set(e.studentId, []);
+    if (e.classId === klass.id) history.get(e.studentId).push(e);
+  }
+  const rows = [];
+  for (const student of db.all('users')) {
+    if (!STUDENT_ROLES.includes(student.role)) continue;
+    const { id, name, role } = student;
+    const periods = history.get(id) ?? (homeClassId(student) === klass.id && student.createdAt && klass.kind !== 'extra'
+      ? [{ from: student.createdAt.slice(0,10) }] : []);
+    if (historical ? !recorded.has(id) && !periods.some(e => e.from <= win.to && (!e.to || e.to > win.from))
+      : !activeStudentIn(student, klass.id)) continue;
+    const days = lessons.map(lesson => {
+      const entry = bySession.get(lesson.id).get(id);
+      if (entry) return { status: entry.status, minutes: entry.status === 'late' ? entry.minutesLate || 0 : 0 };
+      // Die damalige Liste hat Vorrang. Keine Fehlzeit aus einer fehlenden Buchung ableiten.
+      const expected = lesson.expectedIds?.includes(id) ??
+        periods.some(e => e.from <= lesson.date && (!e.to || e.to > lesson.date));
+      if (!expected) return null;
+      return { status: lesson.status === 'ended' ? 'missing' : 'open' };
+    });
+    const missing = days.filter(d => d?.status === 'missing').length;
+    rows.push({ id, name, role, ...attendanceStats(id, win, { classId: klass.id, includeExtra: true, lessonMap: bySession }), days, missing });
+  }
+  return { rows, schoolYear: Number(win.from.slice(0,4)),
+    lessons: lessons.map(({ date, scheduledStart }) => ({ date, scheduledStart })) };
+
 }
 
 // Klassenliste mit Kennzahlen (Verwalter/Leitung): Anwesenheit, offene Aufgaben,
@@ -9479,10 +9508,12 @@ router.get('/export/attendance.csv', requireAuth, requireRole(CLASS_MANAGERS), (
   if (!canManageClass(req.user, klass.id)) return res.status(403).json({ error: 'Kein Zugriff' });
   const overview = classAttendance(klass, req.query.schoolYear);
   if (!overview) return res.status(400).json({ error: 'Ungültiges Schuljahr' });
-  const rows = [['Name', 'Sitzungen', 'Anwesend', 'Verspätet', 'Entschuldigt', 'Unentschuldigt', 'Ø Versp. (Min)', 'Quote %', 'Minuten gesamt', 'Davon unentschuldigt (Min)', 'Früher gegangen','Online']];
+  const rows = [['Name', 'Sitzungen', 'Anwesend', 'Verspätet', 'Entschuldigt', 'Unentschuldigt', 'Ø Versp. (Min)', 'Quote %', 'Minuten gesamt', 'Davon unentschuldigt (Min)', 'Früher gegangen','Online','Sonstige','Nicht erfasst', ...overview.lessons.map(l => l.date + (l.scheduledStart ? ' ' + new Date(l.scheduledStart).toLocaleTimeString('de-DE', { timeZone:'Europe/Berlin', hour:'2-digit', minute:'2-digit' }) : ''))]];
   for (const a of overview.rows) {
     const rate = a.sessions ? Math.round(((a.present + a.late) / a.sessions) * 100) : '';
-    rows.push([a.name, a.sessions, a.present, a.late, a.excused, a.unexcused, a.avgMinutesLate, rate,a.totalMinutesLate,a.unexcusedMinutes,a.leftEarly,a.remote]);
+    rows.push([a.name, a.sessions, a.present, a.late, a.excused, a.unexcused, a.avgMinutesLate, rate,a.totalMinutesLate,a.unexcusedMinutes,a.leftEarly,a.remote,a.other,a.missing,
+      ...a.days.map(d => !d ? '' : d.status === 'late' ? 'Verspätet (' + d.minutes + ' Min)' :
+        ({present:'Anwesend', excused:'Entschuldigt', unexcused:'Unentschuldigt', remote:'Online', left_early:'Früher gegangen', missing:'Nicht erfasst', open:'Offen'})[d.status] || 'Sonstige')]);
   }
   audit(req.user.id, 'export.attendance', 'class', klass.id);
   sendCsv(res, `anwesenheit_${klass.name.replace(/\s+/g, '_')}.csv`, rows);

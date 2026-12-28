@@ -1424,3 +1424,16 @@ html.dbz-simple-ios *, html.dbz-simple-ios *::before, html.dbz-simple-ios *::aft
  .dbz-btn:active {transform:scale(.975);}
  [role=dialog][aria-modal=true] {animation:dbzContentChange .16s ease-out;}
 }
+
+.attendance-grid { overflow:auto; max-height:clamp(16rem,60vh,52rem); scroll-padding:3rem 0 0 9rem; }
+.attendance-grid table { border-collapse:separate; border-spacing:0; }
+.attendance-grid :is(th,td) { text-align:center; white-space:nowrap; padding:.25rem .55rem; height:3rem; border-bottom:1px solid rgb(var(--c-line)/.6); }
+.attendance-grid th { font-weight:550; }
+.attendance-grid thead th { position:sticky; top:0; z-index:2; background:rgb(var(--c-subtle)); }
+.attendance-grid th:first-child { position:sticky; left:0; text-align:left; min-width:7rem; max-width:clamp(7rem,26vw,15rem); white-space:normal; overflow-wrap:anywhere; box-shadow:1px 0 rgb(var(--c-line)); }
+.attendance-grid thead th:first-child { z-index:3; }
+.attendance-grid tbody th { background:rgb(var(--c-card)); z-index:1; }
+.attendance-grid th:first-child button { text-align:left; }
+.attendance-grid tbody tr:is(:hover,:focus-within) :is(td,th) { background:rgb(var(--c-subtle)); }
+.attendance-grid [data-state="unexcused"] { @apply text-status-absent font-semibold; }
+.attendance-grid [data-state="missing"] { @apply text-status-late font-semibold; }

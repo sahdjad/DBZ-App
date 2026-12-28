@@ -1210,3 +1210,22 @@ test('Tartil-Modelle und Lautreferenz erfordern Anmeldung und stimmen mit der Mo
   }
   assert.equal((await anon('GET','/asr/v3/reference/ref-v3.json')).status,401);
 });
+
+test('Jahresliste trennt fehlende Einträge, Nichtteilnahme und abgeschlossene Tage im CSV', async () => {
+  const { db } = await import('../store.js');
+  const teacher = await loginAs('lehrer@dbz.de');
+  const url = '/classes/class_3/attendance-overview';
+  const year = (await teacher('GET', url)).data.schoolYear - 1;
+  for (const [i,status] of ['ended','ended','ended','scheduled'].entries()) {
+    db.insert('sessions', { id:'annual_'+i, date:year+'-11-0'+(i+1), classId:'class_3', status, expectedIds:i===1?[]:['user_amina'] });
+  }
+  db.insert('attendance',{id:'annual_a',sessionId:'annual_2',studentId:'user_amina',classId:'class_3',status:'remote'});
+  const { data } = await teacher('GET',url+'?schoolYear='+year);
+  const a = data.rows.find(x=>x.id==='user_amina');
+  const statuses = data.lessons.flatMap((l,i)=>l.date.startsWith(year+'-11-')?[a.days[i]?.status]:[]);
+  assert.deepEqual(statuses,['remote',undefined,'missing']);
+  assert.ok(a.missing >= 1);
+  const {csv} = await teacher('GET','/export/attendance.csv?classId=class_3&schoolYear='+year);
+  assert.match(csv,/Nicht erfasst/);
+  assert.match(csv.split('\n').find(line=>line.includes(a.name)),/Online.*Nicht erfasst/);
+});
