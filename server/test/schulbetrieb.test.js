@@ -335,3 +335,26 @@ test('Klassenwechsel erhält abgegrenzte Lernhistorie ohne alte Förderpläne un
   assert.deepEqual((await ok(parent, '/learning-work')).items, []);
   assert.equal((await send('asuper_admin', url, { moves, dryRun: false, stamp: before.stamp })).status, 409);
 });
+
+test('Familienhinweise nur für das eigene Elternkonto und ausdrücklich eingeschaltet', async () => {
+  const path = '/learning-work/reminders';
+  for (const who of [teacher,pupil,'aleitung','asuper_admin'])
+    assert.equal((await send(who,path,{enabled:true},'PATCH')).status,403);
+  assert.equal((await send(parent,path,{enabled:'false'},'PATCH')).status,400);
+  assert.equal((await ok(parent,'/learning-work')).enabled,false);
+  await ok(parent,path,{enabled:true},'PATCH');
+  assert.equal((await ok(parent,'/learning-work')).enabled,true);
+  assert.equal((await ok('beltern','/learning-work')).enabled,false);
+  await ok(parent,path,{enabled:false},'PATCH');
+  assert.equal((await ok(parent,'/learning-work')).enabled,false);
+});
+
+test('Änderungsprotokoll hält Minuten und getrennte Freigabeschritte ohne Unterschrift fest',()=>{
+  const logs=db.all('audit_logs');
+  assert.ok(logs.some(l=>l.action==='attendance.correct' && l.after?.minutesLate===16));
+  const release=logs.find(l=>l.action==='report.update' && l.after?.leadSigned);
+  assert.equal(release.before.teacherSigned,true);
+  assert.equal(release.before.leadSigned,false);
+  assert.equal(release.after.status,'released');
+  assert.ok(!JSON.stringify(release).includes('ink'));
+});

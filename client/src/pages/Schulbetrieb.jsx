@@ -35,25 +35,30 @@ export default function Schulbetrieb() {
     [filter, select] = useState('');
   const admin = ['leitung', 'super_admin'].includes(user.role);
   useEffect(() => {
-    let live = true;
-    const run = () =>
-      api
+    let live = true, request = 0;
+    const run = () => {
+      const token = ++request;
+      return api
         .get('/office')
         .then((d) => {
-          if (live) {
+          if (live && token === request) {
             set(d);
             error('');
           }
         })
         .catch((e) => {
-          if (live) error(e.message);
+          if (live && token === request) error(e.message);
         });
+    };
+    const refresh = () => { if (!document.hidden) run(); };
+    document.addEventListener("visibilitychange",refresh);
     run();
     const id = setInterval(() => {
       if (!document.hidden) run();
     }, 30000);
     return () => {
       live = false;
+      document.removeEventListener("visibilitychange", refresh);
       clearInterval(id);
     };
   }, [user.id]);
@@ -94,8 +99,14 @@ export default function Schulbetrieb() {
                 {data.people} <span className="text-lg text-sage-muted">von {data.expected} erwartet</span>
               </p>
               <p className="text-footnote text-sage-muted mt-2">
-                {data.total} eingeteilt · Mehrfachbelegungen einmal gezählt · Aktualisierung alle 30 Sekunden
+                {data.total} eingeteilt · Mehrfachbelegungen einmal gezählt · Stand {new Date(data.updatedAt).toLocaleTimeString('de-DE')} · Aktualisierung alle 30 Sekunden
               </p>
+              <dl className="grid grid-cols-2 md:grid-cols-4 border-y border-line mt-4 py-3 gap-3">
+                {Object.entries({late:'Verspätet',excused:'Entschuldigt',open:'Offen',missing:'Unentschuldigt'}).map(([k,label])=>
+                  <div key={k}><dt className="text-footnote text-sage-muted">{label}</dt>
+                    <dd className="text-2xl tabular-nums">{classes.filter(c=>c.today).reduce((n,c)=>n+c[k],0)}</dd></div>)}
+              </dl>
+              <p className="text-footnote text-sage-muted mt-1">Einträge je Klasse · {filter ? 'gefilterte Auswahl' : 'alle Klassen'} · einschließlich beendeter Stunden</p>
               <Link className="text-mint-light inline-block py-3" to="/unterricht">
                 Zum Unterricht →
               </Link>
@@ -193,6 +204,7 @@ export default function Schulbetrieb() {
                     <summary className="cursor-pointer">
                       {r.name} · {r.late} spät · {r.totalMinutesLate} Min.
                     </summary>
+                    {mode === 'today' && r.todayStatus && <p className="font-medium">Heute · {({present:'Anwesend', late:'Verspätet', excused:'Entschuldigt', unexcused:'Unentschuldigt', remote:'Online', left_early:'Früher gegangen', open:'Offen'})[r.todayStatus] || 'Sonstige'}</p>}
                     <Rates value={r.rates} />
                     <p>
                       {r.excused} entschuldigt · {r.unexcused} unentschuldigt · {r.leftEarly} früher gegangen

@@ -1374,6 +1374,52 @@ try {
       await go(pupil,'kalender');await tab(pupil,'Tag');await pupil.waitForTimeout(500);await screenshot(pupil,'Tageskalender');
     }finally{await Promise.all([teacher,leader,pupil,parent].map(p=>p.context().close()));}
   });
+  await run('Seitenleisten, iPad-Kalender und freiwillige Familienhinweise',async()=>{
+    for(const role of ['eltern','leitung','lehrer']){
+      const p=await pageFor(role,1440);
+      try {
+        await go(p,'kalender');
+        await click(p,'Seitenleiste einblenden');
+        await click(p,'Seitenleiste anheften');
+        const search=p.getByRole('searchbox',{name:'Menü durchsuchen'});
+        await search.fill(role==='eltern'?'Aufgaben':'Anwesenheit');
+        const menu=p.getByRole('navigation',{name:'Hauptmenü'});
+        const link=menu.getByRole('link',{name:role==='eltern'?/Aufgaben/:/Anwesenheit/});
+        await link.waitFor();
+        if(role==='leitung') {
+          await search.fill('');
+          await screenshot(p,'Mac-Kalender');
+          await p.setViewportSize({width:820,height:1100});
+          await tab(p,'Monat');
+          await p.waitForTimeout(450);
+          const agenda=await p.locator('.calendar-agenda').boundingBox();
+          const grid=await p.locator('.calendar-split > :first-child').boundingBox();
+          assert.ok(agenda.x>=grid.x+grid.width-1 && Math.abs(agenda.y-grid.y)<2);
+          await screenshot(p,'iPad-Kalender');
+          await p.setViewportSize({width:1440,height:900});
+          await go(p,'schulbetrieb');
+          await see(p,/Aktuell vor Ort/);
+          await screenshot(p,'Tagesstand');
+        } else if(role==='eltern') {
+          await link.click();
+          await p.getByText('Wochenhinweise für Eltern · Aus').click();
+          const box=p.getByRole('checkbox',{name:/Für alle verknüpften Kinder/});
+          await box.click();
+          await see(p,'Wochenhinweise für Eltern · Ein');
+          await p.reload();
+          await p.getByText('Wochenhinweise für Eltern · Ein').click();
+          await screenshot(p,'Familie');
+          await box.click();
+          await see(p,'Wochenhinweise für Eltern · Aus');
+        } else {
+          await go(p,'schulbetrieb?ansicht=lernen');
+          await p.locator('summary').filter({hasText:'Yusuf'}).first().click();
+          await p.locator('details[open] figcaption').filter({hasText:'Verspätungen in Minuten'}).waitFor();
+          await screenshot(p,'Entwicklung');
+        }
+      } finally {await p.context().close();}
+    }
+  });
   await run('Keine unerwarteten Browserfehler', () => assert.deepEqual(errors, []));
   console.log(`${results.filter(Boolean).length}/${results.length} Abläufe bestanden`);
 } finally {

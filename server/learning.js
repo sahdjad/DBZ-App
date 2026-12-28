@@ -131,6 +131,15 @@ export function learning(
     res.json({ goal: g });
   });
   // Separate Projektion für Familien. Keine internen Hinweise, Antworten oder Bewertungen.
+  router.patch('/learning-work/reminders', requireAuth, (req, res) => {
+    if (req.user.role !== 'eltern') return res.sendStatus(403);
+    const enabled = req.body?.enabled;
+    if (typeof enabled !== 'boolean') return res.sendStatus(400);
+    const account = findUserById(req.user.id);
+    account.familyReminders = enabled;
+    db.commit();
+    res.json({ enabled });
+  });
   router.get('/learning-work', requireAuth, (req, res) => {
     const u = req.user,
       items = [];
@@ -171,7 +180,7 @@ export function learning(
         }
       }
     }
-    res.json({ items });
+    res.json({ items, enabled: u.role === 'eltern' && findUserById(u.id).familyReminders === true });
   });
 }
 

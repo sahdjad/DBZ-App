@@ -1,3 +1,4 @@
+import { archiveStatus } from './archiveStatus.js';
 import {learning} from './learning.js';
 import {mountQuiz} from './quiz.js';
 import {schoolOffice,reminderTimes} from './schoolOffice.js';
@@ -2010,7 +2011,7 @@ router.post('/sessions/:id/attendance', requireAuth, (req, res) => {
     rec.updatedAt = new Date().toISOString();
     db.commit();
   }
-  audit(req.user.id, 'attendance.correct', 'attendance', rec.id, before, { status });
+  audit(req.user.id, 'attendance.correct', 'attendance', rec.id, before, { status, minutesLate: mins });
   res.json({ ok: true });
 });
 
@@ -2083,7 +2084,7 @@ router.delete('/sessions/:id/attendance/:studentId', requireAuth, requireRole(CL
   if (req.query.version != null && req.query.version !== attendanceVersion(list[idx])) return attendanceConflict(res);
   const [removed] = list.splice(idx, 1);
   db.commit();
-  audit(req.user.id, 'attendance.delete', 'attendance', removed.id, { status: removed.status, studentId: removed.studentId }, null);
+  audit(req.user.id, 'attendance.delete', 'attendance', removed.id, { status: removed.status, minutesLate: removed.minutesLate, studentId: removed.studentId }, null);
   res.json({ ok: true });
 });
 
@@ -4106,6 +4107,7 @@ router.post('/submissions/:id/review', requireAuth, requireRole(TEACHING_ROLES),
   if (!activeSubmission(sub, task)) return res.status(409).json({ error: 'Diese Aufgabe ist nicht mehr aktiv.' });
   if ((req.body?.revision ?? 0) !== (sub.revision ?? 0))
     return res.status(409).json({ error: 'Abgabe oder Bewertung wurde geändert. Bitte die neue Fassung prüfen.' });
+  const priorOutcome = sub.status;
   let review = db.all('reviews').find((r) => r.submissionId === sub.id);
   const previous = sub.status === 'submitted' ? null : review;
   const { gradeLabel, feedbackText, tajwid, pronunciation, fluency, memorization, errorCount } =
@@ -4147,7 +4149,7 @@ router.post('/submissions/:id/review', requireAuth, requireRole(TEACHING_ROLES),
   sub.status = passed ? 'passed' : 'revision_required';
   sub.reviewedAt = new Date().toISOString(); // ab hier zählt die Aufbewahrungsfrist für Aufnahmen
   db.commit();
-  audit(req.user.id, 'submission.review', 'submission', sub.id, null, { outcome: sub.status });
+  audit(req.user.id, 'submission.review', 'submission', sub.id, { outcome: priorOutcome }, { outcome: sub.status });
   clearFamilyReviewNotes(sub);
   const pupil = findUserById(sub.studentId);
   const parents = db.all('users').filter(u =>
@@ -5481,6 +5483,7 @@ router.post('/attempts/:id/grade', requireAuth, requireRole(CLASS_MANAGERS), (re
   const sc = computeScores(exam, { answers });
   if (release && sc.pendingText)
     return res.status(400).json({ error: 'Bitte alle Freitextfragen bewerten. Auch 0 Punkte ausdrücklich eintragen.' });
+  const priorGrade = { released: att.status === 'released', revision: att.revision || 0 };
   att.answers = answers;
   att.revision = (att.revision || 0) + 1;
   att.total = sc.total;
@@ -5498,7 +5501,7 @@ router.post('/attempts/:id/grade', requireAuth, requireRole(CLASS_MANAGERS), (re
     });
   }
   db.commit();
-  audit(req.user.id, 'exam.grade', 'attempt', att.id, null, { released: !!req.body?.release });
+  audit(req.user.id, 'exam.grade', 'attempt', att.id, priorGrade, { released: att.status === 'released', revision: att.revision });
   res.json({ ok: true, scores: sc, revision: att.revision });
 });
 
@@ -5836,6 +5839,9 @@ router.patch('/reports/:id', requireAuth, requireRole(CLASS_MANAGERS), (req, res
         new Set(grades.map(g => g.subject)).size !== grades.length)))
     return res.status(400).json({ error: 'Bitte je Fach eine gültige Note von 1 bis 6 oder ein leeres Feld angeben.' });
 
+  const reportState = () => ({ status: r.status, revision: r.revision || 0,
+    teacherSigned: !!r.teacherSign, leadSigned: !!r.leadSign });
+  const priorReport = reportState();
   if(r.signaturesRequired){
     const ink=req.body.ink;
     if(ink!=null&&(!Array.isArray(ink)||ink.length>64||!ink.length||ink.some(line=>!Array.isArray(line)||line.length<2||line.length>500||
@@ -5876,7 +5882,7 @@ router.patch('/reports/:id', requireAuth, requireRole(CLASS_MANAGERS), (req, res
     })));
   }
   db.commit();
-  audit(req.user.id, 'report.update', 'report', r.id, null, { status: r.status });
+  audit(req.user.id, 'report.update', 'report', r.id, priorReport, { ...reportState(), gradesEdited: grades !== undefined, averageEdited: averageOverride !== undefined });
   res.json({ report: reportView(r) });
 });
 
@@ -6251,6 +6257,7 @@ function visibleNote(n, user) {
     const g=byId('quiz_games',n.refId);
     return !!g&&activeClass(g.classId)&&activeStudentIn(user,g.classId);
   }
+  if(n.type==='family_weekly') return user.role === 'eltern' && user.familyReminders === true && !!user.childIds?.length;
   if(n.type==='weekly_review'){
     const w=byId('class_weeks',n.refId);
     return !!w&&activeClass(w.classId)&&canManageClass(user,w.classId);
@@ -9351,7 +9358,7 @@ router.get('/admin/services', requireAuth, requireRole(ROLES.SUPER_ADMIN), (_req
 
 router.get('/admin/backups', requireAuth, requireRole(ROLES.SUPER_ADMIN), async (_req, res) => {
   if (inSandbox()) return res.json({ backups: [] });
-  try { res.json({ backups: await listBackups(), day: schoolDate.format(new Date()) }); }
+  try { res.json({ backups: await listBackups(), archive: archiveStatus(), day: schoolDate.format(new Date()) }); }
   catch { res.status(503).json({ error: 'Sicherungen momentan nicht erreichbar' }); }
 });
 

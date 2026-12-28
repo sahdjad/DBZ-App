@@ -1,3 +1,4 @@
+import { archiveRunning, archiveFinished } from './archiveStatus.js';
 import {fileURLToPath} from 'node:url';
 // Express-Einstiegspunkt der DBZ-App. In Produktion liefert der Server
 // zusätzlich das gebaute Frontend (client/dist) und die API auf einem Port aus.
@@ -52,9 +53,9 @@ const server = app.listen(PORT, () => {
         const day=new Date().toLocaleDateString('sv-SE',{timeZone:'Europe/Berlin'});
         if(running||lastDay===day)return;
         const task=spawn(process.execPath,[fileURLToPath(new URL('../scripts/archive.mjs',import.meta.url)),'daily'],{stdio:'inherit'});
-        running=true;
-        task.once('error',()=>{running=false;console.error('Archivprozess konnte nicht starten.');});
-        task.once('close',code=>{running=false;if(code===0)lastDay=day;});
+        running=true; archiveRunning();
+        task.once('error',()=>{running=false;archiveFinished(day,false);console.error('Archivprozess konnte nicht starten.');});
+        task.once('close',code=>{running=false;archiveFinished(day,code===0);if(code===0)lastDay=day;});
       };
       setTimeout(attempt,30000).unref();
       setInterval(attempt,3600000).unref();

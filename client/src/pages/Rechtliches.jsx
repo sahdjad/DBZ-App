@@ -132,6 +132,7 @@ export function Datenschutz() {
       <H3>Kommunikation</H3>
       <UL>
         <li>Nachrichten, Ankündigungen und Benachrichtigungen in der App</li>
+        <li>Eltern können unter Aufgaben freiwillige Wochenhinweise aktivieren und dort wieder ausschalten. Dafür werden die letzten 28 Tage auf wiederholte Verspätungen, unentschuldigte Fehltermine und verpasste Aufgaben geprüft. Der Hinweis enthält keine Namen, Noten oder Fehlgründe. Daraus entsteht keine automatische Bewertung.</li>
         <li>Bei aktivierten Push-Mitteilungen speichern wir die technische Push-Adresse oder das Apple-Geräte-Token für die Zustellung. Sie können den Empfang auf diesem Gerät im Konto ausschalten.</li>
       </UL>
       <P>

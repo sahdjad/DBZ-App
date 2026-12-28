@@ -1177,6 +1177,7 @@ function ServiceStatus() {
 }
 
 function BackupsCard() {
+  const [archive, setArchive] = useState(null);
   const [day, setDay] = useState(null);
   const [checked, setChecked] = useState(null);
   const toast = useToast();
@@ -1185,7 +1186,7 @@ function BackupsCard() {
   const [unavailable, setUnavailable] = useState(false);
   const load = () => {
     setUnavailable(false);
-    return api.get('/admin/backups').then((d) => { setList(d.backups); setDay(d.day); }).catch(() => setUnavailable(true));
+    return api.get('/admin/backups').then((d) => { setList(d.backups); setDay(d.day); setArchive(d.archive); }).catch(() => setUnavailable(true));
   };
   useEffect(() => { load(); }, []);
   const create = async () => {
@@ -1216,7 +1217,14 @@ function BackupsCard() {
       <CardHeader title="Datensicherung" subtitle="Täglich automatisch, zusätzlich vor jeder Massenlöschung" icon={RotateCcw} />
       {day && list && !unavailable && <p className="mb-3 text-sm text-sage" role="status">
         {list.some(b => b.name === 'daily-' + day + '.json.gz') ? 'Heutige Tagessicherung vorhanden.' : 'Für heute liegt noch keine Tagessicherung vor.'}
-        {' '}Externe verschlüsselte Kopien separat prüfen.
+        {archive && <span className="block mt-2">Verschlüsseltes Archiv im Webdienst · {({
+          disabled:'Automatik aus. Separaten Archivdienst ggf. dort prüfen.',
+          incomplete:'Archivziel oder Schlüssel fehlt bzw. ist unvollständig.',
+          waiting:'Wartet auf den ersten Lauf seit Serverstart.',
+          running:'Prüfung läuft.',
+          failed:'Letzter Lauf fehlgeschlagen. Serverprotokoll prüfen.',
+          verified:archive.verifiedDay===day?'Heutiges Archiv geprüft.':'Heutiger Lauf steht aus.',
+        })[archive.state]}{archive.verifiedDay && ' Zuletzt geprüft am '+archive.verifiedDay.split('-').reverse().join('.')+'.'}</span>}
       </p>}
       {checked && (
         <div className={`mb-3 rounded-xl px-3 py-2.5 text-sm ${checked.ok ? 'bg-status-present/10' : 'bg-status-absent/10'}`} role="status">
@@ -1483,6 +1491,8 @@ const AUDIT_ENTITY_LABELS = {
 
 const AUDIT_FIELD_LABELS = {
   role: 'Rolle', status: 'Status', classId: 'Klasse', classIds: 'Klassen', childIds: 'Kinder',
+  revision: 'Version', gradesEdited: 'Fachnoten bearbeitet', averageEdited: 'Durchschnitt bearbeitet',
+  teacherSigned: 'Lehrkraft bestätigt', leadSigned: 'Leitung bestätigt',
   name: 'Name', email: 'E-Mail', until: 'bis', minutesLate: 'Minuten verspätet', released: 'freigegeben',
   passed: 'bestanden', probation: 'Bewährung', passwordReset: 'Passwort zurückgesetzt', via: 'Weg',
   count: 'Anzahl', with: 'mit', newDueAt: 'neue Frist', studentId: 'Schüler', outcome: 'Ergebnis',

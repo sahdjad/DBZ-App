@@ -14,12 +14,23 @@ export function MyWork({ role }) {
     [items, set] = useState([]),
     [failed, fail] = useState(false);
   const child = params.get('kind');
+  const [enabled, setEnabled] = useState(null);
+  const [saving, setSaving] = useState(false);
+  const toast = useToast();
+  async function reminders() {
+    setSaving(true);
+    try {
+      const result = await api.patch('/learning-work/reminders', { enabled: !enabled });
+      setEnabled(result.enabled);
+    } catch (e) { toast.push(e.message, 'error'); }
+    finally { setSaving(false); }
+  }
   useEffect(() => {
     let mounted = true;
     api
       .get('/learning-work')
       .then((d) => {
-        if (mounted) set(d.items);
+        if (mounted) { set(d.items); setEnabled(d.enabled); }
       })
       .catch(() => {
         if (mounted) fail(true);
@@ -30,10 +41,19 @@ export function MyWork({ role }) {
   }, [role]);
   const rows = items.filter((x) => !child || x.childId === child).sort((a, b) => a.due.localeCompare(b.due));
   if (failed) return <p role="alert">Lernziele und Quizaufgaben konnten nicht geladen werden.</p>;
-  if (!rows.length) return null;
+  const family = role === 'eltern' && enabled !== null;
+  if (!rows.length && !family) return null;
   return (
     <section className="mb-6">
-      <h2 className="text-title3 font-semibold mb-2">Lernziele und Quizaufgaben</h2>
+      {family && <details className="mb-3 border-b border-line">
+        <summary className="py-3 cursor-pointer">Wochenhinweise für Eltern · {enabled ? 'Ein' : 'Aus'}</summary>
+        <label className="flex items-start gap-3 pb-3 text-sm">
+          <input className="mt-1" type="checkbox" checked={enabled} disabled={saving} onChange={reminders}/>
+          Für alle verknüpften Kinder höchstens einmal pro Woche an die Prüfung von Aufgaben und Anwesenheit erinnern.
+          Auslöser in 28 Tagen sind drei Verspätungen, zwei unentschuldigte Fehltermine oder zwei verpasste Aufgaben.
+        </label>
+      </details>}
+      {rows.length > 0 && <h2 className="text-title3 font-semibold mb-2">Lernziele und Quizaufgaben</h2>}
       {rows.map((x) => (
         <div
           key={x.id + x.childId}
@@ -121,6 +141,18 @@ export function Learning({ id }) {
               </span>{' '}
               {r.hints.length > 0 && <span className="text-status-late"> · Gespräch prüfen</span>}
             </summary>
+            <figure className="mb-4">
+              <figcaption className="text-sm font-semibold">Verspätungen in Minuten · je 28 Tage</figcaption>
+              {[[r.previous,'Vorher'],[r.current,'Jetzt']].map(([period,label])=>
+                <div key={label} className="flex items-center gap-3 text-sm py-1 tabular-nums">
+                  <span className="w-14">{label}</span>
+                  <span className="flex-1 rounded-full bg-subtle overflow-hidden" aria-hidden="true">
+                    <span className="block h-2 rounded-full bg-mint-light" style={{width:100*period.minutes/Math.max(1,r.current.minutes,r.previous.minutes)+'%'}}/>
+                  </span>
+                  <span className="w-16 text-right">{period.days ? period.minutes+' Min' : '–'}</span>
+                </div>)}
+              {r.current.late>=3 && <p className="text-sm mt-2">Ø {Math.round(r.current.minutes/r.current.late)} Minuten je Verspätung. Ankunft gemeinsam planen.</p>}
+            </figure>
             <table className="w-full text-sm tabular-nums">
               <thead>
                 <tr>

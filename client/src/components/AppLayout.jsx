@@ -136,7 +136,7 @@ function navForRole(role) {
       return k(
         'dashboard',
         'ankuendigungen', 'nachrichten', 'benachrichtigungen',
-        'kalender', 'abwesenheit',
+        'aufgaben', 'kalender', 'abwesenheit',
         'quran', 'hifz', 'pruefungen', 'materialien', 'berichte', 'aktivitaeten',
         'verhalten', 'strafen', 'regeln',
         'dbzonline', 'hilfe', 'konto',
@@ -149,7 +149,7 @@ function navForRole(role) {
       return k(
         'dashboard', 'leitung',
         'ankuendigungen', 'nachrichten', 'benachrichtigungen',
-        'unterricht', 'schulbetrieb', 'klassenliste', 'kalender', 'abgaben', 'entschuldigungen', 'protokolle', 'aktivitaeten','quiz','berichte',
+        'unterricht', 'schulbetrieb', 'klassenliste', 'anwesenheit', 'kalender', 'abgaben', 'entschuldigungen', 'protokolle', 'aktivitaeten','quiz','berichte',
         'strafen', 'regeln',
         'admin', 'dbzonline',
         'hilfe', 'konto',
@@ -239,8 +239,11 @@ const SideCount = ({ n }) => (n > 0
 
 // Volle Seitenleiste (iPad quer, Mac): gruppiert, ruhig, aktive Zeile hell.
 function SideNav({ items, badges, onNavigate }) {
-  const groups = groupNav(items);
-  const top = items.filter((i) => !NAV_GROUPS[i.to]);
+  const [query, setQuery] = useState('');
+  const needle = query.trim().toLocaleLowerCase('de');
+  const matches = items.filter(i => (i.label+' '+(NAV_GROUPS[i.to] || '')).toLocaleLowerCase('de').includes(needle));
+  const groups = groupNav(matches);
+  const top = matches.filter((i) => !NAV_GROUPS[i.to]);
   const row = ({ to, label, icon: Icon }) => (
     <NavLink
       key={to}
@@ -248,7 +251,7 @@ function SideNav({ items, badges, onNavigate }) {
       onClick={onNavigate}
       className={({ isActive }) =>
         [
-          'flex items-center gap-3 px-3 h-9 rounded-lg text-subhead transition-colors duration-150 focus-visible:ring-offset-0',
+          'flex items-center gap-3 px-3 min-h-11 rounded-lg text-subhead transition-colors duration-150 focus-visible:ring-offset-0',
           isActive ? 'bg-white/[0.13] text-ivory font-semibold' : 'text-sage hover:text-ivory hover:bg-white/[0.06]',
         ].join(' ')
       }
@@ -260,6 +263,9 @@ function SideNav({ items, badges, onNavigate }) {
   );
   return (
     <nav className="dbz-scroll flex-1 px-3 pb-6 overflow-y-auto overscroll-contain" aria-label="Hauptmenü">
+      <input type="search" aria-label="Menü durchsuchen" placeholder="Menü durchsuchen" value={query} onChange={e=>setQuery(e.target.value)}
+        className="w-full min-h-11 bg-white/10 rounded-xl px-3 mb-3 text-white placeholder:text-white/70 focus-visible:outline-white"/>
+      {!matches.length && <p role="status" className="px-3 text-sm">Kein Menüpunkt gefunden.</p>}
       <div className="space-y-0.5">{top.map(row)}</div>
       {groups.map((g) => (
         <div key={g.group} className="mt-5">

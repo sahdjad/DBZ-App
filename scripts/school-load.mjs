@@ -177,6 +177,57 @@ if (!process.send && process.argv[2] !== '--isolated') {
         totalMs: Math.round(performance.now() - start),
       }),
     );
+    // Vier abgeschlossene Wochen, je eine Stunde pro Klasse, plus heutiger QR-Lauf.
+    const { schoolTick } = await import('../server/api.js');
+    const parents = [];
+    for (let i=0; i<100; i++) {
+      const u = { id:'family'+i, name:'Familie '+i, role:'eltern', status:'active',
+        childIds:users.slice(i*5,i*5+5).map(x=>x.id), familyReminders:i%2===0, classIds:[] };
+      db.all('users').push(u);
+      let cookie;
+      issueToken({cookie:(k,v)=>{cookie=k+'='+v;}},u);
+      parents.push({u,cookie});
+    }
+    const lastMonday = new Date(date+'T12:00:00');
+    lastMonday.setDate(lastMonday.getDate() - ((lastMonday.getDay()+6)%7));
+    for (let i=1;i<=4;i++) {
+      const day=new Date(lastMonday);
+      day.setDate(day.getDate()-2-7*(i-1));
+      for (const c of db.all('classes')) {
+        const sessionId=c.id+'w'+i;
+        const expectedIds=users.slice(Number(c.id.slice(1))*20,Number(c.id.slice(1))*20+20).map(u=>u.id);
+        db.all('sessions').push({id:sessionId,classId:c.id,status:'ended',date:day.toLocaleDateString('sv-SE'),expectedIds});
+        expectedIds.forEach((studentId,j)=>{
+          const status=['late','unexcused','excused','remote','left_early'][j] || 'present';
+          db.all('attendance').push({id:sessionId+'_'+j,sessionId,classId:c.id,studentId,status,minutesLate:j===0?18:0});
+        });
+      }
+    }
+    schoolTick();
+    schoolTick();
+    assert.equal(db.all('class_weeks').length,25);
+    const alerts=db.all('notifications').filter(n=>n.type==='family_weekly');
+    assert.equal(alerts.length,25);
+    assert.deepEqual(new Set(alerts.map(a=>a.userId)),new Set(parents.filter((_,i)=>i%4===0).map(p=>p.u.id)));
+    const get=async (u,path,status=200)=>{
+      const r=await fetch('http://127.0.0.1:'+server.address().port+'/api/'+path,{headers:{cookie:u.cookie}});
+      assert.equal(r.status,status);
+      return status===200?r.json():null;
+    };
+    for(const director of staff.slice(30)) assert.equal((await get(director,'office')).people,500);
+    for(const [i,t] of staff.slice(0,25).entries()){
+      const {rows}=await get(t,'learning/k'+i);
+      assert.equal(rows.length,20);
+      const count = Math.min(4,Math.floor((27-(new Date(date+"T12:00:00").getDay()+6)%7-2)/7)+1);
+      assert.equal(rows.find(r=>r.id==="s"+(i*20)).current.minutes,18*count + db.all('attendance').find(a=>a.studentId==='s'+(i*20)).minutesLate);
+      await get(t,'learning/k'+((i+1)%25),403);
+    }
+    for(const p of parents) {
+      await get(p,'office',403);
+      assert.equal((await get(p,'learning-work')).enabled,p.u.familyReminders);
+      assert.equal((await get(p,'notifications')).items.some(n=>n.type==='family_weekly'),alerts.some(a=>a.userId===p.u.id));
+    }
+    console.log(JSON.stringify({weeks:4,classes:25,entries:2000,families:100,weeklySummaries:25,alerts:alerts.length}));
   } finally {
     server.close();
     server.closeAllConnections();

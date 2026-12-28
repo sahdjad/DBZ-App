@@ -136,7 +136,7 @@ export default function Kalender() {
   return (
     <AppLayout title="Kalender" wide>
       {/* iPad quer/Mac: Monat links, gewählter Tag rechts (Split-Ansicht) */}
-      <div className={view === 'month' ? 'lg:grid lg:grid-cols-[minmax(0,1fr)_22rem] xl:grid-cols-[minmax(0,1fr)_26rem] lg:gap-6 items-start' : ''}>
+      <div className={view === 'month' ? 'calendar-split items-start' : ''}>
       <Card className="dbz-calendar p-2 sm:p-5">
         {/* Kopfzeile: Monat groß, Blättern + Heute rechts, darunter die Ansicht */}
         <div className="school-calendar-head flex flex-wrap items-center gap-1 mb-3">
@@ -172,7 +172,7 @@ export default function Kalender() {
       </Card>
 
       {view === 'month' && (
-        <Card className="p-4 sm:p-5 mt-4 lg:mt-0 lg:sticky lg:top-0">
+        <Card className="p-4 sm:p-5 mt-4 calendar-agenda">
           <div className="flex items-center justify-between">
             <CardHeader title={selected.toLocaleDateString('de-DE', { weekday: 'long', day: 'numeric', month: 'long' })} icon={CalendarDays} />
             <Button size="sm" variant="outline" aria-label="Termin hinzufügen" onClick={() => openNew(selected)}><Plus size={16} /></Button>
@@ -219,9 +219,9 @@ function MonthView({ cursor, today, selected, setSelected, byDate, onAdd }) {
         return (
           <button key={key(d)} aria-current={isToday?'date':undefined} aria-pressed={isSel} aria-label={`${d.toLocaleDateString('de-DE')} · ${evs.length} Termine`} onDoubleClick={() => onAdd(d)} onClick={() => setSelected(new Date(d))}
             className={['min-w-0 min-h-[3rem] md:min-h-[4.5rem] xl:min-h-[5rem] flex flex-col items-center pt-1 gap-1 transition-colors rounded-xl active:bg-hover hover:bg-hover/60',
-              inMonth ? 'text-ivory' : 'text-sage-muted/40'].join(' ')}>
+              isSel ? 'bg-subtle text-ivory' : inMonth ? 'text-ivory' : 'text-sage-muted/60'].join(' ')}>
             <span className={['h-8 w-8 grid place-items-center rounded-full text-[1.0625rem] font-mono',
-              isSel ? (isToday ? 'bg-mint text-onaccent font-semibold' : 'bg-ivory text-bg font-semibold') : isToday ? 'text-mint-light dark:text-mint font-bold' : ''].join(' ')}>{d.getDate()}</span>
+              isToday ? 'bg-[#c8352d] text-white font-semibold' : isSel ? 'bg-ivory text-bg font-semibold' : ''].join(' ')}>{d.getDate()}</span>
             <span className="flex xl:hidden flex-wrap justify-center gap-0.5 px-1 h-1.5">
               {evs.slice(0, 4).map((e, i) => <span key={i} className="h-1.5 w-1.5 rounded-full" style={{ background: eventColor(e) }} />)}
             </span>

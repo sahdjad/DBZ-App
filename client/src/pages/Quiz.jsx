@@ -230,19 +230,24 @@ export default function Quiz() {
                 )}
                 {q && (
                   <>
-                    <h2 className="text-2xl font-bold">
+                    <div className="flex items-center gap-3 text-sm tabular-nums">
+                      <span>Frage {game.index+1} von {game.count}</span>
+                      <progress className="flex-1 min-w-0 h-2 accent-emerald-700" aria-label="Quizfortschritt" value={game.index+1} max={game.count}/>
+                    </div>
+                    {live && !game.answered && game.remaining<=5 && <p role="status" className="font-semibold text-status-late">{game.remaining===0?'Zeit abgelaufen':'Letzte fünf Sekunden'}</p>}
+                    <h2 className="text-2xl font-bold break-words">
                       {game.index + 1}. {q.text}
                     </h2>
                     <div className="grid sm:grid-cols-2 gap-3">
                       {q.options.map((o, i) => (
                         <button
                           key={i}
-                          className="rounded-2xl text-left p-5 text-lg font-semibold min-h-24 text-white"
+                          className="quiz-choice rounded-2xl text-left p-5 text-lg font-semibold min-h-24 text-white break-words"
                           style={{ background: ['#125544', '#314e70', '#844624', '#644267'][i] }}
                           disabled={busy || game.manager || game.answered || game.remaining === 0}
                           onClick={() => action('answer', i)}
                         >
-                          {'ABCD'[i]} · {o} {q.correct === i ? '✓' : ''}
+                          <span aria-hidden="true" className="inline-block mr-3">{['◆','●','▲','■'][i]}</span>{'ABCD'[i]} · {o} {q.correct === i ? '✓' : ''}
                         </button>
                       ))}
                     </div>

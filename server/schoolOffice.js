@@ -66,7 +66,10 @@ export function schoolOffice(
     const days = db.all('sessions').filter((s) => s.date === date);
     const all = [];
     const classes = allowed.map((c) => {
-      const lesson = days.find((s) => s.classId === c.id);
+      const slots = days.filter(s => s.classId === c.id);
+      const lesson = slots.find(s => s.status === 'active') ||
+        slots.find(s => s.status === 'scheduled') ||
+        slots.sort((a,b) => String(b.scheduledStart).localeCompare(String(a.scheduledStart)))[0];
       const roster = participants(c);
       const records = db.all('attendance').filter((a) => lesson && a.sessionId === lesson.id);
       const requests = db
@@ -95,7 +98,7 @@ export function schoolOffice(
         const person = personMain(u).id;
         if (today) {
           accounts.add(person);
-          if (!absent) expected.add(person);
+          if (!absent && lesson?.status !== 'ended') expected.add(person);
           if (here) {
             onsite++;
             if (lesson.status !== 'ended') people.add(person);
@@ -111,7 +114,7 @@ export function schoolOffice(
           ...attendanceStats(u.id, yearWin(), { classId: c.id, includeExtra: true }),
         };
         if (c.kind !== 'extra') all.push(stats);
-        return { ...stats, rates: rates([stats]) };
+        return { ...stats, rates: rates([stats]), todayStatus: today ? rec?.status || (absent ? 'excused' : 'open') : null };
       });
       const faculty = teachers(c);
       return {
@@ -153,6 +156,7 @@ export function schoolOffice(
       }));
     res.json({
       date,
+      updatedAt: new Date().toISOString(),
       classes,
       weeks,
       rates: rates(all),
@@ -214,6 +218,18 @@ export function schoolOffice(
         rates: rates(rows),
       };
       db.insert('class_weeks', week);
+      // Nur aktive Verknüpfungen, höchstens eine neutrale Nachricht je Elternkonto und Woche.
+      const attention = new Set(month.filter(m => m.late >= 3 || m.unexcused >= 2 || m.missed >= 2).map(m => m.id));
+      const recipients = users().filter(u => u.role === 'eltern' && u.familyReminders === true &&
+        u.childIds?.some(id => attention.has(id)) && u.lastFamilyWeek !== to);
+      if (recipients.length) {
+        for (const parent of recipients) parent.lastFamilyWeek = to;
+        notifyBatch(recipients.map(u => ({
+          userId: u.id, type: 'family_weekly', title: 'Wochenrückblick',
+          body: 'Bitte prüfe die Anwesenheit und die Aufgaben deiner Kinder. Bei Fragen hilft die Klassenleitung.',
+          deepLink: '/aufgaben', groupId: to, refId: to,
+        })));
+      }
       notifyBatch(
         users()
           .filter((u) => canManageClass(u, c.id))
