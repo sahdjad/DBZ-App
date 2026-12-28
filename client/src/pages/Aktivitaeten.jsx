@@ -50,16 +50,16 @@ function ManagerView() {
 
   useEffect(() => { api.get('/classes').then((d) => { setClasses(d.classes); setClassId(d.classes[0]?.id || ''); }); }, []);
   useEffect(() => { if (classId) api.get(`/classes/${classId}/students`).then((d) => { setStudents(d.students); setStudentId(d.students[0]?.id || ''); }); }, [classId]);
-  const load = () => { if (studentId) api.get(`/activities?studentId=${studentId}`).then((d) => setItems(d.activities)); };
-  useEffect(() => { setItems(null); load(); /* eslint-disable-next-line */ }, [studentId]);
+  const load = () => { if (studentId) api.get(`/activities?studentId=${studentId}&classId=${classId}`).then((d) => setItems(d.activities)); };
+  useEffect(() => { setItems(null); load(); /* eslint-disable-next-line */ }, [studentId,classId]);
 
   const add = async (e) => {
     e.preventDefault();
     if (!form.title.trim()) return;
     setBusy(true);
     try {
-      await api.post('/activities', { studentId, ...form });
-      setForm({ title: '', category: form.category, points: '', maxPoints: '', countsForGrade: true, note: '' });
+      await api.post('/activities', { studentId, classId, ...form });
+      setForm({ title: '', category: form.category, points: '', maxPoints: '', countsForGrade: form.category!=='spiel', note: '' });
       load();
       toast.push('Aktivität gespeichert', 'success');
     } catch (err) { toast.push(err.message, 'error'); }
@@ -96,7 +96,7 @@ function ManagerView() {
             <div className="flex gap-2 flex-wrap items-end">
               <div>
                 <label htmlFor="akt-kategorie" className="block text-xs text-sage-muted mb-1">Kategorie</label>
-                <select id="akt-kategorie" className="input w-auto" value={form.category} onChange={(e) => setForm({ ...form, category: e.target.value })}>
+                <select id="akt-kategorie" className="input w-auto" value={form.category} onChange={(e) => setForm({ ...form, category: e.target.value, countsForGrade:e.target.value!=='spiel' })}>
                   {CATS.map(([k, l]) => <option key={k} value={k}>{l}</option>)}
                 </select>
               </div>
@@ -146,7 +146,7 @@ function ReadView() {
   return (
     <Card className="p-4 sm:p-5">
       <CardHeader title="Meine Aktivitäten" subtitle="Spiele, Aktivitäten & Abgaben" icon={Gamepad2} />
-      <div className="divide-y divide-line">{items.map((a) => <ActivityRow key={a.id} a={a} />)}</div>
+      <div className="divide-y divide-line">{items.map((a) => <div key={a.id}>{a.studentName && <strong>{a.studentName}</strong>}<ActivityRow a={a} /></div>)}</div>
     </Card>
   );
 }

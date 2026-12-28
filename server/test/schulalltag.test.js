@@ -388,7 +388,7 @@ test('Anwesenheit lehnt Lehrkräfte und inaktive Konten ab, zwei Lehrkräfte kor
   pupil.status = 'disabled';
   try {
     for (const studentId of ['l2', 'hilfe', 's23', 's82']) {
-      assert.equal((await send('l2', url, { studentId, status: 'present' })).status, 400);
+      assert.equal((await send('l2', url, { studentId, status: 'present' })).status, studentId === "l2" ? 403 : 400);
     }
     assert.ok(!(await ok('l2', url)).attendance.some(row => row.studentId === 's23'));
   } finally { pupil.status = 'active'; }
@@ -622,7 +622,7 @@ test('Ohne gewichtete Leistung gibt es keinen Notenvorschlag, auch bei vorhanden
   const hidden = computeStanding(data, { exams: 0 });
   assert.equal(hidden.suggestedGrade, null);
   assert.equal(hidden.available, false);
-  assert.equal(computeStanding(data, { exams: 0.1 }).suggestedGrade, 1);
+  assert.equal(computeStanding(data, { exams: 0.1 }).suggestedGrade, null);
 });
 
 test('Hinweis zum Zeugnis verschwindet nach Rücknahme auch bei den Eltern', async () => {

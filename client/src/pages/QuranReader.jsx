@@ -89,8 +89,14 @@ const QURAN_TABS = [
 ];
 
 export default function QuranReader() {
-  const [tab, setTab] = useState('lesen');
   const { user } = useAuth();
+  const tabKey='dbz-quran-tab-'+user.id;
+  const [tab,setTab]=useState(()=>{
+    try{
+      const stored=sessionStorage.getItem(tabKey);
+      return QURAN_TABS.some(([id])=>id===stored)?stored:'lesen';
+    }catch{return 'lesen';}
+  });
   const warm = useRef(null);
   const [initialSpeech, setInitialSpeech] = useState(null);
   // Nur bei bereits installierten Modellen. Kein Mikrofon vor dem Tipp.
@@ -119,6 +125,7 @@ export default function QuranReader() {
     if (next === tab) return;
     setInitialSpeech(next === 'auswendig' ? warm.current : null);
     if (next === 'auswendig') warm.current = null;
+    try{sessionStorage.setItem(tabKey,next);}catch{/* privater Modus */}
     setTab(next);
   };
   const [surahs, setSurahs] = useState(() => peek('/quran/surahs')?.surahs ?? null);
@@ -135,6 +142,7 @@ export default function QuranReader() {
     <AppLayout title="Qur'an">
       <Segmented className="w-full sm:w-auto mb-5" options={QURAN_TABS.map(([k, label]) => [k, label])} value={tab} onChange={selectTab} />
 
+      <div key={tab} className="dbz-content-change">
       {tab === 'lesen' && (
         pageView ? (
           <MushafReader surahs={surahs} initialSurah={pageView.surah || null} initialPage={pageView.page || null} initialTajweed={!!pageView.tajweed}
@@ -151,6 +159,7 @@ export default function QuranReader() {
 
       {tab === 'auswendig' && <Suspense fallback={<SkeletonRows rows={3} />}><HifzRecitationMode initialSpeech={initialSpeech} surahs={surahs} /></Suspense>}
       {tab === 'lernstand' && <HifzContent />}
+      </div>
     </AppLayout>
   );
 }

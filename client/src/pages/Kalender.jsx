@@ -1,6 +1,6 @@
 import { useSchoolData } from '../lib/useSchoolData.js';
 import LoadError from '../components/LoadError.jsx';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState, useRef } from 'react';
 import { ChevronLeft, ChevronRight, CalendarDays, GraduationCap, Clock, Plus, Trash2, X, Rss, Copy, RefreshCw, Users, School, Check } from 'lucide-react';
 import AppLayout from '../components/AppLayout.jsx';
 import { api, peek } from '../lib/api.js';
@@ -48,11 +48,19 @@ export default function Kalender() {
   const [classes, setClasses] = useState(() => peek('/classes')?.classes ?? []);
   useEffect(() => { api.get('/classes').then((d) => setClasses(d.classes || [])).catch(() => {}); }, []);
   const today = useMemo(() => new Date(), []);
-  const [view, setView] = useState('month'); // month | week | day | year
-  const [cursor, setCursor] = useState(() => new Date(today.getFullYear(), today.getMonth(), today.getDate()));
-  const [selected, setSelected] = useState(() => new Date(today.getFullYear(), today.getMonth(), today.getDate()));
+  const cacheKey='dbz-calendar-'+user.id;
+  const targetDate=new URLSearchParams(location.hash.split('?')[1]).get('datum');
+  const stored=useMemo(()=>{try{return JSON.parse(sessionStorage.getItem(cacheKey))||{};}catch{return {};}},[cacheKey]);
+  const initial=targetDate||stored.date;
+  const start=/^\d{4}-\d{2}-\d{2}$/.test(initial)&&Number.isFinite(Date.parse(initial))?new Date(initial+'T00:00:00'):today;
+  const touch=useRef(null);
+  const [query,search]=useState(''),[hidden,hide]=useState([]);
+  const [view, setView] = useState(targetDate?'month':stored.view||'month'); // month | week | day | year
+  const [cursor, setCursor] = useState(() => new Date(start.getFullYear(), start.getMonth(), start.getDate()));
+  const [selected, setSelected] = useState(() => new Date(start.getFullYear(), start.getMonth(), start.getDate()));
   const [editing, setEditing] = useState(null); // Termin-Objekt oder {} für neu
   const [subOpen, setSubOpen] = useState(false);
+  const [filters,setFilters]=useState(false);
 
   // Sichtbarer Bereich je Ansicht
   const range = useMemo(() => {
@@ -68,7 +76,8 @@ export default function Kalender() {
   }, [view, cursor]);
 
   const { data, error, reload } = useSchoolData(calendarUrl(range), true);
-  const events = data?.events;
+  useEffect(()=>{try{sessionStorage.setItem(cacheKey,JSON.stringify({view,date:key(view==='month'?selected:cursor)}));}catch{/* Privater Modus */}},[cacheKey,view,cursor,selected]);
+  const events = useMemo(()=>data?.events?.filter(e=>!hidden.includes(e.scope||e.type)&&[e.title,e.note,e.className].join(' ').toLowerCase().includes(query.trim().toLowerCase())),[data,hidden,query]);
   const byDate = useMemo(() => {
     const m = {};
     (events || []).forEach((e) => { (m[e.date] ||= []).push(e); });
@@ -100,7 +109,7 @@ export default function Kalender() {
   }, [view, cursor]);
 
   const openNew = (date) => setEditing({ date: key(date || (view === 'month' ? selected : cursor)), category: 'personal', allDay: true, scope: 'personal' });
-  const openEdit = (e) => { if (e.editable) setEditing({ ...e }); };
+  const openEdit = (e) => { if (e.editable) setEditing({ ...e,date:e.originalDate||e.date }); };
   const decide = async (e, approve) => {
     try {
       await api.post(`/events/${e.id}/decide`, { approve });
@@ -127,7 +136,7 @@ export default function Kalender() {
     <AppLayout title="Kalender" wide>
       {/* iPad quer/Mac: Monat links, gewählter Tag rechts (Split-Ansicht) */}
       <div className={view === 'month' ? 'lg:grid lg:grid-cols-[minmax(0,1fr)_22rem] xl:grid-cols-[minmax(0,1fr)_26rem] lg:gap-6 items-start' : ''}>
-      <Card className="p-4 sm:p-5">
+      <Card className="dbz-calendar p-2 sm:p-5">
         {/* Kopfzeile: Monat groß, Blättern + Heute rechts, darunter die Ansicht */}
         <div className="school-calendar-head flex flex-wrap items-center gap-1 mb-3">
           <h2 className="text-lg sm:text-title2 break-words font-bold text-ivory capitalize mr-auto min-w-0 leading-tight">{title}</h2>
@@ -136,23 +145,29 @@ export default function Kalender() {
           <button onClick={() => move(1)} className="grid place-items-center shrink-0 h-[44px] w-[44px] rounded-full text-mint-light dark:text-mint hover:bg-hover" aria-label="Weiter"><ChevronRight size={22} /></button>
         </div>
         <Segmented className="w-full mb-3" options={[['year', 'Jahr'], ['month', 'Monat'], ['week', 'Woche'], ['day', 'Tag']]} value={view} onChange={changeView} />
-        <div className="flex flex-wrap items-center gap-2 mb-4">
-          <Button size="sm" variant="ghost" onClick={() => setSubOpen((v) => !v)}><Rss size={15} /> Abonnieren</Button>
+        <div className="flex flex-wrap items-center gap-1 mb-2">
+          <Button size="sm" variant="ghost" aria-expanded={filters} onClick={()=>setFilters(!filters)}>Kalender{hidden.length||query?' •':''}</Button>
+          <Button size="sm" variant="ghost" onClick={() => setSubOpen((v) => !v)}><Rss size={15} /> Abo</Button>
           <Button size="sm" variant="outline" className="ml-auto" onClick={() => openNew()}><Plus size={16} /> Termin</Button>
         </div>
 
+        {filters&&<div className="mb-3">
+          <input type="search" className="input" placeholder="Im Zeitraum suchen" value={query} onChange={e=>search(e.target.value)}/>
+          <div className="flex flex-wrap gap-3 pt-2">{[['personal','Privat'],['class','Klasse'],['school','DBZ'],['lesson','Unterricht'],['deadline','Fristen']].map(([id,title])=><label className="py-2 text-subhead" key={id}><input type="checkbox" checked={!hidden.includes(id)} onChange={()=>hide(h=>h.includes(id)?h.filter(x=>x!==id):[...h,id])}/> {title}</label>)}</div>
+          {query && events?.map(e=><button key={e.id+e.date} className="block min-h-11 text-left" onClick={()=>{setView('month');setSelected(new Date(e.date+'T00:00:00'));setCursor(new Date(e.date+'T00:00:00'));}}>{e.date} · {e.title}</button>)}
+        </div>}
         {subOpen && <SubscribeCard onClose={() => setSubOpen(false)} />}
 
         {/* Raster sofort zeigen; Termine erscheinen, sobald sie da sind (kein Sprung) */}
         {error && <LoadError error={error} retry={reload} />}
-        <div aria-busy={!events && !error} className={`transition-opacity duration-200 ${events ? '' : 'opacity-60'}`}>
+        <div key={view+title} onTouchStart={e=>{touch.current=e.touches.length===1?e.touches[0]:null;}} onTouchEnd={e=>{const a=touch.current,b=e.changedTouches[0];touch.current=null;if(a&&b&&view==='month'&&Math.abs(a.clientX-b.clientX)>75&&Math.abs(a.clientY-b.clientY)<38)move(a.clientX>b.clientX?1:-1);}} aria-busy={!events && !error} className={`dbz-content-change transition-opacity duration-200 ${events ? '' : 'opacity-60'}`}>
             {view === 'month' && <MonthView cursor={cursor} today={today} selected={selected} setSelected={setSelected} byDate={byDate} onAdd={openNew} />}
             {view === 'week' && <WeekView cursor={cursor} today={today} byDate={byDate} onPick={(d) => { setCursor(d); setView('day'); }} onEvent={openEdit} />}
             {view === 'day' && <DayView cursor={cursor} byDate={byDate} onEvent={openEdit} onAdd={openNew} />}
             {view === 'year' && <YearView cursor={cursor} today={today} byDate={byDate} onPickMonth={(m) => { setCursor(new Date(cursor.getFullYear(), m, 1)); setSelected(new Date(cursor.getFullYear(), m, 1)); setView('month'); }} />}
         </div>
 
-        <Legend events={events} />
+        {filters&&<Legend events={events} />}
       </Card>
 
       {view === 'month' && (
@@ -201,13 +216,17 @@ function MonthView({ cursor, today, selected, setSelected, byDate, onAdd }) {
         const isToday = sameDay(d, today);
         const isSel = sameDay(d, selected);
         return (
-          <button key={key(d)} aria-pressed={isSel} aria-label={`${d.toLocaleDateString('de-DE')} · ${evs.length} Termine`} onDoubleClick={() => onAdd(d)} onClick={() => setSelected(new Date(d))}
-            className={['min-h-[3.25rem] md:min-h-[4.5rem] flex flex-col items-center pt-1 gap-1 transition-colors rounded-xl active:bg-hover hover:bg-hover/60',
+          <button key={key(d)} aria-current={isToday?'date':undefined} aria-pressed={isSel} aria-label={`${d.toLocaleDateString('de-DE')} · ${evs.length} Termine`} onDoubleClick={() => onAdd(d)} onClick={() => setSelected(new Date(d))}
+            className={['min-w-0 min-h-[3rem] md:min-h-[4.5rem] xl:min-h-[5rem] flex flex-col items-center pt-1 gap-1 transition-colors rounded-xl active:bg-hover hover:bg-hover/60',
               inMonth ? 'text-ivory' : 'text-sage-muted/40'].join(' ')}>
             <span className={['h-8 w-8 grid place-items-center rounded-full text-[1.0625rem] font-mono',
               isSel ? (isToday ? 'bg-mint text-onaccent font-semibold' : 'bg-ivory text-bg font-semibold') : isToday ? 'text-mint-light dark:text-mint font-bold' : ''].join(' ')}>{d.getDate()}</span>
-            <span className="flex flex-wrap justify-center gap-0.5 px-1 h-1.5">
+            <span className="flex xl:hidden flex-wrap justify-center gap-0.5 px-1 h-1.5">
               {evs.slice(0, 4).map((e, i) => <span key={i} className="h-1.5 w-1.5 rounded-full" style={{ background: eventColor(e) }} />)}
+            </span>
+            <span className="hidden xl:block w-full min-w-0 px-1 pb-1">
+              {evs.slice(0,2).map((e,i)=><span key={i} className="block truncate text-left text-xs pl-1 border-l-2" style={{borderColor:eventColor(e)}}>{e.title}</span>)}
+              {evs.length>2&&<span className="text-xs">+{evs.length-2}</span>}
             </span>
           </button>
         );
@@ -370,6 +389,7 @@ function EventModal({ init, user, classes, onClose, onSave, onDelete }) {
     startTime: init.startTime || '',
     endTime: init.endTime || '',
     category: init.category || 'personal',
+    reminders:init.reminders||[],
     note: init.note || '',
     repeat: init.recurring ? (init.recurrence?.freq || 'weekly') : 'none',
     until: init.recurrence?.until || '',
@@ -387,7 +407,7 @@ function EventModal({ init, user, classes, onClose, onSave, onDelete }) {
       id: f.id, title: f.title, date: f.date, allDay: f.allDay,
       startTime: f.allDay ? null : f.startTime || null,
       endTime: f.allDay ? null : f.endTime || null,
-      category: f.category, note: f.note,
+      category: f.category, note: f.note, reminders:f.reminders,
       recurrence: f.repeat === 'none' ? null : { freq: f.repeat, until: f.until || null },
       ...(f.id ? {} : target.startsWith('class:') ? { scope: 'class', classId: target.slice(6) } : { scope: target }),
     };
@@ -397,7 +417,7 @@ function EventModal({ init, user, classes, onClose, onSave, onDelete }) {
   return (
     <div className="fixed inset-0 z-50 bg-black/40 grid place-items-center p-4" onClick={onClose}>
       <Card
-        className="w-full max-w-md p-5"
+        className="w-full max-w-md p-5 max-h-[88dvh] overflow-y-auto"
         onClick={(e) => e.stopPropagation()}
         role="dialog"
         aria-modal="true"
@@ -458,6 +478,10 @@ function EventModal({ init, user, classes, onClose, onSave, onDelete }) {
                 <input type="date" className="input mt-1" value={f.until} onChange={(e) => set({ until: e.target.value })} /></label>
             )}
           </div>
+          <fieldset><legend className="text-sm text-sage">Erinnerungen · maximal zwei{f.allDay?' · um 9 Uhr':''}</legend>
+            <div className="grid grid-cols-2 gap-2">{[0,1].map(i=><select key={i} className="input" aria-label={'Erinnerung '+(i+1)} value={f.reminders[i]??''} onChange={e=>{const values=[...f.reminders];values[i]=e.target.value===''?null:Number(e.target.value);set({reminders:[...new Set(values.filter(x=>x!=null))]});}}>
+              <option value="">Keine</option>{[[0,'Bei Beginn'],[5,'5 Min. vorher'],[15,'15 Min. vorher'],[30,'30 Min. vorher'],[60,'1 Std. vorher'],[120,'2 Std. vorher'],[1440,'1 Tag vorher'],[2880,'2 Tage vorher'],[10080,'1 Woche vorher']].map(([v,l])=><option key={v} value={v}>{l}</option>)}</select>)}</div>
+          </fieldset>
           <label className="block"><span className="text-sm text-sage">Notiz (optional)</span>
             <input className="input mt-1" value={f.note} onChange={(e) => set({ note: e.target.value })} /></label>
         </div>

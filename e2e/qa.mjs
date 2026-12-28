@@ -100,6 +100,21 @@ try {
   }
   assert.ok(base, 'Demo konnte nicht starten');
   browser = await chromium.launch({ executablePath: process.env.PLAYWRIGHT_CHROMIUM || '/usr/bin/chromium' });
+  await run('Schulbetrieb, Kalender und Quiz im Unterricht', async()=>{
+    const p=await pageFor('lehrer',390),s=await pageFor('schueler',390);
+    try {
+      await go(p,'schulbetrieb');await see(p,/Aktuell vor Ort/);await screenshot(p,'Schulbetrieb');
+      await go(p,'kalender');await p.locator('.dbz-calendar').waitFor();await p.waitForTimeout(500);await screenshot(p,'Kalender');
+      await go(p,'quiz');await click(p,'Neue Runde');
+      await p.getByPlaceholder('Titel der Runde').fill('Arabisch · Grundwortschatz');
+      await p.getByPlaceholder('Frage 1').fill('Was bedeutet كتاب?');
+      await p.getByPlaceholder('Antwort 1').fill('Buch');
+      await p.getByPlaceholder('Antwort 2').fill('Stift');
+      await click(p,'Für Klasse öffnen');await click(p,'Start');
+      await go(s,'quiz');await click(s,/Arabisch · Grundwortschatz/);await click(s,'Mitmachen');
+      await see(s,/Was bedeutet/);await screenshot(s,'Quiz');await click(s,/A · Buch/);await see(s,'Antwort gespeichert');
+    }finally{await p.context().close();await s.context().close();}
+  });
   await run('PDF aus Fach öffnen und mit beiden Zurück-Funktionen zurückkehren', async () => {
     const teacher = await pageFor('lehrer',390);
     const pupil = await pageFor('schueler',390);
@@ -706,9 +721,14 @@ try {
   });
 
   await run('Simulierte Apple-Mitteilung wechselt zur verknüpften Lehrerrolle und öffnet den richtigen Antrag', async () => {
-    const p = await pageFor('amina', 393);
+    // Die Lehrerrolle unterrichtet Klasse 3. Die Schülerrolle gehört in eine andere Klasse.
+    const other=await a.request.post(base+'/api/admin/classes',{data:{name:'Oberstufe Push'}});
+    const classId=(await other.json()).class.id;
+    const created=await a.request.post(base+'/api/admin/users',{data:{role:'schueler',name:'Rollenwechsel',classIds:[classId],email:'wechsel@dbz.de',password:'demo1234'}});
+    assert.ok(created.ok());
+    const p = await pageFor('wechsel', 393);
     try {
-      const result = await a.request.post(base + '/api/admin/link-accounts', { data: { emailA: 'amina@dbz.de', emailB: 'lehrer@dbz.de' } });
+      const result = await a.request.post(base + '/api/admin/link-accounts', { data: { emailA: 'wechsel@dbz.de', emailB: 'lehrer@dbz.de' } });
       assert.ok(result.ok());
       await p.addInitScript(() => {
         window.Capacitor = {
@@ -1275,6 +1295,50 @@ try {
     } finally { await Promise.all([teacher,parent].map(p=>p.context().close())); }
   });
 
+  await run('Klassenfächer und unabhängige Freigabe auf drei Bildschirmgrößen',async()=>{
+    const teacher=await pageFor('lehrer',820),lead=await pageFor('leitung',1366),parent=await pageFor('eltern',390);
+    try {
+      const response=await lead.request.post(base+'/api/report-periods',{data:{name:'Zeugnis mit Zeichnung'}});
+      const {period}=await response.json();
+      const navigate=async p=>{
+        await go(p,'berichte');
+        await p.getByLabel('Zeitraum',{exact:true}).selectOption(period.id);
+        const selector=p.getByLabel('Klasse',{exact:true});
+        if(await selector.count())await selector.selectOption('class_3');
+      };
+      const open=p=>save(p,'/reports',()=>p.getByText('Yusuf',{exact:true}).first().locator('..').getByRole('button',{name:/Öffnen|Erstellen/}).click());
+      await navigate(teacher);
+      await teacher.getByText('Zeugnisfächer einrichten').click();
+      await teacher.getByLabel('Fächer',{exact:true}).fill('Arabisch\nFiqh\nHausaufgaben');
+      await save(teacher,'/report-template',()=>click(teacher,'Vorlage aktivieren'),'PATCH');
+      const {report}=await open(teacher);
+      await teacher.locator('label').filter({hasText:'Arabisch'}).locator('select').selectOption('2');
+      await screenshot(teacher,'Fachnoten');
+      await save(teacher,'/reports/'+report.id,()=>click(teacher,'Als Lehrkraft zeichnen'),'PATCH');
+      await navigate(lead);
+      await open(lead);
+      await see(lead,/Gezeichnet von/);
+      await save(lead,'/reports/'+report.id,()=>click(lead,'Freigeben'),'PATCH');
+      await go(parent,'berichte');
+      await see(parent,/Zeugnis mit Zeichnung/);
+      for(const p of [teacher,lead]){
+        await go(p,'kalender');await p.locator('.dbz-calendar').waitFor();
+        await p.waitForTimeout(600);
+        assert.ok(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+        await screenshot(p,p===teacher?'Kalender-Tablet':'Kalender-Desktop');
+      }
+    }finally{await Promise.all([teacher,lead,parent].map(p=>p.context().close()));}
+  });
+  await run('Koran und Kalender behalten die Ansicht nach einem Bereichswechsel',async()=>{
+    const p=await pageFor('schueler',375);
+    try{
+      await go(p,'quran');await tab(p,'Lernstand');
+      await go(p,'kalender');await tab(p,'Woche');
+      await go(p,'quran');await p.getByRole('tab',{name:'Lernstand',selected:true}).waitFor();
+      await tab(p,'Lesen');await click(p,/Muṣḥaf öffnen/);await p.locator('.mushaf-immersive').getByText(/[ء-ي]/).first().waitFor();
+      await go(p,'kalender');await p.getByRole('tab',{name:'Woche',selected:true}).waitFor();
+    }finally{await p.context().close();}
+  });
   await run('Keine unerwarteten Browserfehler', () => assert.deepEqual(errors, []));
   console.log(`${results.filter(Boolean).length}/${results.length} Abläufe bestanden`);
 } finally {

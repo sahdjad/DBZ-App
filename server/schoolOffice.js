@@ -1,0 +1,269 @@
+import { db, newId } from './store.js';
+import { notifyBatch, audit } from './domain.js';
+import { STUDENT_ROLES, TEACHING_ROLES, isAdmin } from './rbac.js';
+
+export const reminderOptions = [0, 5, 15, 30, 60, 120, 1440, 2880, 10080];
+export const reminderTimes = (values) =>
+  Array.isArray(values) ? [...new Set(values.filter((x) => reminderOptions.includes(x)))].slice(0, 2) : [];
+const round = (n, total) => (total ? Math.round((n * 100) / total) : null);
+export function rates(rows) {
+  const total = (k) => rows.reduce((sum, r) => sum + (r[k] || 0), 0);
+  const sessions = total('sessions');
+  return {
+    sessions,
+    presence: round(total('present') + total('late'), sessions),
+    late: round(total('late'), sessions),
+    absent: round(total('unexcused'), sessions),
+    minutes: total('totalMinutesLate'),
+  };
+}
+export function schoolOffice(
+  router,
+  {
+    requireAuth,
+    canManageClass,
+    activeAccount,
+    activeStudentIn,
+    visibleClasses,
+    attendanceStats,
+    reportData,
+    todayKey,
+    addDays,
+    expandEvent,
+    canSeeSharedEvent,
+    personMain,
+    finishDueLessons,
+    yearWin,
+  },
+) {
+  const users = () => db.all('users').filter(activeAccount);
+  const participants = (c) =>
+    users().filter((u) => STUDENT_ROLES.includes(u.role) && activeStudentIn(u, c.id));
+  const teachers = (c) =>
+    users().filter((u) => TEACHING_ROLES.includes(u.role) && u.classIds?.includes(c.id));
+  const summary = (c, from, to) =>
+    participants(c).map((u) => {
+      const report = reportData(u.id, { from, to }, c.id);
+      return {
+        id: u.id,
+        name: u.name,
+        ...report.attendance,
+        missed: report.homework.missed,
+        open: report.homework.open,
+      };
+    });
+  const staff = (req, res, next) =>
+    isAdmin(req.user) || TEACHING_ROLES.includes(req.user.role) ? next() : res.sendStatus(403);
+  router.get('/office', requireAuth, staff, (req, res) => {
+    const date = todayKey(),
+      accounts = new Set(),
+      people = new Set(),
+      expected = new Set();
+    const allowed = visibleClasses(req.user).filter(
+      (c) => c.active !== false && canManageClass(req.user, c.id),
+    );
+    const days = db.all('sessions').filter((s) => s.date === date);
+    const all = [];
+    const classes = allowed.map((c) => {
+      const lesson = days.find((s) => s.classId === c.id);
+      const roster = participants(c);
+      const records = db.all('attendance').filter((a) => lesson && a.sessionId === lesson.id);
+      const requests = db
+        .all('absence_requests')
+        .filter(
+          (r) =>
+            r.classId === c.id &&
+            r.sessionDate === date &&
+            r.status === 'approved' &&
+            r.requestType === 'absent',
+        );
+      const today =
+        (!!lesson && (lesson.status !== 'scheduled' || !!lesson.checkinOpenUntil)) ||
+        c.weekday === new Date().getDay() ||
+        !!records.length ||
+        !!db.all('school_days').find((d) => d.date === date);
+      let onsite = 0,
+        late = 0,
+        excused = 0,
+        open = 0,
+        missing = 0;
+      const rows = roster.map((u) => {
+        const rec = records.find((a) => a.studentId === u.id);
+        const here = ['present', 'late'].includes(rec?.status);
+        const absent = rec ? rec.status === 'excused' : requests.some((r) => r.studentId === u.id);
+        const person = personMain(u).id;
+        if (today) {
+          accounts.add(person);
+          if (!absent) expected.add(person);
+          if (here) {
+            onsite++;
+            if (lesson.status !== 'ended') people.add(person);
+          }
+          if (rec?.status === 'late') late++;
+          if (absent) excused++;
+          if (!rec && !absent) open++;
+          if (rec?.status === 'unexcused') missing++;
+        }
+        const stats = {
+          id: u.id,
+          name: u.name,
+          ...attendanceStats(u.id, yearWin(), { classId: c.id, includeExtra: true }),
+        };
+        if (c.kind !== 'extra') all.push(stats);
+        return { ...stats, rates: rates([stats]) };
+      });
+      const faculty = teachers(c);
+      return {
+        id: c.id,
+        name: c.name,
+        capacity: c.capacity || null,
+        size: roster.length,
+        today,
+        ended: lesson?.status === 'ended',
+        onsite,
+        late,
+        excused,
+        open,
+        missing,
+        rows,
+        rates: rates(rows),
+        teachers: faculty.map((u) => u.name),
+        conflicts: faculty
+          .filter((u) =>
+            allowed.some(
+              (b) =>
+                b.id !== c.id &&
+                u.classIds.includes(b.id) &&
+                b.weekday === c.weekday &&
+                c.startTime < b.endTime &&
+                c.endTime > b.startTime,
+            ),
+          )
+          .map((u) => u.name),
+      };
+    });
+    const weeks = db
+      .all('class_weeks')
+      .filter((w) => allowed.some((c) => c.id === w.classId))
+      .sort((a, b) => b.to.localeCompare(a.to))
+      .map((w) => ({
+        ...w,
+        rows: w.rows.filter((r) => classes.find((c) => c.id === w.classId)?.rows.some((s) => s.id === r.id)),
+      }));
+    res.json({
+      date,
+      classes,
+      weeks,
+      rates: rates(all),
+      people: people.size,
+      total: accounts.size,
+      expected: expected.size,
+    });
+  });
+  router.patch('/admin/classes/:id/capacity', requireAuth, (req, res) => {
+    const c = db.all('classes').find((x) => x.id === req.params.id);
+    if (!isAdmin(req.user) || !c || !canManageClass(req.user, c.id)) return res.sendStatus(403);
+    const { capacity } = req.body;
+    if (!Number.isInteger(capacity) || capacity < 1 || capacity > 500)
+      return res.status(400).json({ error: 'Bitte 1 bis 500 Plätze angeben.' });
+    const old = c.capacity;
+    c.capacity = capacity;
+    db.commit();
+    audit(req.user.id, 'capacity', 'class', c.id, { capacity: old }, { capacity });
+    res.json({ capacity });
+  });
+  function weekly(date) {
+    const weekday = new Date(date + 'T12:00:00').getDay();
+    const to = addDays(date, -(weekday || 7)),
+      from = addDays(to, -6);
+    for (const c of db.all('classes').filter((c) => c.active !== false)) {
+      if (db.all('class_weeks').some((w) => w.classId === c.id && w.to === to)) continue;
+      if (
+        !db
+          .all('sessions')
+          .some((s) => s.classId === c.id && s.date >= from && s.date <= to && s.status === 'ended')
+      )
+        continue;
+      const rows = summary(c, from, to);
+      const lessons = db
+        .all('sessions')
+        .filter((s) => s.classId === c.id && s.date >= from && s.date <= to && s.status === 'ended');
+      const team = teachers(c).map((t) => ({
+        name: t.name,
+        id: t.id,
+        confirmed: db
+          .all('attendance')
+          .filter((a) => a.confirmedBy === t.id && lessons.some((l) => l.id === a.sessionId)).length,
+      }));
+
+      const week = {
+        id: newId('week'),
+        classId: c.id,
+        from,
+        to,
+        team,
+        lessons: lessons.length,
+        rows,
+        rates: rates(rows),
+      };
+      db.insert('class_weeks', week);
+      notifyBatch(
+        users()
+          .filter((u) => canManageClass(u, c.id))
+          .map((u) => ({
+            userId: u.id,
+            type: 'weekly_review',
+            title: 'Wochenbericht · ' + c.name,
+            body: 'Dein Wochenbericht ist verfügbar.',
+            level: 'info',
+            refId: week.id,
+            deepLink: '/schulbetrieb',
+          })),
+      );
+    }
+  }
+  function reminders(now) {
+    const from = new Date(now - 86400000),
+      until = new Date(now + 9 * 86400000);
+    const recipients = users();
+    for (const ev of db.all('events')) {
+      if (!ev.reminders?.length || ev.status === 'pending') continue;
+      for (const date of expandEvent(ev, from, until)) {
+        const start = new Date(date + 'T' + (ev.startTime || '09:00')).getTime();
+        for (const offset of reminderTimes(ev.reminders)) {
+          const due = start - offset * 60000;
+          if (!Number.isFinite(due) || now < due || now - due >= 60000 * 15 || Date.parse(ev.createdAt) > due)
+            continue;
+          const key = start + '-' + offset;
+          if (ev.reminded?.includes(key)) continue;
+          const sent = new Set(),
+            batch = [];
+          for (const u of recipients) {
+            if (!canSeeSharedEvent(u, ev)) continue;
+            const id = personMain(u).id;
+            if (sent.has(id)) continue;
+            sent.add(id);
+            batch.push({
+              userId: u.id,
+              type: 'event',
+              title: ev.scope === 'personal' ? 'Private Terminerinnerung' : ev.title,
+              body: date.split('-').reverse().join('.') + ' ' + (ev.startTime || 'Ganztägig'),
+              deepLink: '/kalender?datum=' + date,
+              refId: ev.id,
+              groupId: key,
+              level: 'info',
+            });
+          }
+          ev.reminded = [...(ev.reminded || []).slice(-29), key];
+          db.commit();
+          notifyBatch(batch);
+        }
+      }
+    }
+  }
+  return (now = Date.now()) => {
+    finishDueLessons(now);
+    weekly(todayKey());
+    reminders(now);
+  };
+}

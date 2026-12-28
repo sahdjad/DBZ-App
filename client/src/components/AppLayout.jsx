@@ -67,6 +67,7 @@ const ITEMS = {
   checkin: { to: '/checkin', label: 'Einchecken', icon: QrCode },
   unterricht: { to: '/unterricht', label: 'Unterricht', icon: Presentation },
   klassenliste: { to: '/klassenliste', label: 'Klassenliste', icon: Users2 },
+  schulbetrieb: {to:'/schulbetrieb',label:'Schulbetrieb',icon:Gauge},
   leitung: { to: '/leitung', label: 'Leitung', icon: Gauge },
   kalender: { to: '/kalender', label: 'Kalender', icon: CalendarDays },
   anwesenheit: { to: '/anwesenheit', label: 'Anwesenheit', icon: CalendarCheck },
@@ -82,6 +83,7 @@ const ITEMS = {
   materialien: { to: '/materialien', label: 'Materialien', icon: FolderOpen },
   pruefungen: { to: '/pruefungen', label: 'Prüfungen', icon: GraduationCap },
   berichte: { to: '/berichte', label: 'Zeugnisse', icon: FileText },
+  quiz:{to:'/quiz',label:'Klassenquiz',icon:Trophy},
   aktivitaeten: { to: '/aktivitaeten', label: 'Aktivitäten', icon: Trophy },
   protokolle: { to: '/protokolle', label: 'Protokolle', icon: ClipboardList },
   admin: { to: '/admin', label: 'Verwaltung', icon: UserCog },
@@ -101,9 +103,9 @@ const NAV_GROUPS = {
   '/korrektur': 'Unterricht', '/abgaben': 'Unterricht', '/entschuldigungen': 'Unterricht', '/protokolle': 'Unterricht',
   '/aufgaben': 'Unterricht',
   '/quran': 'Lernen', '/hifz': 'Lernen', '/pruefungen': 'Lernen',
-  '/materialien': 'Lernen', '/berichte': 'Lernen', '/aktivitaeten': 'Lernen',
+  '/quiz':'Lernen','/materialien': 'Lernen', '/berichte': 'Lernen', '/aktivitaeten': 'Lernen',
   '/verhalten': 'Verhalten & Regeln', '/strafen': 'Verhalten & Regeln', '/regeln': 'Verhalten & Regeln',
-  '/admin': 'Verwaltung', '/leitung': 'Verwaltung', '/dbz-online': 'Verwaltung',
+  '/admin': 'Verwaltung', '/leitung': 'Verwaltung','/schulbetrieb':'Verwaltung', '/dbz-online': 'Verwaltung',
   '/konto': 'App', '/hilfe': 'App',
 };
 
@@ -116,7 +118,7 @@ function navForRole(role) {
         'dashboard',
         'ankuendigungen', 'nachrichten', 'benachrichtigungen',
         'aufgaben', 'checkin', 'kalender', 'anwesenheit', 'abwesenheit', 'protokolle',
-        'quran', 'hifz', 'pruefungen', 'materialien', 'berichte', 'aktivitaeten',
+        'quran', 'hifz', 'pruefungen', 'materialien', 'berichte', 'aktivitaeten','quiz',
         'verhalten', 'strafen', 'regeln',
         'dbzonline', 'hilfe', 'konto',
       );
@@ -125,8 +127,8 @@ function navForRole(role) {
       return k(
         'dashboard',
         'ankuendigungen', 'nachrichten', 'benachrichtigungen',
-        'unterricht', 'klassenliste', 'aufgaben', 'korrektur', 'entschuldigungen', 'kalender', 'anwesenheit', 'protokolle',
-        'quran', 'hifz', 'pruefungen', 'materialien', 'berichte', 'aktivitaeten',
+        'unterricht', 'schulbetrieb', 'klassenliste', 'aufgaben', 'korrektur', 'entschuldigungen', 'kalender', 'anwesenheit', 'protokolle',
+        'quran', 'hifz', 'pruefungen', 'materialien', 'berichte', 'aktivitaeten','quiz',
         'verhalten', 'strafen', 'regeln',
         'dbzonline', 'hilfe', 'konto',
       );
@@ -147,7 +149,7 @@ function navForRole(role) {
       return k(
         'dashboard', 'leitung',
         'ankuendigungen', 'nachrichten', 'benachrichtigungen',
-        'unterricht', 'klassenliste', 'kalender', 'abgaben', 'entschuldigungen', 'protokolle', 'aktivitaeten',
+        'unterricht', 'schulbetrieb', 'klassenliste', 'kalender', 'abgaben', 'entschuldigungen', 'protokolle', 'aktivitaeten','quiz','berichte',
         'strafen', 'regeln',
         'admin', 'dbzonline',
         'hilfe', 'konto',

@@ -1,3 +1,5 @@
+import {mountQuiz} from './quiz.js';
+import {schoolOffice,reminderTimes} from './schoolOffice.js';
 import { assignmentStatus, learningWeek, workFor, laterDue } from './learningWeek.js';
 import { meaningfulContentWords, ABSENCE_REASON_MIN_WORDS } from './absence.js';
 // REST-API der DBZ-App. Alle Routen hängen unter /api.
@@ -23,13 +25,13 @@ import {
   ALL_ROLES,
   isAdmin,
   isClassManager,
-  canManageClass,
-  canViewStudent,
+  canManageClass as baseManage,
+  canViewStudent as baseView,
   requireRole,
   CLASS_MANAGERS,
   TEACHING_ROLES,
   STUDENT_ROLES,
-  canDecideForClass,
+  canDecideForClass as baseDecide,
   canDeleteHistory,
 } from './rbac.js';
 import {
@@ -341,7 +343,7 @@ function publicUser(u) {
   // gezielt gesetzte Felder dort, siehe /classes/:id/roster).
   // lastSeenAt ("zuletzt online") ebenfalls nie pauschal -- nur Mitarbeitende
   // bekommen es gezielt (Klassenliste, Verwaltung, Nachrichten).
-  const { passwordHash, familyCode, probation, lastSeenAt, sessionVersion, passToken, ...rest } = u;
+  const { passwordHash, familyCode, probation, lastSeenAt, sessionVersion, passToken, calendarToken, ...rest } = u;
   return { ...rest, roleLabel: ROLE_LABELS[u.role] || u.role, ...(inSandbox() ? { demo: true } : {}) };
 }
 
@@ -378,8 +380,48 @@ function minimalStudent(u) {
 }
 
 /** Klassen, die der Nutzer sehen darf. */
+// Rollen bestimmen die Zuständigkeit. Interessenkonflikte gelten für die ganze Person.
+function ownClasses(user) {
+  if (!user || user.role === ROLES.SUPER_ADMIN || !isClassManager(user)) return [];
+  return personAccounts(user).filter(a => STUDENT_ROLES.includes(a.role) && a.status !== 'disabled').flatMap(a => a.classIds || []);
+}
+function canManageClass(user,id) { return baseManage(user,id) && !ownClasses(user).includes(id); }
+function canDecideForClass(user,id) { return baseDecide(user,id) && !ownClasses(user).includes(id); }
+function protectedStudent(actor,target) {
+  return actor.role === ROLES.LEITUNG && !!target && personAccounts(target).some(a =>
+    STUDENT_ROLES.includes(a.role) && a.classIds?.some(c=>ownClasses(actor).includes(c)));
+}
+function canViewStudent(actor,target) {
+  return baseView(actor,target) && !protectedStudent(actor,target);
+}
+function cannotAssess(actor,id) {
+  return actor.role !== ROLES.SUPER_ADMIN && personAccounts(actor).some(a=>a.id===id || a.childIds?.includes(id));
+}
+const independent = { error:'Hier muss eine unabhängige Lehrkraft entscheiden.' };
+function adminOnlyTarget(actor,u) {
+  return actor.role===ROLES.LEITUNG && !!u && (protectedStudent(actor,u) || personAccounts(u).some(isAdmin));
+}
+function checkScope(req,res) {
+  const u=req.user, body=req.body || {}, id=req.params.id;
+  if (!isClassManager(u) || u.role===ROLES.SUPER_ADMIN) return false;
+  const own=ownClasses(u);
+  const write=req.method!=='GET';
+  const route=req.route?.path || '';
+  const cls=route.startsWith('/classes/:id') || route.startsWith('/admin/classes/:id');
+  const denied=()=>{res.status(403).json({error:'Für diesen Vorgang ist eine unabhängige Person zuständig.'});return true;};
+  if (cls && own.includes(id)) return denied();
+  if (route.startsWith('/admin/') && u.role===ROLES.LEITUNG) {
+    if (write && (route.includes('/roles') || route==='/admin/link-accounts' || [ROLES.SUPER_ADMIN,ROLES.LEITUNG].includes(body.role))) return denied();
+    if (route.startsWith('/admin/users/:id') && (write ? adminOnlyTarget(u,findUserById(id)) : protectedStudent(u,findUserById(id)))) return denied();
+    if (write && [body.userId,req.params.userId,...(Array.isArray(body.ids)?body.ids:[])].some(x=>x && adminOnlyTarget(u,findUserById(x)))) return denied();
+    if (write && Array.isArray(body.moves) && body.moves.some(m=>own.includes(m?.from)||own.includes(m?.to))) return denied();
+  }
+  if (write && [body.classId,...(Array.isArray(body.classIds)?body.classIds:[])].some(c=>own.includes(c))) return denied();
+  if (write && body.studentId && cannotAssess(u,body.studentId) && !['/absence-requests'].includes(route)) return denied();
+  return false;
+}
 function visibleClasses(user) {
-  const classes = db.all('classes');
+  const classes = db.all('classes').filter(c=>!ownClasses(user).includes(c.id));
   // Demo-Admin/-Leitung sehen NICHT alle echten Klassen der Schule -- nur die
   // Demo-Klasse(n). Für andere Rollen ist der Zugriff ohnehin schon über
   // eigene classIds/childIds beschränkt (siehe unten), das betrifft nur den
@@ -484,13 +526,13 @@ function ensureClassCheckinCode(klass) {
 // Rückgabe { open, reason, code }. `code` unterscheidet, WARUM geschlossen ist:
 //   'too_early'  -> vor dem Fenster: Check-in ablehnen (nicht zu früh einchecken)
 //   'wrong_day'  -> heute kein Unterrichtstag: ablehnen
-//   'window_over'-> Fenster vorbei: Check-in als VERSPÄTET zulassen (rot + Minuten)
-//   'ended'      -> Lehrkraft hat beendet: verspäteten Check-in ebenfalls zulassen
+// Nach Unterrichtsende ist ein neuer Scan erst nach expliziter Öffnung möglich.
 function doorCheckinOpen(session) {
   const now = Date.now();
   if (!session) return { open: false, reason: 'Heute ist kein Unterricht geplant.', code: 'no_session' };
   if (session.date !== todayKey() || !activeClass(session.classId)) return { open: false, code: 'wrong_day' };
   if (session.status === 'ended') return { open: false, reason: 'Der Unterricht ist bereits beendet.', code: 'ended' };
+  if (session.autoFinish && now >= Date.parse(session.scheduledEnd) && !(now < Date.parse(session.checkinOpenUntil))) return {open:false,code:'ended',reason:'Unterricht beendet.'};
   if (session.status === 'active' || now < Date.parse(session.checkinOpenUntil)) return { open: true };
   // Automatisch nur am Unterrichtstag der Klasse bzw. am gemeinsamen Schultag
   // (sonst nur manuell/aktiv geöffnet).
@@ -500,10 +542,10 @@ function doorCheckinOpen(session) {
   const start = new Date(session.scheduledStart).getTime();
   const end = new Date(session.scheduledEnd || session.scheduledStart).getTime();
   const EARLY_MS = sessionRules(session).checkinOpensBefore * 60000;
-  const windowMin = org().checkinWindowMinutes || 90;
+
   if (now < start - EARLY_MS) return { open: false, reason: 'Check-in öffnet automatisch kurz vor Unterrichtsbeginn.', code: 'too_early' };
-  if (now <= Math.max(start + windowMin * 60000, end)) return { open: true };
-  return { open: false, reason: 'Das Check-in-Fenster ist vorbei – du wirst als verspätet eingetragen.', code: 'window_over' };
+  if (now < end) return { open: true };
+  return { open: false, reason: 'Das Check-in-Fenster ist geschlossen.', code: 'window_over' };
 }
 
 // --- Auth-Middleware ---------------------------------------------------------
@@ -537,6 +579,7 @@ function requireAuth(req, res, next) {
   if (substituteExpired(user) && !OPEN_WHEN_EXPIRED.test(req.path))
     return res.status(403).json({ error: `Deine Vertretung ist am ${user.validUntil.split('-').reverse().join('.')} abgelaufen. Bitte wende dich an die Leitung.`, expired: true });
   req.user = user;
+  if (checkScope(req,res)) return;
   if (!inSandbox()) {
     const readArea = { '/dashboard': recent.dashboard, '/review-queue': recent.review,
       '/assignments': recent.homework, '/notifications': recent.notifications };
@@ -1062,6 +1105,7 @@ router.post('/auth/register', async (req, res) => {
     ...(req.body?.consent === true ? { consentAt: new Date().toISOString(), consentVersion: 1 } : {}),
     createdAt: new Date().toISOString(),
   };
+  if (findUserByEmail(email) || !validateInvite(inv).ok) return res.status(409).json({error:'Anmeldung bereits verarbeitet.'});
   db.insert('users', user);
   inv.usedCount += 1;
   db.commit();
@@ -1100,6 +1144,7 @@ router.post('/auth/register-open', async (req, res) => {
     ...(req.body?.consent === true ? { consentAt: new Date().toISOString(), consentVersion: 1 } : {}),
     createdAt: new Date().toISOString(),
   };
+  if (findUserByEmail(email)) return res.status(409).json({error:'Anmeldung bereits vorhanden.'});
   db.insert('users', user);
   audit(user.id, 'user.register_open', 'user', user.id, null, { via: 'open' });
   leitungIds().forEach((id) => notify(id, {
@@ -1256,7 +1301,7 @@ function classView(c, user) {
     startTime: c.startTime,
     endTime: c.endTime,
     studentCount: db.all('users').filter((u) => STUDENT_ROLES.includes(u.role) && u.status !== 'disabled' && (u.classIds || []).includes(c.id)).length,
-    ...(canManageClass(user, c.id) ? { rules: classRules(c), canEdit: true } : {}),
+    ...(canManageClass(user, c.id) ? { rules: classRules(c), canEdit: true,reportVersion:c.reportVersion,reportSubjects:c.reportSubjects } : {}),
   };
 }
 router.get('/classes', requireAuth, (req, res) => {
@@ -1341,6 +1386,7 @@ function sessionView(s, klass, user) {
       s.status === 'active' && s.date === todayKey() && !!s.qr && !s.qr.revoked && new Date(s.qr.expiresAt).getTime() > Date.now(),
     checkinOpenUntil: s.status !== 'ended' && s.date === todayKey() && Date.parse(s.checkinOpenUntil) > Date.now() ? s.checkinOpenUntil : null,
     doorOpen: doorCheckinOpen(s).open,
+    lateFrom:new Date(Date.parse(s.scheduledStart)+(sessionRules(s).lateAfterMinutes+1)*60000).toJSON(),
   };
   // eigener Anwesenheitsstatus des Schülers
   if (user && STUDENT_ROLES.includes(user.role)) {
@@ -1366,20 +1412,44 @@ router.post('/sessions/:id/start', requireAuth, liveSession, (req, res) => {
   if (s.status === 'ended') return res.status(409).json({ error: 'Der Unterricht ist bereits beendet.' });
   s.status = 'active';
   s.startedAt = s.startedAt || new Date().toISOString();
+  s.expectedIds ??= targetStudentsOfClass(s.classId);
+  s.autoFinish = Date.parse(s.scheduledEnd) > Date.now() || Date.parse(s.checkinOpenUntil)>Date.now();
   db.commit();
   audit(req.user.id, 'session.start', 'session', s.id);
   res.json({ session: sessionView(s, findClass(s.classId), req.user) });
 });
 
+function provisional(s,studentId,approved) {
+  if(s.status!=='active' || !s.expectedIds?.includes(studentId)) return null;
+  if(approved.includes('absent')) return 'excused';
+  if(approved.includes('late')) return 'expected';
+  if(Date.now() < Date.parse(s.scheduledStart)+(sessionRules(s).lateAfterMinutes+1)*60000) return null;
+  return 'missing';
+}
+function finishLesson(s,actor) {
+  const now=new Date().toISOString();
+  const taken=new Set(db.all('attendance').filter(a=>a.sessionId===s.id).map(a=>a.studentId));
+  const approved=approvedFor(s.classId,s.date);
+  const pending=new Set(db.all('absence_requests').filter(r=>r.classId===s.classId&&r.sessionDate===s.date&&['pending','needs_info'].includes(r.status)).map(r=>r.studentId));
+  let added=0;
+  for(const studentId of s.expectedIds||[]){
+    if(taken.has(studentId)||pending.has(studentId)||!activeStudentIn(findUserById(studentId),s.classId))continue;
+    const status=approved.get(studentId)?.includes('absent')?'excused':'unexcused';
+    db.all('attendance').push({id:newId('att'),sessionId:s.id,classId:s.classId,studentId,status,minutesLate:0,source:'closing',updatedAt:now,checkInAt:null});
+    added++;
+  }
+  Object.assign(s,{status:'ended',endedAt:now,checkinOpenUntil:null,autoFinish:false});
+  if(s.qr)s.qr.revoked=true;
+  db.commit();
+  audit(actor,'session.end','session',s.id,null,{added});
+}
+export function finishDueLessons(now=Date.now()){
+  for(const s of db.all('sessions')) if(s.autoFinish && ['active','scheduled'].includes(s.status) && Date.parse(s.scheduledEnd)<=now && !(Date.parse(s.checkinOpenUntil)>now)) finishLesson(s,'system');
+}
 router.post('/sessions/:id/end', requireAuth, liveSession, (req, res) => {
   const s = req.lesson;
   if (s.status === 'ended') return res.json({ session: sessionView(s, findClass(s.classId), req.user) });
-  s.status = 'ended';
-  s.checkinOpenUntil = null;
-  s.endedAt = new Date().toISOString();
-  if (s.qr) s.qr.revoked = true;
-  db.commit();
-  audit(req.user.id, 'session.end', 'session', s.id);
+  finishLesson(s,req.user.id);
   res.json({ session: sessionView(s, findClass(s.classId), req.user) });
 });
 
@@ -1429,9 +1499,15 @@ router.post('/sessions/:id/checkin-open', requireAuth, liveSession, (req, res) =
   const close = s.scheduledEnd ? new Date(s.scheduledEnd) : todayAt(org().checkinAutoClose || '16:00');
   if (s.status !== 'ended' && Date.parse(s.checkinOpenUntil) > Date.now())
     return res.json({ session: sessionView(s, findClass(s.classId), req.user) });
-  const until = close.getTime() > Date.now() + 10 * 60000 ? close : new Date(Date.now() + 2 * 3600000);
+  const until = close.getTime() > Date.now() ? close : new Date(Date.now() + 2 * 3600000);
   s.checkinOpenUntil = until.toISOString();
-  if (s.status === 'ended') Object.assign(s, { status: 'scheduled', endedAt: null, startedAt: null, qr: null });
+  if (s.status === 'ended') {
+    const rows=db.all('attendance');
+    for(let i=rows.length-1;i>=0;i--) if(rows[i].sessionId===s.id && rows[i].source==='closing') rows.splice(i,1);
+    Object.assign(s, { status:'scheduled', endedAt:null, startedAt:null, qr:null,expectedIds:null });
+  }
+  s.expectedIds ??= targetStudentsOfClass(s.classId);
+  s.autoFinish=true;
   db.commit();
   audit(req.user.id, 'session.checkin_open', 'session', s.id, null, { until: s.checkinOpenUntil });
   // Schüler der Klasse benachrichtigen (außer man hat schon eingecheckt).
@@ -1462,7 +1538,7 @@ router.post('/checkin', requireAuth, requireRole(STUDENT_ROLES), (req, res) => {
   if (!token) return res.status(400).json({ error: 'Kein QR-Code übermittelt' });
   const myClassIds = req.user.classIds || [];
   let session = null;
-  let forceLate = false; // nach Fensterende: automatisch als verspätet werten
+
   if (String(token).startsWith('SCH-')) {
     // Gemeinsamer QR-Code der ganzen Schule (nur am angelegten Schultag gültig).
     const sd = db.all('school_days').find((d) => d.code === token);
@@ -1472,8 +1548,7 @@ router.post('/checkin', requireAuth, requireRole(STUDENT_ROLES), (req, res) => {
     session = ensureTodaySession(klass);
     const win = doorCheckinOpen(session);
     if (!win.open) {
-      if (win.code === 'window_over' || win.code === 'ended') forceLate = true;
-      else return res.status(400).json({ error: win.reason });
+      return res.status(400).json({ error: win.reason || 'Check-in geschlossen.' });
     }
   } else if (String(token).startsWith('TUR-')) {
     // Fester Tür-QR der Klasse: gültig nur im automatischen/geöffneten Zeitfenster.
@@ -1482,10 +1557,8 @@ router.post('/checkin', requireAuth, requireRole(STUDENT_ROLES), (req, res) => {
     session = ensureTodaySession(klass);
     const win = doorCheckinOpen(session);
     if (!win.open) {
-      // Vor dem Fenster / falscher Tag: ablehnen. Fenster vorbei oder Unterricht
-      // beendet: Check-in trotzdem zulassen und automatisch als verspätet werten.
-      if (win.code === 'window_over' || win.code === 'ended') forceLate = true;
-      else return res.status(400).json({ error: win.reason });
+
+      return res.status(400).json({ error: win.reason || 'Check-in geschlossen.' });
     }
   } else {
     // Kurzlebiger Sitzungs-Code (auf dem Lehrer-Bildschirm angezeigt).
@@ -1497,6 +1570,7 @@ router.post('/checkin', requireAuth, requireRole(STUDENT_ROLES), (req, res) => {
       return res.status(400).json({ error: 'QR-Code ungültig oder abgelaufen' });
   }
 
+  if(!doorCheckinOpen(session).open)return res.status(400).json({error:'Check-in geschlossen.'});
   const existing = db
     .all('attendance')
     .find((a) => a.sessionId === session.id && a.studentId === req.user.id);
@@ -1505,18 +1579,13 @@ router.post('/checkin', requireAuth, requireRole(STUDENT_ROLES), (req, res) => {
 
   const now = new Date().toISOString();
   const rules = sessionRules(session);
-  let { status, minutesLate } = attendanceStatusFor({
+  const { status, minutesLate } = attendanceStatusFor({
     checkInAt: now,
     scheduledStart: session.scheduledStart,
     lateAfterMinutes: rules.lateAfterMinutes,
   });
-  if (forceLate) {
-    status = 'late';
-    // Verspätung mindestens ab der Toleranzgrenze, damit nie 0 Minuten stehen.
-    if (!minutesLate || minutesLate < 1) minutesLate = (rules.lateAfterMinutes || 5) + 1;
-  }
   // Ab der von der Lehrkraft festgelegten Grenze gilt die Verspätung als unentschuldigt.
-  const lateUnexcused = status === 'late' && rules.unexcusedLateAfterMinutes != null && minutesLate > rules.unexcusedLateAfterMinutes;
+  const lateUnexcused = status === 'late' && !approvedFor(session.classId,session.date).get(req.user.id)?.includes('late') && rules.unexcusedLateAfterMinutes != null && minutesLate > rules.unexcusedLateAfterMinutes;
   const rec = {
     id: newId('att'),
     sessionId: session.id,
@@ -1531,6 +1600,12 @@ router.post('/checkin', requireAuth, requireRole(STUDENT_ROLES), (req, res) => {
     note: null,
     updatedAt: now,
   };
+  if(session.status==='scheduled'){
+    session.status='active';
+    session.expectedIds=targetStudentsOfClass(session.classId);
+    session.startedAt=now;
+    session.autoFinish=Date.parse(session.scheduledEnd)>Date.now() || Date.parse(session.checkinOpenUntil)>Date.now();
+  }
   db.insert('attendance', rec);
   audit(req.user.id, 'attendance.checkin', 'attendance', rec.id, null, { status, minutesLate });
   res.json({ status, minutesLate, lateUnexcused, className: findClass(session.classId)?.name });
@@ -1618,6 +1693,45 @@ function memberOn(student, klass, date, firstSeen) {
     return from <= date && (!e.to || e.to > date);
   });
 }
+router.post('/classes/:id/late-import',requireAuth,requireRole(ROLES.KLASSENLEHRER,ROLES.SUPER_ADMIN),(req,res)=>{
+  const c=findClass(req.params.id);
+  if(!c||!activeClass(c.id)||!canManageClass(req.user,c.id))return res.sendStatus(403);
+  const rows=req.body?.rows;
+  if(!Array.isArray(rows)||!rows.length||rows.length>300)return res.status(400).json({error:'Bitte 1 bis 300 Zeilen eingeben.'});
+  const seen=new Set(),pending=[];
+  const pupils=db.all('users').filter(u=>activeStudentIn(u,c.id));
+  const preview=rows.map((r,i)=>{
+    const bad=error=>({line:i+1,error});
+    if(!r||typeof r.date!=='string'||!validDay(r.date)||r.date>=todayKey()||!Number.isInteger(r.minutes)||r.minutes<1||r.minutes>600)return bad('Datum oder Minuten ungültig');
+    const matches=pupils.filter(u=>u.name===r.name);
+    if(matches.length!==1)return bad('Name fehlt oder ist nicht eindeutig');
+    const u=matches[0];
+    if(cannotAssess(req.user,u.id)||!memberOn(u,c,r.date))return bad('Zugehörigkeit am Unterrichtstag nicht bestätigt');
+    const s=db.all('sessions').find(x=>x.classId===c.id&&x.date===r.date);
+    if(!s||s.status==='active')return bad('Abgeschlossener oder vergangener Unterrichtstag fehlt');
+    const key=s.id+'|'+u.id;
+    if(seen.has(key)||db.all('attendance').some(a=>a.sessionId===s.id&&a.studentId===u.id))return bad('Doppelter oder bereits erfasster Eintrag');
+    seen.add(key);
+    const rules=sessionRules(s);
+    if(r.minutes<=rules.lateAfterMinutes||r.minutes*60000>=Date.parse(s.scheduledEnd)-Date.parse(s.scheduledStart))return bad('Innerhalb der Toleranz oder nach Unterrichtsende');
+    if(db.all('absence_requests').some(a=>a.studentId===u.id&&a.classId===c.id&&a.sessionDate===s.date&&a.status!=='rejected'&&!(a.status==='approved'&&a.requestType==='late')))return bad('Abmeldung bitte zuerst prüfen');
+    const lateUnexcused=rules.unexcusedLateAfterMinutes!=null&&r.minutes>rules.unexcusedLateAfterMinutes&&!approvedFor(c.id,s.date).get(u.id)?.includes('late');
+    pending.push({studentId:u.id,classId:c.id,sessionId:s.id,minutesLate:r.minutes,lateUnexcused});
+    return {line:i+1,date:s.date,name:u.name,minutes:r.minutes,lateUnexcused};
+  });
+  const ready=pending.length===rows.length;
+  const stamp=JSON.stringify(pending);
+  if(req.body.confirm!==undefined){
+    if(!ready||stamp!==req.body.confirm)return res.status(409).json({error:'Daten wurden geändert. Bitte nochmals prüfen.'});
+    const batch=newId('import');
+    for(const entry of pending)db.all('attendance').push({...entry,id:newId('att'),status:'late',checkInAt:null,source:'import',backfillBatch:batch,confirmedBy:req.user.id,updatedAt:new Date().toISOString()});
+    const dates=rows.map(r=>r.date).sort();
+    c.backfills=[...(c.backfills||[]),{id:batch,at:new Date().toISOString(),by:req.user.id,byName:req.user.name,from:dates[0],to:dates.at(-1),days:new Set(dates).size,entries:pending.length}].slice(-20);
+    db.commit();
+    audit(req.user.id,'attendance.lateImport','class',c.id,null,{batch,count:pending.length});
+  }
+  res.json({preview,confirm:ready?stamp:null});
+});
 function planBackfill(klass, dates, { unexcused = true, pendingAsExcused = false } = {}) {
   const students = db.all('users').filter((u) => STUDENT_ROLES.includes(u.role));
   const requests = db.all('absence_requests').filter((r) => r.classId === klass.id && r.sessionDate && r.status !== 'rejected');
@@ -1781,7 +1895,7 @@ router.delete('/classes/:id/backfill/:batch', requireAuth, requireRole(CLASS_MAN
   const att = db.all('attendance');
   let entries = 0;
   for (let i = att.length - 1; i >= 0; i--) {
-    if (att[i].backfillBatch === batch && att[i].source === 'backfill') { att.splice(i, 1); entries++; }
+    if (att[i].backfillBatch === batch && ['backfill','import'].includes(att[i].source)) { att.splice(i, 1); entries++; }
   }
   const used = new Set([...db.all('attendance'), ...db.all('protocols')].map((x) => x.sessionId));
   const sess = db.all('sessions');
@@ -1827,6 +1941,7 @@ router.get('/sessions/:id/attendance', requireAuth, (req, res) => {
       studentId: st.id,
       name: st.name,
       version: attendanceVersion(rec),
+      provisional:rec?null:provisional(s,st.id,approved.get(st.id)||[]),
       approved: approved.get(st.id) || [],
       status: rec ? rec.status : 'open',
       minutesLate: rec ? rec.minutesLate : null,
@@ -1866,7 +1981,7 @@ router.post('/sessions/:id/attendance', requireAuth, (req, res) => {
   const before = rec ? { status: rec.status, minutesLate: rec.minutesLate } : null;
   if (status === 'late' && req.body?.minutesLate === undefined && rec?.status === 'late') mins = rec.minutesLate || 0;
   const limit = sessionRules(s).unexcusedLateAfterMinutes;
-  const lateUnexcused = status === 'late' && limit != null && mins > limit;
+  const lateUnexcused = status === 'late' && !approvedFor(s.classId,s.date).get(studentId)?.includes('late') && limit != null && mins > limit;
   if (!rec) {
     rec = {
       id: newId('att'),
@@ -1928,6 +2043,9 @@ function attendanceStats(studentId, givenWin, opts = {}) {
     late: count('late'),
     excused: count('excused'),
     unexcused: count('unexcused'),
+    remote:count('remote'), other:count('other'),
+    lateUnexcused:recs.filter(a=>a.status==='late'&&a.lateUnexcused).length,
+    unexcusedMinutes:recs.reduce((sum,a)=>sum+(a.status==='late'&&a.lateUnexcused?a.minutesLate||0:0),0),
     leftEarly: count('left_early'),
     avgMinutesLate: lateMinutes.length
       ? Math.round(lateMinutes.reduce((a, b) => a + b, 0) / lateMinutes.length)
@@ -1941,6 +2059,7 @@ function attendanceStats(studentId, givenWin, opts = {}) {
       .map((a) => ({
         date: dateOf(a),
         status: a.status,
+        lateUnexcused:Boolean(a.lateUnexcused),
         minutesLate: a.status === 'late' ? (a.minutesLate || 0) : 0,
         checkInAt: a.checkInAt || null,
         note: a.note || null,
@@ -1975,7 +2094,7 @@ router.post('/sessions/:id/reset', requireAuth, requireRole(CLASS_MANAGERS), (re
   const list = db.all('attendance');
   let removed = 0;
   for (let i = list.length - 1; i >= 0; i--) if (list[i].sessionId === s.id) { list.splice(i, 1); removed++; }
-  Object.assign(s, { status: 'scheduled', qr: null, startedAt: null, endedAt: null, checkinOpenUntil: null });
+  Object.assign(s, { status: 'scheduled', qr: null, startedAt: null, endedAt: null, checkinOpenUntil: null,expectedIds:null,autoFinish:false });
   db.commit();
   audit(req.user.id, 'session.reset', 'session', s.id, { removed }, null);
   res.json({ ok: true, removed, session: s });
@@ -2553,16 +2672,16 @@ function classAudienceIds(classId) {
   const teachers = users.filter((u) => TEACHING_ROLES.includes(u.role) && (u.classIds || []).includes(classId));
   return [...students, ...parents, ...teachers].map((u) => u.id);
 }
-function announceSharedEvent(ev, actor) {
+function announceSharedEvent(ev, actor, action='Neuer Termin') {
   const when = new Date(`${ev.date}T00:00:00`).toLocaleDateString('de-DE', { weekday: 'short', day: 'numeric', month: 'short' });
   const time = ev.allDay ? '' : ev.startTime ? `, ${ev.startTime} Uhr` : '';
   const who = ev.scope === 'school' ? 'DBZ' : findClass(ev.classId)?.name || 'Klasse';
   const recipients = ev.scope === 'school'
     ? db.all('users').filter((u) => u.status !== 'disabled').map((u) => u.id)
     : classAudienceIds(ev.classId);
-  recipients.filter((id) => id !== actor.id).forEach((id) => notify(id, {
-    type: 'event', level: 'info', title: `Neuer Termin (${who}): ${ev.title}`, body: `${when}${time}`, deepLink: '/kalender', refId: ev.id,
-  }));
+  notifyBatch(recipients.filter(id=>id!==actor.id&&activeAccount(findUserById(id))).map(userId=>({
+    userId,type: 'event', level: 'info', title: `${action} (${who}): ${ev.title}`, body: `${when}${time}`, deepLink: '/kalender?datum='+ev.date, refId: ev.id,
+  })));
 }
 
 // Ein gemeinsamer Schultag ersetzt alle regulären Stunden, auch bei Geschwistern.
@@ -2641,6 +2760,7 @@ router.get('/calendar', requireAuth, (req, res) => {
         editable: canEditSharedEvent(req.user, ev),
         canApprove: ev.scope === 'class' && ev.status === 'pending' && isClassTeacher(req.user, ev.classId),
         createdByName: shared ? (ev.createdByLabel || null) : null,
+        reminders:ev.reminders || [], originalDate:ev.date,
         recurrence: ev.recurrence || null,
         title: ev.title,
         time: ev.allDay ? '' : [ev.startTime, ev.endTime].filter(Boolean).join('–'),
@@ -2698,6 +2818,7 @@ router.get('/events', requireAuth, (req, res) => {
 
 router.post('/events', requireAuth, (req, res) => {
   const { title, date, startTime, endTime, allDay, category, note, recurrence } = req.body || {};
+  if (typeof title!=='string'||(note!=null&&typeof note!=='string')||(!allDay&&startTime&&endTime&&endTime<=startTime)||!validDay(date) || [startTime,endTime].some(t=>t&&!HHMM.test(t))) return res.status(400).json({error:'Ungültiger Termin'});
   const scope = ['class', 'school'].includes(req.body?.scope) ? req.body.scope : 'personal';
   if (!title || !title.trim()) return res.status(400).json({ error: 'Titel erforderlich' });
   if (!/^\d{4}-\d{2}-\d{2}$/.test(date || '')) return res.status(400).json({ error: 'Gültiges Datum erforderlich' });
@@ -2726,6 +2847,7 @@ router.post('/events', requireAuth, (req, res) => {
     endTime: allDay ? null : endTime || null,
     category: EVENT_CATS.includes(category) ? category : 'other',
     note: (note || '').trim(),
+    reminders:reminderTimes(req.body.reminders),
     recurrence: normalizeRecurrence(recurrence),
     createdAt: new Date().toISOString(),
   };
@@ -2766,6 +2888,9 @@ router.patch('/events/:id', requireAuth, (req, res) => {
   if (!ev || !canSeeSharedEvent(req.user, ev)) return res.status(404).json({ error: 'Termin nicht gefunden' });
   if (!canEditSharedEvent(req.user, ev)) return res.status(403).json({ error: 'Diesen Termin darfst du nicht ändern' });
   const b = req.body || {};
+  const updated={...ev,...b};
+  const previous=JSON.stringify(ev);
+  if ((!(b.allDay??ev.allDay)&&updated.startTime&&updated.endTime&&updated.endTime<=updated.startTime)||(b.date!==undefined && !validDay(b.date)) || [b.startTime,b.endTime].some(t=>t&&!HHMM.test(t))) return res.status(400).json({error:'Ungültiger Termin'});
   if (b.title !== undefined) ev.title = String(b.title).trim() || ev.title;
   if (b.date !== undefined && /^\d{4}-\d{2}-\d{2}$/.test(b.date)) ev.date = b.date;
   if (b.allDay !== undefined) ev.allDay = !!b.allDay;
@@ -2773,7 +2898,9 @@ router.patch('/events/:id', requireAuth, (req, res) => {
   if (b.endTime !== undefined) ev.endTime = ev.allDay ? null : b.endTime || null;
   if (b.category !== undefined && EVENT_CATS.includes(b.category)) ev.category = b.category;
   if (b.note !== undefined) ev.note = String(b.note).trim();
+  if (b.reminders !== undefined) ev.reminders=reminderTimes(b.reminders);
   if (b.recurrence !== undefined) ev.recurrence = normalizeRecurrence(b.recurrence);
+  if (ev.status==='approved'&&['school','class'].includes(ev.scope)&&previous!==JSON.stringify(ev))announceSharedEvent(ev,req.user,'Termin geändert');
   db.commit();
   res.json({ event: ev });
 });
@@ -2787,6 +2914,7 @@ router.delete('/events/:id', requireAuth, (req, res) => {
   const notes = db.all('notifications');
   for (let i = notes.length - 1; i >= 0; i--) if (notes[i].refId === removed.id) notes.splice(i, 1);
   db.commit();
+  if(removed.status==='approved'&&['school','class'].includes(removed.scope))announceSharedEvent(removed,req.user,'Termin abgesagt');
   if (removed.scope && removed.scope !== 'personal') audit(req.user.id, 'event.delete', 'event', removed.id, { title: removed.title, scope: removed.scope }, null);
   res.json({ ok: true });
 });
@@ -3006,6 +3134,7 @@ router.get('/absence-requests', requireAuth, (req, res) => {
 router.post('/absence-requests/:id/decide', requireAuth, (req, res) => {
   const item = byId('absence_requests', req.params.id);
   if (!item) return res.status(404).json({ error: 'Antrag nicht gefunden' });
+  if (cannotAssess(req.user,item.studentId)) return res.status(403).json(independent);
   // Entscheiden darf NUR die Lehrkraft der Klasse -- Leitung/Admin sehen die
   // Anträge, haben aber bewusst keinen Einfluss auf die Entscheidung.
   if (!canDecideForClass(req.user, item.classId)) return res.status(403).json({ error: 'Über Entschuldigungen entscheidet die Klassenlehrkraft' });
@@ -3017,6 +3146,23 @@ router.post('/absence-requests/:id/decide', requireAuth, (req, res) => {
   const before = { status: item.status };
   item.revision = (item.revision ?? 0) + 1;
   item.status = map[decision];
+  const lesson=db.all('sessions').find(s=>s.classId===item.classId && s.date===item.sessionDate);
+  const entry=lesson && db.all('attendance').find(a=>a.sessionId===lesson.id && a.studentId===item.studentId);
+  if(lesson && (item.requestType==='absent' || item.requestType==='late')){
+    const next=item.status==='approved' && item.requestType==='absent'?'excused':'unexcused';
+    if(entry && item.status==='approved' && ((item.requestType==='absent'&&entry.status==='unexcused') || (item.requestType==='late'&&entry.lateUnexcused))){
+      const prior={status:entry.status,lateUnexcused:entry.lateUnexcused};
+      if(item.requestType==='absent') entry.status='excused';
+      entry.lateUnexcused=false;
+      entry.revision=(entry.revision||0)+1;
+      entry.updatedAt=new Date().toISOString();
+      entry.confirmedBy=req.user.id;
+      entry.source='decision';
+      audit(req.user.id,'attendance.reconcile','attendance',entry.id,prior,{requestId:item.id,status:entry.status});
+    } else if(!entry && lesson.status==='ended' && lesson.expectedIds?.includes(item.studentId) && ['approved','rejected'].includes(item.status)){
+      db.all('attendance').push({id:newId('att'),sessionId:lesson.id,classId:item.classId,studentId:item.studentId,status:next,minutesLate:0,source:'decision',updatedAt:new Date().toISOString()});
+    }
+  }
   item.decidedBy = req.user.id;
   item.decidedAt = new Date().toISOString();
   db.commit();
@@ -3910,6 +4056,7 @@ function clearFamilyReviewNotes(sub) {
 router.post('/submissions/:id/review', requireAuth, requireRole(TEACHING_ROLES), (req, res) => {
   const sub = byId('submissions', req.params.id);
   if (!sub) return res.status(404).json({ error: 'Abgabe nicht gefunden' });
+  if (cannotAssess(req.user,sub.studentId)) return res.status(403).json(independent);
   if (!canManageClass(req.user, sub.classId)) return res.status(403).json({ error: 'Kein Zugriff' });
   const task = byId('assignments', sub.assignmentId);
   if (!activeSubmission(sub, task)) return res.status(409).json({ error: 'Diese Aufgabe ist nicht mehr aktiv.' });
@@ -4762,6 +4909,7 @@ router.get('/quran-goals', requireAuth, (req, res) => {
 router.post('/quran-goals/:id/attempt', requireAuth, requireRole(CLASS_MANAGERS), (req, res) => {
   const goal = byId('quran_goals', req.params.id);
   if (!goal) return res.status(404).json({ error: 'Ziel nicht gefunden' });
+  if (cannotAssess(req.user,goal.studentId)) return res.status(403).json(independent);
   if (!canManageClass(req.user, goal.classId)) return res.status(403).json({ error: 'Kein Zugriff' });
   // Einfaches Bewertungsschema: Punkte (0–10), Extra-Punkte für Fleiß (0–5),
   // eine Kritik und „bestanden". (Ältere Detailfelder bleiben optional erhalten.)
@@ -5265,6 +5413,7 @@ router.get('/exams/:id/attempts', requireAuth, requireRole(CLASS_MANAGERS), (req
 router.post('/attempts/:id/grade', requireAuth, requireRole(CLASS_MANAGERS), (req, res) => {
   const att = byId('exam_attempts', req.params.id);
   if (!att) return res.status(404).json({ error: 'Versuch nicht gefunden' });
+  if (cannotAssess(req.user,att.studentId)) return res.status(403).json(independent);
   if (!canManageClass(req.user, att.classId)) return res.status(403).json({ error: 'Kein Zugriff' });
   const exam = byId('exams', att.examId);
   if (!exam?.questions?.length) return res.status(400).json({ error: 'Dateiprüfung bitte über die Rückgabe korrigieren.' });
@@ -5388,6 +5537,7 @@ router.get('/attempts/:id/file/:fileId', requireAuth, async (req, res) => {
 router.post('/attempts/:id/return', requireAuth, requireRole(CLASS_MANAGERS), upload.single('file'), async (req, res) => {
   const att = byId('exam_attempts', req.params.id);
   if (!att) return res.status(404).json({ error: 'Versuch nicht gefunden' });
+  if (cannotAssess(req.user,att.studentId)) return res.status(403).json(independent);
   if (!canManageClass(req.user, att.classId)) return res.status(403).json({ error: 'Kein Zugriff' });
   const exam = byId('exams', att.examId);
   if (!exam || exam.questions.length) return res.status(400).json({ error: 'Bitte die einzelnen Fragen bewerten.' });
@@ -5493,13 +5643,26 @@ function winFromQuery(q) {
 }
 
 // --- Zeugnisnoten (Fachnoten + Durchschnitt) ---------------------------------
-function emptyGrades() {
-  return SUBJECTS.map((s) => ({ subject: s.id, grade: null }));
+router.patch('/classes/:id/report-template',requireAuth,requireRole(ROLES.KLASSENLEHRER,ROLES.LEITUNG,ROLES.SUPER_ADMIN),(req,res)=>{
+  const c=byId('classes',req.params.id);
+  if(!c||!canManageClass(req.user,c.id)||c.kind==='extra')return res.sendStatus(403);
+  const names=req.body?.names;
+  if(!Array.isArray(names)||!names.length||names.length>25||names.some(n=>typeof n!=='string'||!n.trim()||n.length>60)||new Set(names.map(n=>n.trim().toLowerCase())).size!==names.length)
+    return res.status(400).json({error:'Bitte 1 bis 25 unterschiedliche Fächer angeben.'});
+  if((c.reportVersion||0)!==req.body.version)return staleCorrection(res);
+  c.reportSubjects=names.map(n=>SUBJECTS.find(x=>x.name===n.trim())||{name:n.trim(),id:newId('fach')});
+  c.reportVersion=(c.reportVersion||0)+1;
+  db.commit();
+  audit(req.user.id,'report.template','class',c.id);
+  res.json({subjects:c.reportSubjects,version:c.reportVersion});
+});
+function emptyGrades(subjects=SUBJECTS) {
+  return subjects.map((s) => ({ subject: s.id, grade: null }));
 }
 // Grades mit allen aktuellen Fächern abgleichen (neue Fächer ergänzen, Reihenfolge halten).
-function normalizeGrades(existing) {
+function normalizeGrades(existing,subjects=SUBJECTS) {
   const by = new Map((existing || []).map((g) => [String(g.subject), g.grade]));
-  return SUBJECTS.map((s) => {
+  return subjects.map((s) => {
     const v = by.get(s.id);
     const num = Number(v);
     const grade = v == null || v === '' || Number.isNaN(num) ? null : Math.min(6, Math.max(1, num));
@@ -5574,7 +5737,9 @@ router.post('/reports', requireAuth, requireRole(CLASS_MANAGERS), (req, res) => 
       periodId,
       periodName: period.name,
       data,
-      grades: emptyGrades(),
+      subjects:byId('classes',classId).reportSubjects || SUBJECTS,
+      signaturesRequired:!!byId('classes',classId).reportSubjects,
+      grades: emptyGrades(byId('classes',classId).reportSubjects),
       averageOverride: null,
       teacherComment: '',
       status: 'draft',
@@ -5583,7 +5748,7 @@ router.post('/reports', requireAuth, requireRole(CLASS_MANAGERS), (req, res) => 
       releasedAt: null,
     };
     db.insert('student_reports', r);
-  } else if (JSON.stringify(r.data) !== JSON.stringify(data)) {
+  } else if (!r.teacherSign && JSON.stringify(r.data) !== JSON.stringify(data)) {
     r.data = data;
     r.revision = (r.revision || 0) + 1;
     db.commit();
@@ -5603,6 +5768,7 @@ function staleCorrection(res) {
 router.patch('/reports/:id', requireAuth, requireRole(CLASS_MANAGERS), (req, res) => {
   const r = byId('student_reports', req.params.id);
   if (!r) return res.status(404).json({ error: 'Bericht nicht gefunden' });
+  if (cannotAssess(req.user,r.studentId)) return res.status(403).json(independent);
   if (!canManageClass(req.user, r.classId)) return res.status(403).json({ error: 'Kein Zugriff' });
   const { teacherComment, status, grades, averageOverride, revision } = req.body || {};
   const student = findUserById(r.studentId);
@@ -5619,13 +5785,28 @@ router.patch('/reports/:id', requireAuth, requireRole(CLASS_MANAGERS), (req, res
     return res.status(400).json({ error: 'Ungültige Berichtsdaten' });
   if ((averageOverride !== undefined && !validGrade(averageOverride)) ||
       (grades !== undefined && (!Array.isArray(grades) ||
-        grades.some(g => !SUBJECTS.some(s => s.id === g?.subject) || !validGrade(g.grade)) ||
+        grades.some(g => !(r.subjects||SUBJECTS).some(s => s.id === g?.subject) || !validGrade(g.grade)) ||
         new Set(grades.map(g => g.subject)).size !== grades.length)))
     return res.status(400).json({ error: 'Bitte je Fach eine gültige Note von 1 bis 6 oder ein leeres Feld angeben.' });
 
+  if(r.signaturesRequired){
+    if(revision===undefined)return staleCorrection(res);
+    const signed=!!r.teacherSign;
+    if(req.body.sign){
+      if(released||signed||!['klassenlehrer','super_admin'].includes(req.user.role)||status!=='draft'||!grades?.some(g=>g.grade!=null&&g.grade!==''))return res.status(400).json({error:'Zum Zeichnen mindestens eine Note im Entwurf eintragen.'});
+      r.teacherSign={id:req.user.id,name:req.user.name,at:new Date().toISOString()};
+    }else if(status==='released'){
+      if(!signed||!isAdmin(req.user)||personAccounts(req.user).some(a=>a.id===r.teacherSign.id)||[grades,teacherComment,averageOverride].some(v=>v!==undefined))
+        return res.status(403).json({error:'Erst durch die Lehrkraft zeichnen lassen. Eine andere Person der Leitung gibt anschließend frei.'});
+      r.leadSign={id:req.user.id,name:req.user.name,at:new Date().toISOString()};
+    }else{
+      r.teacherSign=null;
+      r.leadSign=null;
+    }
+  }
   // Erst nach allen Prüfungen schreiben. Die Freigabe ist ein eigener Zustandswechsel.
   if (teacherComment !== undefined) r.teacherComment = teacherComment;
-  if (grades !== undefined) r.grades = normalizeGrades(grades);
+  if (grades !== undefined) r.grades = normalizeGrades(grades,r.subjects);
   if (averageOverride !== undefined)
     r.averageOverride = averageOverride === null || averageOverride === '' ? null : Math.round(Number(averageOverride) * 100) / 100;
   r.revision = (r.revision || 0) + 1;
@@ -5721,8 +5902,14 @@ router.post('/activities', requireAuth, requireRole(CLASS_MANAGERS), (req, res) 
   const { studentId, title, category, points, maxPoints, countsForGrade, note } = req.body || {};
   const student = findUserById(studentId);
   if (!student || !STUDENT_ROLES.includes(student.role)) return res.status(404).json({ error: 'Schüler nicht gefunden' });
-  const classId = (student.classIds || []).find((c) => canManageClass(req.user, c) && !isAdmin(req.user)) || homeClassId(student);
-  if (!(student.classIds || []).some((c) => canManageClass(req.user, c))) return res.status(403).json({ error: 'Kein Zugriff' });
+  const choices=(student.classIds||[]).filter(c=>canManageClass(req.user,c));
+  if(!choices.length) return res.status(403).json({error:'Kein Zugriff'});
+  const classId=req.body.classId || (choices.length===1 ? choices[0] : null);
+  if(!choices.includes(classId)) return res.status(400).json({error:'Bitte die richtige Klasse auswählen.'});
+  const given=v=>v!=null && v!=='';
+  if((given(points)&&(!Number.isFinite(Number(points))||Number(points)<0)) ||
+    (given(maxPoints)&&(!Number.isFinite(Number(maxPoints))||Number(maxPoints)<=0||Number(points)>Number(maxPoints))))
+    return res.status(400).json({error:'Punkte müssen zwischen null und dem Maximum liegen.'});
   if (!title || !title.trim()) return res.status(400).json({ error: 'Titel erforderlich' });
   const mp = maxPoints === '' || maxPoints == null ? null : Math.max(0, Number(maxPoints) || 0);
   const p = points === '' || points == null ? null : Math.max(0, Number(points) || 0);
@@ -5735,7 +5922,7 @@ router.post('/activities', requireAuth, requireRole(CLASS_MANAGERS), (req, res) 
     category: ACTIVITY_CATEGORIES.includes(category) ? category : 'aktivitaet',
     points: p,
     maxPoints: mp,
-    countsForGrade: countsForGrade !== false, // Standard: zählt zur Note
+    countsForGrade: countsForGrade ?? (category !== 'spiel'),
     note: (note || '').trim(),
     createdBy: req.user.id,
     createdByName: req.user.name,
@@ -5753,7 +5940,7 @@ router.get('/activities', requireAuth, (req, res) => {
   if (sid) {
     const student = findUserById(sid);
     if (!student || !canViewStudent(req.user, student)) return res.status(403).json({ error: 'Kein Zugriff' });
-    list = list.filter((a) => a.studentId === sid);
+    list = list.filter((a) => a.studentId === sid && (!isClassManager(req.user)||canManageClass(req.user,a.classId)));
   } else if (req.user.role === ROLES.SCHUELER || req.user.role === ROLES.KLASSENSPRECHER) {
     list = list.filter((a) => a.studentId === req.user.id);
   } else if (req.user.role === ROLES.ELTERN) {
@@ -5765,6 +5952,7 @@ router.get('/activities', requireAuth, (req, res) => {
   }
   list = thisYearFor(req.user, list, (a) => a.createdAt);
   list = list.filter((a) => inWindow(a.createdAt, win)).sort((x, y) => y.createdAt.localeCompare(x.createdAt));
+  if(req.query.classId)list=list.filter(a=>a.classId===req.query.classId);
   res.json({ activities: list.map(activityView) });
 });
 
@@ -6008,6 +6196,14 @@ function openChat({family, inbox, context, boxes}, createdAt) {
 function visibleNote(n, user) {
   // Der Kontobereich bleibt nach Ablauf erreichbar, Klasseninhalte nicht.
   if (!activeAccount(user)) return false;
+  if(n.type==='quiz'){
+    const g=byId('quiz_games',n.refId);
+    return !!g&&activeClass(g.classId)&&activeStudentIn(user,g.classId);
+  }
+  if(n.type==='weekly_review'){
+    const w=byId('class_weeks',n.refId);
+    return !!w&&activeClass(w.classId)&&canManageClass(user,w.classId);
+  }
   if (n.type === 'announcement') {
     const a = byId('announcements', n.refId || n.groupId);
     return !!a && canSeeAnnouncement(user, a);
@@ -7548,7 +7744,7 @@ function linkAllAccounts(accounts) {
     accounts.forEach((b) => { if (a.id !== b.id && !a.linkedAccountIds.includes(b.id)) a.linkedAccountIds.push(b.id); });
   });
 }
-const canGrantRole = (actor, role) => actor.role === ROLES.SUPER_ADMIN || (actor.role === ROLES.LEITUNG && role !== ROLES.SUPER_ADMIN);
+const canGrantRole = (actor, role) => actor.role === ROLES.SUPER_ADMIN || (actor.role === ROLES.LEITUNG && ![ROLES.SUPER_ADMIN, ROLES.LEITUNG].includes(role));
 function roleAccountView(u) {
   return {
     id: u.id,
@@ -7579,7 +7775,7 @@ router.get('/admin/users/:id/roles', requireAuth, requireRole(ROLES.SUPER_ADMIN,
   res.json({
     person: { id: main.id, name: main.name, email: main.email || null },
     accounts: accounts.map(roleAccountView),
-    grantable: ALL_ROLES.filter((r) => canGrantRole(req.user, r)),
+    grantable: req.user.role===ROLES.SUPER_ADMIN ? ALL_ROLES : [],
   });
 });
 
@@ -8348,6 +8544,7 @@ function activatePending(target, role, classIds, by = null) {
   notify(target.id, { type: 'approval', level: 'info', title: 'Willkommen!', body, deepLink: '/dashboard' });
 }
 
+const pendingPlacement=id=>db.all('change_requests').some(c=>c.type==='assign_class' && c.status===CR_STATUS_OPEN && c.payload.userId===id);
 router.post('/admin/pending-registrations/:id/assign', requireAuth, requireRole(ROLES.SUPER_ADMIN, ROLES.LEITUNG), (req, res) => {
   const target = findUserById(req.params.id);
   if (!target || target.status !== 'pending') return res.status(404).json({ error: 'Registrierung nicht gefunden' });
@@ -8362,6 +8559,8 @@ router.post('/admin/pending-registrations/:id/assign', requireAuth, requireRole(
   } else if (!TEACHING_ROLES.includes(role)) {
     classIds = []; // Leitung/Admin/Eltern: keine Klassen
   }
+  if (STUDENT_ROLES.includes(role) && isExtraClass(classIds[0])) return res.status(400).json({error:'Bitte eine Stammklasse wählen.'});
+  if (pendingPlacement(target.id)) return res.status(409).json({error:'Die Zuweisung wartet bereits auf Freigabe.'});
   const label = ROLE_LABELS[role] || role;
   const klassNames = classIds.map((id) => findClass(id).name).join(', ');
 
@@ -8392,6 +8591,7 @@ router.post('/classes/:id/take-pending/:userId', requireAuth, requireRole(ROLES.
   const target = findUserById(req.params.userId);
   if (!target || target.status !== 'pending' || !STUDENT_ROLES.includes(target.role)) return res.status(404).json({ error: 'Anmeldung nicht gefunden' });
   if (Boolean(target.isDemo) !== Boolean(req.user.isDemo)) return res.status(403).json({ error: 'Demo-Konten dürfen nur Demo-Daten bearbeiten, keine echten Konten/Klassen' });
+  if (pendingPlacement(target.id)) return res.status(409).json({error:'Die Zuweisung wartet bereits auf Freigabe.'});
   activatePending(target, ROLES.SCHUELER, [klass.id], req.user.id);
   db.commit();
   audit(req.user.id, 'user.assign_class', 'user', target.id, null, { classIds: [klass.id], role: ROLES.SCHUELER });
@@ -8405,7 +8605,10 @@ router.post('/admin/pending-registrations/:id/reject', requireAuth, requireRole(
   const arr = db.all('users');
   const idx = arr.findIndex((u) => u.id === req.params.id && u.status === 'pending');
   if (idx === -1) return res.status(404).json({ error: 'Registrierung nicht gefunden' });
+  if (pendingPlacement(req.params.id)) return res.status(409).json({error:'Bitte erst den offenen Antrag entscheiden.'});
   const [removed] = arr.splice(idx, 1);
+  const hints=db.all('notifications');
+  for(let i=hints.length-1;i>=0;i--) if(hints[i].type==='approval'&&hints[i].refId===removed.id)hints.splice(i,1);
   db.commit();
   audit(req.user.id, 'user.reject_registration', 'user', removed.id, { name: removed.name, email: removed.email });
   res.json({ ok: true });
@@ -8522,7 +8725,7 @@ router.get('/admin/users', requireAuth, requireRole(ROLES.SUPER_ADMIN, ROLES.LEI
   if (!req.user.isDemo) assignMissingStudentNumbers();
   const list = req.user.isDemo ? db.all('users').filter((u) => u.isDemo) : db.all('users');
   res.json({
-    users: list.map((u) => {
+    users: list.filter(u=>!protectedStudent(req.user,u)).map((u) => {
       const others = (u.linkedAccountIds || []).map(findUserById).filter((x) => x && x.status !== 'disabled');
       const main = u.email ? u : others.find((x) => x.email);
       return {
@@ -8599,6 +8802,7 @@ router.post('/admin/users', requireAuth, requireRole(ROLES.SUPER_ADMIN, ROLES.LE
     return res.status(403).json({ error: 'Nur der System-Administrator kann diese Rolle vergeben' });
   if (findUserByEmail(email)) return res.status(409).json({ error: 'E-Mail bereits vergeben' });
   const passwordHash = await hashPassword(password);
+  if (findUserByEmail(email) || db.all('change_requests').some(r=>r.status===CR_STATUS_OPEN && r.payload?.email?.toLowerCase()===email.trim().toLowerCase())) return res.status(409).json({error:'Konto oder Antrag bereits vorhanden.'});
   const payload = { name: name.trim(), email: email.trim(), passwordHash, role, classIds: classIds || [], childIds: childIds || [], ...(role === ROLES.VERTRETUNG && validUntil ? { validUntil } : {}) };
 
   // Leitung: erst nach Bestätigung durch den System-Administrator wirksam.
@@ -8722,6 +8926,7 @@ router.patch('/admin/users/:id', requireAuth, requireRole(ROLES.SUPER_ADMIN, ROL
     return res.status(403).json({ error: 'Nur der System-Administrator darf diese Rolle bearbeiten' });
 
   const { name, role, classIds, childIds, status } = req.body || {};
+  if(req.body.expectedClassIds && JSON.stringify(req.body.expectedClassIds)!==JSON.stringify(u.classIds || [])) return res.status(409).json({error:'Zuordnung inzwischen geändert. Bitte neu laden.'});
   const before = { role: u.role, status: u.status, classIds: u.classIds, childIds: u.childIds };
 
   if (name && name.trim()) {
@@ -8792,6 +8997,13 @@ router.patch('/admin/users/:id', requireAuth, requireRole(ROLES.SUPER_ADMIN, ROL
 // Ruft db.commit() NICHT selbst auf – das übernimmt der Aufrufer (auch bei
 // mehreren Löschungen in Folge reicht ein Commit am Ende).
 function hardDeleteUser(u) {
+  const removed=new Set([u.id,...roleAccountsOf(u).map(a=>a.id)]);
+  for(const game of db.all('quiz_games')){
+    game.players=game.players.filter(p=>!removed.has(p.id));
+    if(removed.has(game.owner))game.owner=null;
+  }
+  for(const week of db.all('class_weeks')){week.rows=week.rows.filter(r=>!removed.has(r.id));week.team=week.team?.filter(t=>!removed.has(t.id));}
+  for(const lesson of db.all('sessions'))if(lesson.expectedIds)lesson.expectedIds=lesson.expectedIds.filter(id=>!removed.has(id));
   const arr = db.all('users');
   const idx = arr.findIndex((x) => x.id === u.id);
   arr.splice(idx, 1);
@@ -8884,6 +9096,7 @@ router.post('/admin/classes', requireAuth, requireRole(ROLES.SUPER_ADMIN, ROLES.
     return res.status(400).json({ error: 'Das Kursende muss nach dem Beginn liegen.' });
   if (typeof name !== 'string' || !name.trim()) return res.status(400).json({ error: 'Name erforderlich' });
   if (kind !== undefined && !CLASS_KINDS.includes(kind)) return res.status(400).json({ error: 'Ungültige Art der Klasse' });
+  if(db.all('classes').some(c=>c.active!==false && c.name.trim().toLowerCase()===name.trim().toLowerCase() && c.weekday===weekday && c.startTime===startTime && c.endTime===endTime)) return res.status(409).json({error:'Diese Klasse gibt es zu dieser Zeit bereits.'});
   const payload = { name: name.trim(), kind: kind === 'extra' ? 'extra' : 'regular', type: type || 'presence', language: language || 'de', weekday, startTime, endTime };
 
   // Leitung: erst nach Bestätigung durch den System-Administrator wirksam.
@@ -8993,6 +9206,7 @@ router.post('/admin/classes/:id/teachers', requireAuth, requireRole(ROLES.SUPER_
   const u = findUserById(req.body?.userId);
   if (!u || !TEACHER_ASSIGN_ROLES.includes(u.role)) return res.status(400).json({ error: 'Keine passende Lehrkraft' });
   if (blockDemoOnRealTarget(req, res, u)) return;
+  if (u.classIds?.includes(c.id)) return res.json({ok:true,unchanged:true});
   u.classIds = [...new Set([...(u.classIds || []), c.id])];
   db.commit();
   audit(req.user.id, 'class.teacher.add', 'class', c.id, null, { userId: u.id });
@@ -9128,7 +9342,10 @@ router.post('/admin/users/:id/reset-password', requireAuth, requireRole(ROLES.SU
   const { newPassword } = req.body || {};
   if (!newPassword || newPassword.length < MIN_PASSWORD)
     return res.status(400).json({ error: `Das neue Passwort muss mindestens ${MIN_PASSWORD} Zeichen lang sein` });
-  u.passwordHash = await hashPassword(newPassword);
+  const previous=u.passwordHash;
+  const hash=await hashPassword(newPassword);
+  if (previous!==u.passwordHash || adminOnlyTarget(req.user,u)) return res.status(409).json({error:'Konto inzwischen geändert.'});
+  u.passwordHash = hash;
   revokeSessions(u);
   audit(req.user.id, 'user.reset_password', 'user', u.id);
   res.json({ ok: true });
@@ -9220,10 +9437,10 @@ router.get('/export/attendance.csv', requireAuth, requireRole(CLASS_MANAGERS), (
   if (!canManageClass(req.user, klass.id)) return res.status(403).json({ error: 'Kein Zugriff' });
   const overview = classAttendance(klass, req.query.schoolYear);
   if (!overview) return res.status(400).json({ error: 'Ungültiges Schuljahr' });
-  const rows = [['Name', 'Sitzungen', 'Anwesend', 'Verspätet', 'Entschuldigt', 'Unentschuldigt', 'Ø Versp. (Min)', 'Quote %']];
+  const rows = [['Name', 'Sitzungen', 'Anwesend', 'Verspätet', 'Entschuldigt', 'Unentschuldigt', 'Ø Versp. (Min)', 'Quote %', 'Minuten gesamt', 'Davon unentschuldigt (Min)', 'Früher gegangen','Online']];
   for (const a of overview.rows) {
     const rate = a.sessions ? Math.round(((a.present + a.late) / a.sessions) * 100) : '';
-    rows.push([a.name, a.sessions, a.present, a.late, a.excused, a.unexcused, a.avgMinutesLate, rate]);
+    rows.push([a.name, a.sessions, a.present, a.late, a.excused, a.unexcused, a.avgMinutesLate, rate,a.totalMinutesLate,a.unexcusedMinutes,a.leftEarly,a.remote]);
   }
   audit(req.user.id, 'export.attendance', 'class', klass.id);
   sendCsv(res, `anwesenheit_${klass.name.replace(/\s+/g, '_')}.csv`, rows);
@@ -9447,4 +9664,6 @@ function sanitizeOverrides(input) {
   return out;
 }
 
+mountQuiz(router,{requireAuth,canManageClass,activeStudentIn,visibleClasses});
+export const schoolTick=schoolOffice(router,{requireAuth,canManageClass,activeAccount,activeStudentIn,visibleClasses,attendanceStats,reportData,todayKey,addDays,expandEvent,canSeeSharedEvent,personMain,finishDueLessons,yearWin});
 export default router;

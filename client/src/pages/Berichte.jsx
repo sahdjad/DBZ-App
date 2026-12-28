@@ -79,7 +79,7 @@ function ReportView({ report, subjects = [] }) {
   const d = report.data;
   return (
     <div className="space-y-4">
-      <GradesTable grades={report.grades} subjects={subjects} effectiveAverage={report.effectiveAverage} averageOverride={report.averageOverride} />
+      <GradesTable grades={report.grades} subjects={report.subjects||subjects} effectiveAverage={report.effectiveAverage} averageOverride={report.averageOverride} />
       <details className="text-footnote text-sage-muted">
         <summary className="cursor-pointer py-2">Wie zählt die Anwesenheit?</summary>
         Die Quote zeigt, bei wie vielen erfassten Stunden das Kind anwesend war. Verspätete Ankunft zählt als anwesend.
@@ -201,6 +201,7 @@ function ManagerView({ active, setActive, busy, setBusy }) {
   const [error, setError] = useState(null);
   const [refresh, setRefresh] = useState(0);
   const toast = useToast();
+  const [template,setTemplate]=useState(null);
   const [periods, setPeriods] = useState(null);
   const [periodId, setPeriodId] = useState('');
   const [classes, setClasses] = useState([]);
@@ -266,12 +267,12 @@ function ManagerView({ active, setActive, busy, setBusy }) {
     } finally { setBusy(false); }
   };
 
-  const save = async status => {
+  const save = async (status,sign=false) => {
     const withdraw = active.status === 'released';
     if (withdraw && !window.confirm('Freigabe zurücknehmen? Das Zeugnis ist dann für die Familie nicht mehr sichtbar.')) return;
     setBusy(true);
     try {
-      const body = { status, revision: active.revision, ...(!withdraw && { teacherComment: comment, grades, averageOverride: override }) };
+      const body = { status, sign, revision: active.revision, ...(!withdraw && !(active.signaturesRequired && status==="released") && { teacherComment: comment, grades, averageOverride: override }) };
       const { report } = await api.patch(`/reports/${active.id}`, body);
       showReport(report);
       toast.push(withdraw ? 'Freigabe zurückgenommen' : status === 'released' ? 'Zeugnis freigegeben' : 'Entwurf gespeichert', 'success');
@@ -319,15 +320,18 @@ function ManagerView({ active, setActive, busy, setBusy }) {
                   </select>
                 </div>
                 <StandingPanel standing={standing} onApplyAverage={(g) => setOverride(g)} />
-                <GradesEditor subjects={subjects} grades={grades} onChange={setGrades} computedAvg={computedAvg} override={override} onOverride={setOverride} />
+                {active.teacherSign&&<p>Gezeichnet von {active.teacherSign.name}. Eine Bearbeitung hebt die Bestätigung auf.</p>}
+                <fieldset className="space-y-3" disabled={!!active.teacherSign}>
+                <GradesEditor subjects={active.subjects||subjects} grades={grades} onChange={setGrades} computedAvg={computedAvg} override={override} onOverride={setOverride} />
                 <ReportView report={{ ...active, teacherComment: '', grades: [], effectiveAverage: null }} subjects={subjects} />
                 <label className="block">
                   <span className="text-sm text-sage">Kommentar der Lehrkraft</span>
                   <textarea className="input mt-1" rows={4} value={comment} onChange={(e) => setComment(e.target.value)} />
                 </label>
-                <div className="flex gap-2 flex-wrap">
-                  <Button variant="outline" onClick={() => save('draft')} disabled={busy}>Entwurf speichern</Button>
-                  {canRelease && <Button onClick={() => save('released')} disabled={busy}>Freigeben</Button>}
+                </fieldset><div className="flex gap-2 flex-wrap">
+                  <Button variant="outline" onClick={() => save('draft')} disabled={busy}>{active.teacherSign?'Entwurf wieder öffnen':'Entwurf speichern'}</Button>
+                  {active.signaturesRequired&&!active.teacherSign&&['klassenlehrer','super_admin'].includes(user.role)&&<Button disabled={busy} onClick={()=>save('draft',true)}>Als Lehrkraft zeichnen</Button>}
+                  {canRelease && (!active.signaturesRequired||(active.teacherSign&&['leitung','super_admin'].includes(user.role))) && <Button onClick={() => save('released')} disabled={busy}>Freigeben</Button>}
                   <Button as={Link} to={`/bericht/${active.id}/druck`} variant="ghost"><Printer size={18} /> PDF / Drucken</Button>
                 </div>
               </fieldset>
@@ -360,6 +364,22 @@ function ManagerView({ active, setActive, busy, setBusy }) {
         </div>
       </div>
 
+      {classId && canRelease && <details key={classId} className="py-2" onToggle={e=>{
+        if(e.currentTarget.open){
+          const c=classes.find(c=>c.id===classId);
+          setTemplate({id:classId,version:c.reportVersion||0,text:(c.reportSubjects||[...subjects,{name:'Arabisch'},{name:'Hausaufgaben'}]).map(s=>s.name).join('\n')});
+        }
+      }}><summary className="cursor-pointer">Zeugnisfächer einrichten</summary>
+      {template?.id===classId&&<div className="space-y-3 py-3"><p>Ein Fach je Zeile. Neue Zeugnisse dieser Klasse brauchen danach die Bestätigung der Lehrkraft und die Freigabe einer zweiten Person aus der Leitung. Bestehende Zeugnisse behalten ihre Vorlage.</p>
+      <textarea className="input" rows={10} aria-label="Fächer" value={template.text} onChange={e=>setTemplate({...template,text:e.target.value})}/>
+      <Button disabled={busy} onClick={async()=>{
+        setBusy(true);
+        try{
+          const d=await api.patch('/classes/'+classId+'/report-template',{names:template.text.split('\n').filter(n=>n.trim()),version:template.version});
+          setClasses(rows=>rows.map(c=>c.id===classId?{...c,reportSubjects:d.subjects,reportVersion:d.version}:c));
+          setTemplate({...template,version:d.version});toast.push('Vorlage gespeichert','success');
+        }catch(e){toast.push(e.message,'error');}finally{setBusy(false);}
+      }}>Vorlage aktivieren</Button></div>}</details>}
       {!periodId || !classId ? (
         <p className="text-subhead text-sage-muted">Für Zeugnisse braucht es eine aktive Stammklasse und einen Berichtszeitraum.</p>
       ) : !rows ? <Spinner /> : tab === 'overview' ? (

@@ -84,7 +84,7 @@ export default function BerichtDruck() {
           {(() => {
             const graded = (report.grades || []).filter((g) => g.grade != null);
             if (!graded.length && report.effectiveAverage == null) return null;
-            const nameOf = (gid) => subjects.find((s) => s.id === gid)?.name || gid;
+            const nameOf = (gid) => (report.subjects||subjects).find((s) => s.id === gid)?.name || gid;
             return (
               <div className="mb-6">
                 <div className="text-xs uppercase tracking-wide text-[#132a1e]/50 mb-2">Noten</div>
@@ -127,7 +127,7 @@ export default function BerichtDruck() {
 
           <div className="mt-12 flex justify-between gap-8">
             <div className="flex-1">
-              <div className="border-t border-[#132a1e]/40 pt-1 text-xs text-[#132a1e]/60">Datum, Unterschrift Lehrkraft</div>
+              <div className="border-t border-[#132a1e]/40 pt-1 text-xs text-[#132a1e]/60">{report.teacherSign ? report.teacherSign.name+' · '+fmt(report.teacherSign.at) : 'Datum, Unterschrift Lehrkraft'}{report.leadSign && <p>Freigegeben von {report.leadSign.name} · {fmt(report.leadSign.at)}</p>}</div>
             </div>
             <div className="flex-1">
               <div className="border-t border-[#132a1e]/40 pt-1 text-xs text-[#132a1e]/60">Kenntnisnahme Eltern</div>

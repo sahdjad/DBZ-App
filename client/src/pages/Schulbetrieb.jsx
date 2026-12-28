@@ -1,0 +1,299 @@
+import { useEffect, useState } from 'react';
+import { Link } from 'react-router-dom';
+import { useAuth } from '../lib/AuthContext.jsx';
+import { api } from '../lib/api.js';
+import AppLayout from '../components/AppLayout.jsx';
+import { Button, Segmented, Spinner, useToast } from '../components/ui.jsx';
+
+const percent = (n) => (n == null ? '–' : n + ' %');
+function Rates({ value: r }) {
+  return (
+    <dl className="grid grid-cols-2 sm:grid-cols-4 gap-3 py-4">
+      {[
+        ['Teilnahme', percent(r.presence)],
+        ['Verspätet', percent(r.late)],
+        ['Unentschuldigt', percent(r.absent)],
+        ['Verspätung', r.minutes + ' Min.'],
+      ].map(([label, v]) => (
+        <div key={label}>
+          <dt className="text-caption text-sage-muted">{label}</dt>
+          <dd className="font-semibold text-title3 tabular-nums">{v}</dd>
+        </div>
+      ))}
+    </dl>
+  );
+}
+export default function Schulbetrieb() {
+  const { user } = useAuth(),
+    toast = useToast();
+  const [data, set] = useState(null),
+    [err, error] = useState(''),
+    [mode, choose] = useState('today'),
+    [filter, select] = useState('');
+  const admin = ['leitung', 'super_admin'].includes(user.role);
+  useEffect(() => {
+    let live = true;
+    const run = () =>
+      api
+        .get('/office')
+        .then((d) => {
+          if (live) {
+            set(d);
+            error('');
+          }
+        })
+        .catch((e) => {
+          if (live) error(e.message);
+        });
+    run();
+    const id = setInterval(() => {
+      if (!document.hidden) run();
+    }, 30000);
+    return () => {
+      live = false;
+      clearInterval(id);
+    };
+  }, [user.id]);
+  const classes = data?.classes.filter((c) => !filter || c.id === filter) || [];
+  const save = async (e, c) => {
+    e.preventDefault();
+    try {
+      await api.patch('/admin/classes/' + c.id + '/capacity', {
+        capacity: Number(e.currentTarget.elements.places.value),
+      });
+      set(await api.get('/office'));
+      toast.push('Kapazität gespeichert', 'success');
+    } catch (ex) {
+      toast.push(ex.message, 'error');
+    }
+  };
+  return (
+    <AppLayout title="Schulbetrieb" wide>
+      {err && <p role="alert">{err} · Automatischer Neuversuch</p>}
+      {!data && !err && <Spinner />}
+      {data && (
+        <div className="max-w-4xl mx-auto">
+          <Segmented
+            value={mode}
+            onChange={choose}
+            options={[
+              ['today', 'Heute'],
+              ['year', 'Schuljahr'],
+              ['weeks', 'Berichte'],
+            ]}
+          />
+          {mode === 'today' && (
+            <div className="py-6">
+              <p className="text-sage text-subhead">
+                Aktuell vor Ort · {data.date.split('-').reverse().join('.')}
+              </p>
+              <p className="text-4xl font-semibold tabular-nums mt-1">
+                {data.people} <span className="text-lg text-sage-muted">von {data.expected} erwartet</span>
+              </p>
+              <p className="text-footnote text-sage-muted mt-2">
+                {data.total} eingeteilt · Mehrfachbelegungen einmal gezählt · Aktualisierung alle 30 Sekunden
+              </p>
+              <Link className="text-mint-light inline-block py-3" to="/unterricht">
+                Zum Unterricht →
+              </Link>
+            </div>
+          )}
+          {mode === 'year' && (
+            <>
+              <Rates value={data.rates} />
+              <p className="text-footnote text-sage-muted mb-4">
+                Alle Stammklassen · {data.rates.sessions} erfasste Personentermine. Verspätete zählen als
+                teilgenommen.
+              </p>
+            </>
+          )}
+          <select
+            aria-label="Klasse filtern"
+            className="input mb-3"
+            value={filter}
+            onChange={(e) => select(e.target.value)}
+          >
+            <option value="">Alle Klassen</option>
+            {data.classes.map((c) => (
+              <option key={c.id} value={c.id}>
+                {c.name}
+              </option>
+            ))}
+          </select>
+          {mode === 'year' &&
+            filter &&
+            classes.length === 1 &&
+            ['super_admin', 'klassenlehrer'].includes(user.role) && (
+              <LateImport
+                key={filter}
+                group={classes[0]}
+                refresh={() =>
+                  api
+                    .get('/office')
+                    .then(set)
+                    .catch((e) => error(e.message))
+                }
+              />
+            )}
+          {mode !== 'weeks' &&
+            classes.map((c) => (
+              <details key={mode + c.id} className="border-b border-line py-3">
+                <summary className="cursor-pointer min-h-11">
+                  <strong>{c.name}</strong> · {c.size}
+                  {c.capacity ? ' / ' + c.capacity : ''} Schüler
+                  {mode === 'today' && (
+                    <span className="block text-sage text-subhead">
+                      {c.ended
+                        ? 'Beendet'
+                        : !c.today
+                          ? 'Kein Unterricht'
+                          : c.onsite +
+                            ' da · davon ' +
+                            c.late +
+                            ' spät · ' +
+                            c.excused +
+                            ' entschuldigt · ' +
+                            c.open +
+                            ' offen · ' +
+                            c.missing +
+                            ' fehlen'}
+                    </span>
+                  )}
+                  <span className="block text-status-late text-footnote">
+                    {!c.teachers.length ? 'Lehrkraft fehlt. ' : ''}
+                    {c.capacity && c.size > c.capacity ? 'Überbelegt. ' : ''}
+                    {c.conflicts.length ? 'Terminüberschneidung bei ' + c.conflicts.join(', ') : ''}
+                  </span>
+                </summary>
+                <p className="text-sage my-3">{c.teachers.join(' · ')}</p>
+                {mode === 'today' && admin && (
+                  <form className="flex items-center gap-2" onSubmit={(e) => save(e, c)}>
+                    <label>
+                      Plätze{' '}
+                      <input
+                        name="places"
+                        className="input max-w-24"
+                        type="number"
+                        min="1"
+                        max="500"
+                        required
+                        defaultValue={c.capacity}
+                      />
+                    </label>
+                    <Button type="submit">Speichern</Button>
+                  </form>
+                )}
+                <Rates value={c.rates} />
+                {c.rows.map((r) => (
+                  <details key={r.id} className="border-t border-line py-2">
+                    <summary className="cursor-pointer">
+                      {r.name} · {r.late} spät · {r.totalMinutesLate} Min.
+                    </summary>
+                    <Rates value={r.rates} />
+                    <p>
+                      {r.excused} entschuldigt · {r.unexcused} unentschuldigt · {r.leftEarly} früher gegangen
+                      · {r.unexcusedMinutes} Min. unentschuldigte Verspätung
+                    </p>
+                  </details>
+                ))}
+              </details>
+            ))}
+          {mode === 'weeks' && (
+            <>
+              <p className="text-sage text-subhead py-3">
+                Nach jeder Unterrichtswoche erscheint hier der Stand zum Wochenabschluss.
+              </p>
+              {data.weeks
+                .filter((w) => classes.some((c) => c.id === w.classId))
+                .map((w) => (
+                  <details key={w.id} className="border-b border-line py-3">
+                    <summary className="cursor-pointer font-semibold">
+                      {classes.find((c) => c.id === w.classId)?.name} · {w.from} – {w.to}
+                    </summary>
+                    <Rates value={w.rates} />
+                    <p>{w.lessons} abgeschlossene Stunden</p>
+                    {w.team?.map((t) => (
+                      <p className="py-2 text-sm" key={t.id}>
+                        {t.name} · {t.confirmed} persönlich bestätigte Anwesenheitseinträge
+                      </p>
+                    ))}
+                    {w.rows.map((r) => (
+                      <p className="border-t border-line py-2 text-subhead" key={r.id}>
+                        <strong>{r.name}</strong> · {r.late} spät · {r.excused} entschuldigt · {r.unexcused}{' '}
+                        unentschuldigt · {r.missed} Aufgaben verpasst
+                      </p>
+                    ))}
+                  </details>
+                ))}
+            </>
+          )}
+        </div>
+      )}
+    </AppLayout>
+  );
+}
+
+function LateImport({ group, refresh }) {
+  const [text, change] = useState(''),
+    [result, set] = useState(null),
+    [busy, wait] = useState(false);
+  const toast = useToast();
+  async function submit() {
+    wait(true);
+    try {
+      const rows = text
+        .trim()
+        .split('\n')
+        .map((line) => {
+          const [date, name, m, extra] = line.split(/[;\t]/).map((s) => s.trim());
+          return { date, name, minutes: extra === undefined ? Number(m) : null };
+        });
+      const d = await api.post('/classes/' + group.id + '/late-import', {
+        rows,
+        confirm: result?.confirm || undefined,
+      });
+      if (result?.confirm) {
+        change('');
+        set(null);
+        toast.push('Verspätungen eingetragen', 'success');
+        refresh();
+      } else set(d);
+    } catch (e) {
+      set(null);
+      toast.push(e.message, 'error');
+    } finally {
+      wait(false);
+    }
+  }
+  return (
+    <details className="py-4 border-b border-line">
+      <summary>Verspätungen für {group.name} nachtragen</summary>
+      <p className="py-3 text-sm">
+        Vergangene Unterrichtstage, bis zu 300 Zeilen aus einer Tabelle. Datum, vollständiger Name und Minuten
+        ab Beginn. Bestehende Einträge bleiben unverändert.
+      </p>
+      <textarea
+        disabled={busy}
+        className="input"
+        rows={4}
+        aria-label="Verspätungen"
+        placeholder="2026-10-10;Vorname Nachname;16"
+        value={text}
+        onChange={(e) => {
+          change(e.target.value);
+          set(null);
+        }}
+      />
+      {result?.preview.map((r) => (
+        <p key={r.line}>
+          {r.line} ·{' '}
+          {r.error ||
+            [r.date, r.name, r.minutes + ' Min.', r.lateUnexcused ? 'unentschuldigt' : ''].join(' ')}
+        </p>
+      ))}
+      <Button disabled={busy || !text.trim() || (!!result && !result.confirm)} onClick={submit}>
+        {result?.confirm ? 'Geprüfte Einträge speichern' : 'Vorschau prüfen'}
+      </Button>
+    </details>
+  );
+}

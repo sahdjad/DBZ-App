@@ -101,7 +101,7 @@ test('95 Rollenmengen, 304 aktive Rollen, Wechsel und Klassenrechte', async () =
         const linked=await ok(u.id,'/me/linked-accounts');
         assert.deepEqual(linked.accounts.map(x=>x.id).sort(),[...u.linkedAccountIds].sort());
         for(const c of ['a','b']){
-          const accessible=staff.has(u.role)&&(c==='a'||!school.has(u.role));
+          const accessible=staff.has(u.role)&&(c==='a'||!school.has(u.role)) && !(c==='a' && u.role!=='super_admin' && group.some(x=>pupils.has(x.role)));
           assert.equal((await send(u.id,'/classes/'+c+'/roster')).status,accessible?200:403,mask+' '+u.id+' '+c);
         }
         const original=cookies.get(u.id);
@@ -174,7 +174,7 @@ test('Interessenkonflikte nach regulärer Vergabe einer zusätzlichen Lehrerroll
       const grade=await send(person,'/attempts/'+attempt.id+'/grade',{awarded:{q0:1},release:true,revision:0});
       const release=await send(person,reportUrl,{status:'released'},'PATCH');
       t.diagnostic('Interessenkonflikt '+person+' Hausaufgabe '+review.status+' Prüfung '+grade.status+' Zeugnis '+release.status);
-      for(const response of [review,grade,release]) assert.ok([200,403,409].includes(response.status));
+      for(const response of [review,grade,release]) assert.equal(response.status,403);
       if(release.status===200) assert.equal((await ok(teacher,reportUrl)).report.status,'released');
     } finally { cookies.set(person,original); }
   }

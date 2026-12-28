@@ -12,7 +12,7 @@ import { pushToUser } from './webpush.js';
  * @param {Object} p
  * @param {string|Date} p.checkInAt   Zeitpunkt des Check-ins (Serverzeit)
  * @param {string|Date} p.scheduledStart Geplanter Sitzungsbeginn
- * @param {number} p.lateAfterMinutes Toleranz in Minuten (>= gilt als verspätet)
+ * @param {number} p.lateAfterMinutes Toleranz in Minuten (erst die nächste volle Minute zählt als verspätet)
  * @returns {{ status: 'present'|'late', minutesLate: number }}
  */
 export function attendanceStatusFor({ checkInAt, scheduledStart, lateAfterMinutes = 5 }) {
@@ -118,16 +118,17 @@ export const STANDING_WEIGHTS = { homework: 0.30, attendance: 0.25, behavior: 0.
 
 function qHomework(hw) {
   if (!hw || !hw.total) return null;
-  const considered = hw.passed + hw.submitted + hw.revision + hw.missed; // fällige/bearbeitete
+  const considered = hw.passed + hw.revision + hw.missed; // fällige/bearbeitete
   if (!considered) return null;
-  // bestanden=100, abgegeben(offen)=80, Nachbesserung=55, verpasst=0
-  return Math.round((hw.passed * 100 + hw.submitted * 80 + hw.revision * 55) / considered);
+  // bestanden=100, abgegeben(offen)=neutral, Nachbesserung=55, verpasst=0
+  return Math.round((hw.passed * 100 + hw.revision * 55) / considered);
 }
 function qAttendance(at) {
   if (!at || !at.sessions) return null;
-  let score = ((at.present + at.late) / at.sessions) * 100;
-  score -= (at.unexcused / at.sessions) * 40; // unentschuldigt wiegt schwer
-  score -= (at.late / at.sessions) * 8; // Verspätung leicht
+  const days=(at.present||0)+(at.remote||0)+(at.late||0)+(at.unexcused||0);
+  if(!days)return null;
+  const deduction=Math.min((at.late||0)*35,(at.unexcusedMinutes||0)/2+(at.lateUnexcused||0)*5);
+  const score=100-((at.unexcused||0)*100+deduction)/days;
   return Math.max(0, Math.min(100, Math.round(score)));
 }
 function qBehavior(b) {
@@ -179,8 +180,10 @@ export function computeStanding(data, weights) {
 
   // Ein Gewicht von null schließt den Bereich auch aus der Begründung aus.
   const active = dims.filter(d => d.quality != null && W[d.key] > 0);
-  if (!active.length) {
-    return { available: false, dimensions: dims, overallQuality: null, suggestedGrade: null, suggestedGradeHalf: null, summary: 'Noch zu wenig Daten für einen Notenvorschlag.' };
+  const samples = {exams:data.exams?.count,homework:(data.homework?.passed||0)+(data.homework?.revision||0),activities:data.activities?.scoredCount,mitarbeit:data.mitarbeit?.count};
+  const evidence=active.reduce((n,d)=>n+(samples[d.key]||0),0);
+  if (!active.length || evidence<3) {
+    return { available: false, dimensions: dims, overallQuality: null, suggestedGrade: null, suggestedGradeHalf: null, summary: 'Für einen Vorschlag sind mindestens drei bewertete Leistungen nötig.' };
   }
   const wsum = active.reduce((s, d) => s + W[d.key], 0);
   const overallQuality = Math.round(active.reduce((s, d) => s + d.quality * ((W[d.key] || 0) / wsum), 0));

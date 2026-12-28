@@ -2,6 +2,7 @@
 // zusätzlich das gebaute Frontend (client/dist) und die API auf einem Port aus.
 
 import './tz.js';
+import { schoolTick } from './api.js';
 import { createApp } from './app.js';
 import { seed, removeLegacyDemoAccounts } from './seed.js';
 import { scheduleMaintenance } from './maintenance.js';
@@ -39,6 +40,9 @@ const app = createApp();
 const server = app.listen(PORT, () => {
   console.log(`DBZ-App läuft auf Port ${PORT} (${process.env.NODE_ENV || 'development'})`);
   scheduleMaintenance();
+  const tick=()=>{try{schoolTick();}catch(e){console.error('[Schulbetrieb]',e.message);}};
+  tick();
+  setInterval(tick,60000).unref();
   scheduleKeepAwake();
 });
 

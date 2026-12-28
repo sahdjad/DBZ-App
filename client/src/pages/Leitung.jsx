@@ -43,6 +43,7 @@ export default function Leitung() {
         </Section>
       )}
 
+      <button className="w-full text-left text-mint-light py-4 font-semibold" onClick={()=>navigate('/schulbetrieb')}>Heute im DBZ · Auslastung und Wochenberichte →</button>
       <Section title="Schule" className={hasPending ? '' : 'mt-0'}>
         <ListGroup>
           <ListRow onClick={() => navigate('/admin?tab=classes')} icon={Users} title="Klassen" value={counts.classes} chevron />

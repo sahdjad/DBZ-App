@@ -1385,3 +1385,14 @@ html.dbz-simple-ios *, html.dbz-simple-ios *::before, html.dbz-simple-ios *::aft
   html:is([data-text='max'],[data-text='xxl']) .school-calendar-head button:first-of-type { margin-right:auto; padding-inline:4px; }
   html:is([data-text='max'],[data-text='xxl']) [data-route^="/profil/"] .whitespace-nowrap { white-space:normal; overflow-wrap:anywhere; }
 }
+
+.dbz-calendar.dbz-calendar { background:transparent; border:0; box-shadow:none }
+.dbz-calendar .school-calendar-head h2 { font-size:clamp(1.45rem,3vw,2rem); letter-spacing:-.035em }
+.dbz-calendar button[aria-current=date] > span:first-child { background:#e43229; color:white; font-weight:600 }
+.dbz-calendar button[aria-pressed] > span:first-child { font-family:inherit; font-variant-numeric:tabular-nums }
+.dbz-calendar button[aria-pressed] { border-radius:0; border-top:1px solid rgb(var(--c-line)/.6) }
+.dbz-calendar button[aria-pressed=true]:focus-visible {outline:2px solid currentColor}
+@media (prefers-reduced-motion:no-preference) {
+  @keyframes dbzContentChange { from { opacity:.65 } to { opacity:1 } }
+  .dbz-content-change { animation:dbzContentChange .16s ease-out }
+}

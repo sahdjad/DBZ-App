@@ -97,8 +97,8 @@ test('Leitung kann sich nicht mit einem Administrator-Konto verknüpfen', async 
   assert.equal((await leitung('GET', '/auth/me')).data.user.role, 'leitung');
   // Auch nicht über ein drittes Konto als Umweg.
   assert.equal((await leitung('POST', '/admin/link-accounts', { emailA: 'schueler@dbz.de', emailB: 'admin@dbz.de' })).status, 403);
-  // Erlaubt bleibt: Konten unterhalb der eigenen Stufe verknüpfen.
-  assert.equal((await leitung('POST', '/admin/link-accounts', { emailA: 'lehrer@dbz.de', emailB: 'amina@dbz.de' })).status, 200);
+  // Nur der Systemadministrator darf Rollen verbinden.
+  assert.equal((await leitung('POST', '/admin/link-accounts', { emailA: 'lehrer@dbz.de', emailB: 'amina@dbz.de' })).status, 403);
   // Der System-Administrator darf weiterhin alles verknüpfen.
   const admin = await loginAs('admin@dbz.de');
   assert.equal((await admin('POST', '/admin/link-accounts', { emailA: 'admin@dbz.de', emailB: 'eltern@dbz.de' })).status, 200);
@@ -630,7 +630,7 @@ test('Klassenwechsel: nur Leitung/Administrator, mit Verlauf; alte Einträge ble
   const email = `wechsel-${Date.now()}@dbz.de`;
   const s = (await admin('POST', '/admin/users', { name: 'Wechsel Kind', email, password: 'demo1234', role: 'klassensprecher', classIds: ['class_3'] })).data.user;
   const k5 = (await admin('POST', '/admin/classes', { name: 'Klasse 5' })).data.class;
-  const kurs = (await admin('POST', '/admin/classes', { name: 'Walima-Kurs', kind: 'extra' })).data.class;
+  const kurs = (await admin('POST', '/admin/classes', { name: 'Walima-Kurs B', kind: 'extra' })).data.class;
   assert.equal((await admin('POST', `/classes/${kurs.id}/members`, { studentId: s.id })).status, 200);
 
   // Ein Eintrag in der alten Klasse.
@@ -757,7 +757,7 @@ test('Eine Person, mehrere Rollen: gleiche personId, Klassenwechsel der Schüler
   const self = await loginAs('mehrfach@example.org');
   assert.equal((await self('POST', `/me/switch/${asLead.id}`)).status, 200);
   const own = await self('POST', '/admin/users/bulk-delete', { ids: [mainId] });
-  assert.equal(own.data.results[0].ok, false, 'eigene Person bleibt geschützt');
+  assert.equal(own.status,403);
   assert.ok(db.all('users').some((u) => u.id === mainId));
 
   // Löschen der Person: erst nach Deaktivieren; alle Konten auf einmal gemeldet, keines bleibt zurück.
@@ -894,7 +894,7 @@ test('Allgemeiner Link: Klassenlehrkraft nimmt offene Anmeldung in die eigene Kl
   const teacher = await loginAs('lehrer@dbz.de');
   const student = await loginAs('schueler@dbz.de');
   const admin = await loginAs('admin@dbz.de');
-  const fremd = (await admin('POST', '/admin/classes', { name: 'Fremde Klasse' })).data.class;
+  const fremd = (await admin('POST', '/admin/classes', { name: 'Fremde Klasse B' })).data.class;
   const isDemoTeacher = Boolean(db.all('users').find((u) => u.email === 'lehrer@dbz.de').isDemo);
   db.insert('users', { id: 'user_probe', name: 'Probe Schüler', email: 'probe@example.org', role: 'schueler', status: 'pending', classIds: [], isDemo: isDemoTeacher, createdAt: new Date().toISOString(), profile: { street: 'Geheimweg', phone: '0170' } });
 

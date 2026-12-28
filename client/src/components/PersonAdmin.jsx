@@ -54,7 +54,7 @@ export function RoleEditor({ user, classes, isSuperAdmin, onChanged }) {
   const [reason, setReason] = useState('transfer');
   const [busy, setBusy] = useState(false);
   useEffect(() => { setRole(user.role); setCls(forRole(user.role, user.classIds || [])); setUntil(user.validUntil || ''); }, [user.id, user.role, user.validUntil, (user.classIds || []).join(','), classes.length]);
-  const options = ROLES.filter(([v]) => isSuperAdmin || v !== 'super_admin');
+  const options = ROLES.filter(([v]) => isSuperAdmin || !['leitung','super_admin'].includes(v));
   const sameClasses = [...cls].sort().join(',') === [...forRole(role, user.classIds || [])].sort().join(',');
   const changed = role !== user.role || (CLASS_ROLES.includes(role) && !sameClasses) || (role === 'vertretung' && until !== (user.validUntil || ''));
   // Schüler bleibt Schüler, bekommt aber eine andere Stammklasse -> Grund festhalten.
@@ -66,7 +66,7 @@ export function RoleEditor({ user, classes, isSuperAdmin, onChanged }) {
     if (!window.confirm(msg)) return;
     setBusy(true);
     try {
-      const r = await api.patch(`/admin/users/${user.id}`, { role, classIds: CLASS_ROLES.includes(role) ? cls : [], ...(role === 'vertretung' ? { validUntil: until || null } : {}), ...(classMove ? { classChangeReason: reason } : {}) });
+      const r = await api.patch(`/admin/users/${user.id}`, { role, expectedClassIds:user.classIds, classIds: CLASS_ROLES.includes(role) ? cls : [], ...(role === 'vertretung' ? { validUntil: until || null } : {}), ...(classMove ? { classChangeReason: reason } : {}) });
       toast.push(r.pending ? 'Zur Bestätigung an den Administrator gesendet' : role !== user.role ? `Befördert: ${roleLabel(role)}` : 'Gespeichert', 'success');
       onChanged?.();
     } catch (err) { toast.push(err.message, 'error'); } finally { setBusy(false); }
@@ -284,7 +284,7 @@ export function PersonAdminPanel({ userId, viewer, onChanged }) {
         <CardHeader title="Rollenbearbeitung" subtitle="Aktuelle Position und Beförderung auf einen Blick" icon={ShieldCheck} />
         <div className="space-y-4">
           <RoleEditor user={u} classes={classes} isSuperAdmin={viewer?.role === 'super_admin'} onChanged={changed} />
-          <PersonRolesCard userId={u.id} classes={classes} onChanged={changed} />
+          {viewer?.role==='super_admin' && <PersonRolesCard userId={u.id} classes={classes} onChanged={changed} />}
         </div>
       </Card>
 

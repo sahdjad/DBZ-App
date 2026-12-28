@@ -53,6 +53,8 @@ const emptyDb = () => ({
   users: [], // inkl. Rollen, Klassenzuordnung, Eltern-Kind-Verknüpfung
   classes: [],
   sessions: [], // Unterrichtssitzungen (lesson_sessions)
+  quiz_games: [],
+  class_weeks: [],
   attendance: [], // attendance_records
   absence_requests: [],
   assignments: [],

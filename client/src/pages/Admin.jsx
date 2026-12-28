@@ -263,7 +263,7 @@ function PendingTab() {
                     <div className="flex items-center gap-2 flex-wrap">
                       <label className="text-sm text-sage">Freischalten als</label>
                       <select className="input py-1.5 w-auto text-sm" value={p.role} onChange={(e) => setPick(u.id, { role: e.target.value, classIds: [] })}>
-                        {ROLES.filter(([v]) => isSuperAdmin || v !== 'super_admin').map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+                        {ROLES.filter(([v]) => isSuperAdmin || !['leitung','super_admin'].includes(v)).map(([v, l]) => <option key={v} value={v}>{l}</option>)}
                       </select>
                       {studentRole && (
                         <select className="input py-1.5 w-auto text-sm" value={p.classIds[0] || ''} onChange={(e) => setPick(u.id, { classIds: e.target.value ? [e.target.value] : [] })}>
@@ -572,10 +572,10 @@ function UsersTab() {
           Deaktivierte Personen anzeigen ({disabledCount})
         </label>
       )}
-      <details className="rounded-2xl border border-line bg-card">
+      {me.role==='super_admin' && <details className="rounded-2xl border border-line bg-card">
         <summary className="px-4 py-3 cursor-pointer text-sm text-sage">Erweitert: zwei bestehende Konten verknüpfen</summary>
         <div className="p-2"><LinkAccountsAdminCard /></div>
-      </details>
+      </details>}
     </div>
   );
 }

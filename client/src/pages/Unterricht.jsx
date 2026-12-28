@@ -30,6 +30,8 @@ const rowTint = (status) => ROW_TINT[status] || 'border-line';
 const DOT = { present: 'bg-status-present', late: 'bg-status-late', left_early: 'bg-status-late', excused: 'bg-status-excused', unexcused: 'bg-status-absent' };
 const checkInfo = (r) => [
   r.checkInAt ? `Check-in ${new Date(r.checkInAt).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' })}` : 'Kein Check-in',
+  r.provisional==='missing' ? 'Vorläufig unentschuldigt · Scan noch möglich' : null,
+  r.provisional==='expected' ? 'Wird später erwartet' : null,
   r.minutesLate ? `${r.minutesLate} Min verspätet${r.lateUnexcused ? ' (unentschuldigt)' : ''}` : null,
   ({ remote: 'Online', other: 'Sonstiges' })[r.status],
   r.source ? (r.source === 'qr' ? 'QR' : 'manuell') : null,
@@ -272,6 +274,7 @@ function TeacherUnterricht({ requested, selectSession }) {
           </div>
           <Badge tone={session?.status === 'active' ? 'present' : 'neutral'}>{statusLabel}</Badge>
         </div>
+        {session?.lateFrom&&session.status!=='ended'&&<p className="text-sm text-sage mt-2">Ab {new Date(session.lateFrom).toLocaleTimeString('de-DE',{hour:'2-digit',minute:'2-digit',timeZone:'Europe/Berlin'})} Uhr verspätet · Minuten zählen ab Unterrichtsbeginn</p>}
         <div className="mt-4 flex flex-wrap gap-2">
           {session?.status !== 'active' && session?.status !== 'ended' && (
             <Button size="lg" className="flex-1 sm:flex-none" disabled={busy} onClick={() => changeSession('start')}><Play size={18} /> Unterricht starten</Button>
@@ -321,6 +324,7 @@ function TeacherUnterricht({ requested, selectSession }) {
             ))}
           </Card>
         )}
+         {!!counts.open && session?.status==='active' && <p role="status" className="text-subhead text-sage border-l-2 border-status-late px-3 py-2 mb-4">{counts.open} noch offen. Beim Abschluss werden fehlende Schüler ohne Abmeldung als unentschuldigt erfasst. Offene Anträge bleiben zur Prüfung.</p>}
         {changed && <div className="mb-3 p-3 bg-card border-l-4 border-status-late rounded-lg text-sm" role="alert">
           <strong>{changed.name} · Inzwischen geändert</strong>
           <p>Aktuell {describe(changed.status)}{changed.minutesLate ? ` (${changed.minutesLate} Min.)` : ''}. Deine Auswahl war „{describe(conflict.status)}“{conflict.minutesLate != null ? ` (${conflict.minutesLate} Min.)` : ''}.</p>

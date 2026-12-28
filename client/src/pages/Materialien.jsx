@@ -30,6 +30,22 @@ export default function Materialien() {
   // Geöffnetes Fach steht in der Adresse (?fach=…), damit „Zurück“ (Wischgeste,
   // Android-Taste) wieder zur Fächer-Übersicht führt.
   const [params, setParams] = useSearchParams();
+  const [query,search]=useState('');
+  const storage='material-pins-'+user.id;
+  const [pins,pin]=useState(()=>{try{const ids=JSON.parse(localStorage.getItem(storage));return Array.isArray(ids)?ids:[];}catch{return [];}});
+  function toggle(id){
+    const ids=pins.includes(id)?pins.filter(x=>x!==id):[...pins,id];
+    pin(ids);try{localStorage.setItem(storage,JSON.stringify(ids));}catch{/* Sitzung */ }
+  }
+  const matches=m=>[m.title,m.subjectName,m.description,...(m.files||[]).map(f=>f.name)].join(' ').toLowerCase().includes(query.trim().toLowerCase());
+  useEffect(()=>{
+    if(mode||MANAGER.includes(user.role))return;
+    let live=true;
+    const run=()=>{if(!document.hidden)api.get('/materials').then(d=>{if(live)setList(d.materials);}).catch(()=>{});};
+    document.addEventListener('visibilitychange',run);
+    const timer=setInterval(run,60000);
+    return ()=>{live=false;clearInterval(timer);document.removeEventListener('visibilitychange',run);};
+  },[mode,user.id]);
   const activeSubject = params.get('fach');
   const openSubject = (id) => { setMode(null); setParams(id ? { fach: id } : {}); window.scrollTo(0, 0); };
 
@@ -91,6 +107,7 @@ export default function Materialien() {
 
   return (
     <AppLayout title="Materialien">
+      {list?.length>0&&!mode&&<input type="search" className="input mb-3" placeholder="Fächer und Materialien suchen" value={query} onChange={e=>search(e.target.value)}/>}
       <SubjectSuggestions.Provider value={subjectSuggestions}>
         {!list ? <Spinner /> : group ? (
           // ---- Ein Fach geöffnet: Einträge vom Ältesten (oben) zum Neuesten (unten)
@@ -117,8 +134,9 @@ export default function Materialien() {
               )}
             </div>
             <ol className="space-y-3">
-              {group.items.map((m, i) => (
+              {group.items.filter(matches).map((m, i) => (
                 <li key={m.id}>
+                  <button className="min-h-11 text-sm" aria-pressed={pins.includes(m.id)} onClick={()=>toggle(m.id)}>{pins.includes(m.id)?'★ Gemerkt':'☆ Merken'}</button>
                   <MaterialBlock m={m} index={i + 1} onChange={replace} onDelete={() => remove(m)} />
                 </li>
               ))}
@@ -151,7 +169,7 @@ export default function Materialien() {
               <>
                 <p className="text-sm text-sage-muted mb-3">Fach antippen, um die Dateien zu sehen.</p>
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-                  {groups.map((g) => (
+                  {groups.filter(g=>g.items.some(matches)).sort((a,b)=>Number(b.items.some(m=>pins.includes(m.id)))-Number(a.items.some(m=>pins.includes(m.id)))).map((g) => (
                     <button
                       key={g.id}
                       onClick={() => openSubject(g.id)}
@@ -162,7 +180,7 @@ export default function Materialien() {
                       </span>
                       <span className="min-w-0 flex-1">
                         <span className="flex items-center gap-2">
-                          <span data-noi18n={g.id !== subjectKey(NO_SUBJECT) ? '' : undefined} className="font-medium text-ivory truncate">{g.name}</span>
+                          <span data-noi18n={g.id !== subjectKey(NO_SUBJECT) ? '' : undefined} className="font-medium text-ivory truncate">{g.items.some(m=>pins.includes(m.id))?'★ ':''}{g.name}</span>
                           {g.fresh > 0 && <Badge tone="mint">{g.fresh} neu</Badge>}
                         </span>
                         <span className="block text-xs text-sage-muted mt-0.5">

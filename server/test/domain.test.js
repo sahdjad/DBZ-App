@@ -51,3 +51,9 @@ test('QR-Token: abgelaufener Token wird abgelehnt', () => {
   const token = issueQrToken(session, -1); // sofort abgelaufen
   assert.equal(verifyQrToken(session, token).ok, false);
 });
+
+test('Bei 15 Minuten Toleranz ist 14:15:59 pünktlich und 14:16 genau 16 Minuten spät',()=>{
+  const at=t=>attendanceStatusFor({scheduledStart:'2026-08-01T14:00:00+02:00',lateAfterMinutes:15,checkInAt:'2026-08-01T'+t+'+02:00'});
+  assert.equal(at('14:15:59').status,'present');
+  assert.deepEqual(at('14:16:00'),{status:'late',minutesLate:16});
+});

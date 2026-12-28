@@ -523,7 +523,7 @@ test('Notenvorschlag: gute Daten -> gute Note, schlechte Daten -> schlechte Note
     homework: { total: 10, passed: 0, submitted: 0, revision: 0, missed: 10, open: 0 },
     attendance: { sessions: 20, present: 8, late: 2, excused: 2, unexcused: 8 },
     behavior: { positive: 0, hinweis: 4 },
-    exams: { count: 1, avgPercent: 25 },
+    exams: { count: 3, avgPercent: 25 },
   });
   assert.ok(bad.suggestedGrade >= 4.5, `schlechte Note erwartet, war ${bad.suggestedGrade}`);
 
@@ -537,7 +537,7 @@ test('Aktivitäten fließen in den Leistungsstand ein + Monatsfilter', async () 
   const student = await loginAs('schueler@dbz.de');
   const sid = (await student('GET', '/auth/me')).data.user.id;
 
-  const act = await teacher('POST', '/activities', { studentId: sid, title: 'Vokabelquiz', category: 'spiel', points: 9, maxPoints: 10 });
+  const act = await teacher('POST', '/activities', { studentId: sid, title: 'Vokabelquiz', category: 'spiel', points: 9, maxPoints: 10, countsForGrade: true });
   assert.equal(act.status, 200);
   assert.equal(act.data.activity.percent, 90);
 
@@ -2117,19 +2117,19 @@ test('Klassensprecher: Aufgabenvorschlag zählt erst nach Freigabe durch die Leh
   assert.ok((await student('GET', '/notifications')).data.items.some((n) => n.type === 'assignment_new'), 'Schüler benachrichtigt');
 });
 
-test('Mehrere Rollen pro Person: Leitung vergibt bis Leitung, Person wechselt ohne zweites Passwort', async () => {
+test('Mehrere Rollen pro Person: nur Systemadmin vergibt Zusatzrollen, Person wechselt ohne zweites Passwort', async () => {
   const admin = await loginAs('admin@dbz.de');
   const leitung = await loginAs('leitung@dbz.de');
   const email = `partner-${Date.now()}@dbz.de`;
   const created = (await admin('POST', '/admin/users', { name: 'Partner', email, password: 'demo1234', role: 'klassenlehrer', classIds: ['class_3'] })).data.user;
-  // Leitung darf keinen System-Admin vergeben, aber Leitung + Schüler (ohne Klasse).
+  assert.equal((await leitung('POST', `/admin/users/${created.id}/roles`, { role: 'leitung' })).status,403);
   assert.equal((await leitung('POST', `/admin/users/${created.id}/roles`, { role: 'super_admin' })).status, 403);
-  const l = await leitung('POST', `/admin/users/${created.id}/roles`, { role: 'leitung' });
+  const l = await admin('POST', `/admin/users/${created.id}/roles`, { role: 'leitung' });
   assert.equal(l.status, 200);
-  const st = await leitung('POST', `/admin/users/${created.id}/roles`, { role: 'schueler', classIds: [] });
+  const st = await admin('POST', `/admin/users/${created.id}/roles`, { role: 'schueler', classIds: [] });
   assert.equal(st.status, 200);
-  assert.equal((await leitung('POST', `/admin/users/${created.id}/roles`, { role: 'leitung' })).status, 409, 'doppelt');
-  const roles = (await leitung('GET', `/admin/users/${created.id}/roles`)).data;
+  assert.equal((await admin('POST', `/admin/users/${created.id}/roles`, { role: 'leitung' })).status, 409, 'doppelt');
+  const roles = (await admin('GET', `/admin/users/${created.id}/roles`)).data;
   assert.deepEqual(roles.accounts.map((a) => a.role).sort(), ['klassenlehrer', 'leitung', 'schueler']);
   assert.equal(roles.accounts.filter((a) => a.login).length, 1, 'nur ein Anmelde-Konto');
 
@@ -2151,7 +2151,7 @@ test('Mehrere Rollen pro Person: Leitung vergibt bis Leitung, Person wechselt oh
 
   // Rolle entziehen -> Rollenkonto deaktiviert, Wechsel nicht mehr möglich.
   const stAcc = roles.accounts.find((a) => a.role === 'schueler');
-  assert.equal((await leitung('DELETE', `/admin/users/${created.id}/roles/${stAcc.id}`)).status, 200);
+  assert.equal((await admin('DELETE', `/admin/users/${created.id}/roles/${stAcc.id}`)).status, 200);
   assert.equal((await again('POST', `/me/switch/${stAcc.id}`)).status, 404);
   // Anmelde-Konto kann dort nicht entzogen werden.
   const main = roles.accounts.find((a) => a.login);

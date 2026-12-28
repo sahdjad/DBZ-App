@@ -1,0 +1,245 @@
+// Keine Produktivdaten, alle Konten und Dateien leben nur im Testverzeichnis.
+import { test, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'dbz-schultag-'));
+Object.assign(process.env, {
+  DBZ_DATA_DIR: tmp,
+  JWT_SECRET: 'schultag-test',
+  PUSH_DISABLED: '1',
+  SUPABASE_URL: '',
+  R2_BUCKET: '',
+});
+const cookies = new Map();
+let server, base, db;
+
+async function send(who, url, body, method = body === undefined ? 'GET' : 'POST', headers = {}) {
+  const form = body instanceof FormData;
+  const r = await fetch(base + url, {
+    method,
+    headers: {
+      cookie: cookies.get(who) || '',
+      ...(!form && body ? { 'content-type': 'application/json' } : {}),
+      ...headers,
+    },
+    body: form ? body : JSON.stringify(body),
+  });
+  const cookie = r.headers.get('set-cookie');
+  if (cookie) cookies.set(who, cookie.split(';')[0]);
+  const data = r.headers.get('content-type')?.includes('json')
+    ? await r.json()
+    : Buffer.from(await r.arrayBuffer());
+  return { status: r.status, data };
+}
+
+async function ok(who, ...args) {
+  const { status, data } = await send(who, ...args);
+  assert.equal(status, 200, who + ' ' + args[0] + ' ' + (data.error || ''));
+  return data;
+}
+
+before(async () => {
+  const { createApp } = await import('../app.js');
+  const { DEFAULT_ORG } = await import('../content.js');
+  const { hashPassword } = await import('../auth.js');
+  ({ db } = await import('../store.js'));
+  db.insert('organizations', { ...DEFAULT_ORG });
+  const passwordHash = await hashPassword('Test-Schultag');
+  const createdAt = new Date().toISOString();
+  const add = (id, role, classIds = [], extra = {}) =>
+    db.all('users').push({
+      id,
+      name: id,
+      email: id + '@test.invalid',
+      role,
+      status: 'active',
+      passwordHash,
+      classIds,
+      childIds: [],
+      createdAt,
+      consentAt: createdAt,
+      ...extra,
+    });
+  for (const id of ['a', 'b']) {
+    db.all('classes').push({
+      id,
+      name: id,
+      active: true,
+      kind: 'regular',
+      weekday: 1,
+      startTime: '09:00',
+      endTime: '11:00',
+      createdAt,
+    });
+    for (const role of roles)
+      add(id + role, role, school.has(role) ? [id] : [], {
+        childIds: role === 'eltern' ? [id + 'schueler'] : [],
+      });
+  }
+  add('cleitung', 'leitung');
+  db.commit();
+  server = createApp().listen(0, '127.0.0.1');
+  await new Promise((resolve) => server.once('listening', resolve));
+  base = `http://127.0.0.1:${server.address().port}/api`;
+  const people = db.all('users').filter((u) => u.email);
+  for (let i = 0; i < people.length; i += 10) {
+    await Promise.all(
+      people
+        .slice(i, i + 10)
+        .map(({ id, email }) => ok(id, '/auth/login', { email, password: 'Test-Schultag' })),
+    );
+  }
+});
+after(() => {
+  server?.close();
+  fs.rmSync(tmp, { recursive: true, force: true });
+});
+
+const roles = [
+  'super_admin',
+  'leitung',
+  'klassenlehrer',
+  'vertretung',
+  'klassensprecher',
+  'schueler',
+  'eltern',
+];
+const school = new Set(roles.slice(2, 6));
+
+const teacher = 'aklassenlehrer',
+  pupil = 'aschueler',
+  parent = 'aeltern';
+const date = (n) =>
+  new Date(Date.now() + n * 86400000).toLocaleDateString('sv-SE', { timeZone: 'Europe/Berlin' });
+const day = async (n) => '/sessions/' + (await ok(teacher, '/classes/a/days', { date: date(n) })).session.id;
+const mark = async (url, status, minutesLate = 0) =>
+  ok(teacher, url + '/attendance', { studentId: pupil, status, minutesLate });
+const statusOf = async (url) =>
+  (await ok(teacher, url + '/attendance')).attendance.find((r) => r.studentId === pupil);
+const mine = async () => (await ok(pupil, '/me/attendance')).stats;
+const report = async () => {
+  const { period } = await ok('aleitung', '/report-periods', { name: 'Test' });
+  return (await ok(teacher, '/reports', { periodId: period.id, studentId: pupil })).report;
+};
+test('Live, Hausaufgabe und private Wiederholung mit Klassengrenze', async () => {
+  for (const mode of ['live', 'homework', 'practice']) {
+    const data = {
+      title: 'Test',
+      classId: 'a',
+      mode,
+      deadline: date(2),
+      seconds: 30,
+      items: [{ text: '1+1', options: ['2', '3'], correct: 0 }],
+    };
+    assert.equal((await send(pupil, '/quiz', data)).status, 403);
+    const game = await ok(teacher, '/quiz', data),
+      url = '/quiz/' + game.id;
+    for (const id of ['bschueler', parent, 'bklassenlehrer']) assert.equal((await send(id, url)).status, 403);
+    await ok(pupil, url, { action: 'join' });
+    if (mode === 'live') await ok(teacher, url, { action: 'next', index: -1 });
+    const v = await ok(pupil, url);
+    assert.ok(!v.items && v.question.correct === undefined);
+    const action = { action: 'answer', index: 0, choice: 0 };
+    await ok(pupil, url, action);
+    assert.equal((await send(pupil, url, action)).status, 409);
+    assert.equal((await ok(teacher, url)).board[0].score, 1);
+    if (mode === 'practice') await ok(pupil, url, { action: 'retry' });
+    await ok(teacher, url, { action: 'close', index: game.index + (mode === 'live' ? 1 : 0) });
+    assert.equal((await send(pupil, url, action)).status, 409);
+  }
+});
+test('Zeugnisse mit individuellen Fächern und zwei Bestätigungen', async () => {
+  await ok(
+    teacher,
+    '/classes/a/report-template',
+    { names: ['Arabisch', 'Hausaufgaben'], version: 0 },
+    'PATCH',
+  );
+  const r = await report(),
+    url = '/reports/' + r.id;
+  assert.equal(r.grades.length, 2);
+  assert.equal((await send(teacher, url, { revision: 0, status: 'released' }, 'PATCH')).status, 403);
+  r.grades[0].grade = 2;
+  const signed = (
+    await ok(teacher, url, { revision: 0, sign: true, grades: r.grades, status: 'draft' }, 'PATCH')
+  ).report;
+  assert.equal(
+    (await send('aleitung', url, { revision: signed.revision, status: 'released', grades: [] }, 'PATCH'))
+      .status,
+    403,
+  );
+  const out = (await ok('aleitung', url, { revision: signed.revision, status: 'released' }, 'PATCH')).report;
+  assert.equal(out.leadSign.id, 'aleitung');
+  assert.equal((await ok(parent, url)).report.average, 2);
+});
+test('Abschluss, nachträgliche Entschuldigung, Klassenauswertung und Wochenbericht', async () => {
+  const { schoolTick } = await import('../api.js');
+  const prev = await day(-7);
+  await mark(prev, 'late', 16);
+  db.all('sessions').find((x) => x.id === prev.split('/').pop()).status = 'ended';
+  const u = await day(0);
+  await ok(teacher, u + '/start', {});
+  const s = db.all('sessions').find((x) => x.id === u.split('/').pop());
+  s.autoFinish = true;
+  s.scheduledEnd = new Date(Date.now() - 1000).toISOString();
+  schoolTick();
+  schoolTick();
+  assert.equal((await statusOf(u)).status, 'unexcused');
+  const { request } = await ok(parent, '/absence-requests', {
+    studentId: pupil,
+    requestType: 'absent',
+    sessionDate: date(0),
+    reasonCategory: 'krankheit',
+    comment: 'Mein Sohn ist erkrankt und kann heute leider nicht am Unterricht teilnehmen.',
+  });
+  await ok(teacher, '/absence-requests/' + request.id + '/decide', { decision: 'approve' });
+  assert.equal((await statusOf(u)).status, 'excused');
+  assert.equal((await mine()).unexcused, 0);
+  assert.equal((await send(parent, '/office')).status, 403);
+  const d = await ok(teacher, '/office');
+  assert.equal(d.classes.length, 1);
+  assert.equal(d.weeks.length, 1);
+  assert.equal(d.classes[0].rates.minutes, 16);
+});
+test('Terminerinnerungen einmalig, privat und mit Eltern der Klasse', async () => {
+  const { schoolTick } = await import('../api.js');
+  const now = new Date(date(0) + 'T14:00:00').getTime();
+  for (const scope of ['personal', 'class']) {
+    db.all('events').push({
+      id: scope,
+      scope,
+      userId: pupil,
+      title: 'Test',
+      classId: 'a',
+      date: date(0),
+      startTime: '14:15',
+      reminders: [15],
+      createdAt: new Date(now - 300000).toISOString(),
+    });
+  }
+  schoolTick(now);
+  schoolTick(now);
+  const ids = (k) =>
+    db
+      .all('notifications')
+      .filter((n) => n.refId === k)
+      .map((n) => n.userId);
+  assert.deepEqual(ids('personal'), [pupil]);
+  assert.ok(ids('class').includes(parent) && !ids('class').includes('beltern'));
+});
+test('Verspätungsimport prüft erneut und überschreibt keinen Eintrag', async () => {
+  const url = '/classes/a/late-import',
+    rows = [{ date: date(-3), name: pupil, minutes: 22 }];
+  const u = db.all('users').find((x) => x.id === pupil);
+  u.createdAt = date(-10) + 'T10:00:00Z';
+  await day(-3);
+  assert.equal((await send('bklassenlehrer', url, { rows })).status, 403);
+  assert.equal((await ok(teacher, url, { rows: [...rows, ...rows] })).confirm, null);
+  const { confirm, preview } = await ok(teacher, url, { rows });
+  assert.ok(confirm, JSON.stringify(preview));
+  await ok(teacher, url, { rows, confirm });
+  assert.equal((await send(teacher, url, { rows, confirm })).status, 409);
+});

@@ -7,25 +7,39 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 // Geometrie im echten Browser mit dem kompilierten Stylesheet und isoliertem Layout.
-const chrome = ['google-chrome','chromium','chromium-browser'].find(c => spawnSync(c,['--version']).status === 0);
-test('Web-Tabbar am unteren Rand bei Scrollen und wechselnder Fensterhöhe', {skip: !chrome, timeout: 45000}, t => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(),'dbz-layout-'));
-  try {
-    const css = path.join(dir,'layout.css');
-    execFileSync(process.execPath,['node_modules/tailwindcss/lib/cli.js','-i','src/index.css','-o',css],{cwd:'client',timeout:20000});
-    const layout = fs.readFileSync('client/src/components/AppLayout.jsx','utf8');
-    assert.ok(layout.includes("dbz-web-layout"));
-    const nav = layout.match(/className="(dbz-tabbar [^"]+)"/)[1];
-    const main = layout.match(/<main ref=\{scrollRef\} className="([^"]+)"/)[1];
-    fs.writeFileSync(path.join(dir,'frame.html'),`<link rel="stylesheet" href="layout.css">
+const chrome = ['google-chrome', 'chromium', 'chromium-browser'].find(
+  (c) => spawnSync(c, ['--version']).status === 0,
+);
+test(
+  'Web-Tabbar am unteren Rand bei Scrollen und wechselnder Fensterhöhe',
+  { skip: !chrome, timeout: 45000 },
+  async (t) => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dbz-layout-'));
+    try {
+      const css = path.join(dir, 'layout.css');
+      execFileSync(
+        process.execPath,
+        ['node_modules/tailwindcss/lib/cli.js', '-i', 'src/index.css', '-o', css],
+        { cwd: 'client', timeout: 20000 },
+      );
+      const layout = fs.readFileSync('client/src/components/AppLayout.jsx', 'utf8');
+      assert.ok(layout.includes('dbz-web-layout'));
+      const nav = layout.match(/className="(dbz-tabbar [^"]+)"/)[1];
+      const main = layout.match(/<main ref=\{scrollRef\} className="([^"]+)"/)[1];
+      fs.writeFileSync(
+        path.join(dir, 'frame.html'),
+        `<link rel="stylesheet" href="layout.css">
       <div class="app-h flex bg-bg overflow-hidden dbz-web-layout">
         <div class="relative flex-1 min-w-0 flex flex-col app-h">
           <main class="${main}"><div style="height:3000px"></div><footer>Ende</footer></main>
         </div>
         <nav class="${nav}" style="padding-bottom:34px"><div style="height:56px"></div></nav>
-      </div>`);
-    const file = path.join(dir,'index.html');
-    fs.writeFileSync(file,`<!doctype html><iframe src="frame.html"></iframe><output></output>
+      </div>`,
+      );
+      const file = path.join(dir, 'index.html');
+      fs.writeFileSync(
+        file,
+        `<!doctype html><iframe src="frame.html"></iframe><output></output>
       <script>window.onload=()=>{
         const frame=document.querySelector('iframe'), doc=frame.contentDocument;
         const main=doc.querySelector('main'),nav=doc.querySelector('nav');
@@ -44,9 +58,43 @@ test('Web-Tabbar am unteren Rand bei Scrollen und wechselnder Fensterhöhe', {sk
         doc.documentElement.setAttribute('data-dbz-typing','');
         if(frame.contentWindow.getComputedStyle(nav).visibility!=='hidden')throw Error('typing');
         document.querySelector('output').textContent=checks;
-      }</script>`);
-    const result=execFileSync(chrome,['--headless','--disable-gpu','--allow-file-access-from-files','--user-data-dir='+path.join(dir,'profile'),'--dump-dom',pathToFileURL(file).href],{encoding:'utf8',timeout:20000,stdio:['ignore','pipe','pipe']});
-    assert.match(result,/<output>18<\/output>/);
-    t.diagnostic('18 Positionen, simulierte 34px Safe Area, Listenende und Eingabemodus');
-  } finally { fs.rmSync(dir,{recursive:true,force:true}); }
-});
+      }</script>`,
+      );
+      const playwright = await import('playwright-core').catch(() => null);
+      if (playwright) {
+        const browser = await playwright.chromium.launch({
+          executablePath: execFileSync('which', [chrome], { encoding: 'utf8' }).trim(),
+        });
+        try {
+          const page = await browser.newPage();
+          await page.route('http://localhost/**', (route) => {
+            const name = new URL(route.request().url()).pathname.slice(1);
+            if (!['frame.html', 'index.html', 'layout.css'].includes(name)) return route.abort();
+            return route.fulfill({ path: path.join(dir, name) });
+          });
+          await page.goto('http://localhost/index.html');
+          assert.equal(await page.locator('output').textContent(), '18');
+        } finally {
+          await browser.close();
+        }
+      } else {
+        const result = execFileSync(
+          chrome,
+          [
+            '--headless',
+            '--disable-gpu',
+            '--allow-file-access-from-files',
+            '--user-data-dir=' + path.join(dir, 'profile'),
+            '--dump-dom',
+            pathToFileURL(file).href,
+          ],
+          { encoding: 'utf8', timeout: 20000, stdio: ['ignore', 'pipe', 'pipe'] },
+        );
+        assert.match(result, /<output>18<\/output>/);
+      }
+      t.diagnostic('18 Positionen, simulierte 34px Safe Area, Listenende und Eingabemodus');
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  },
+);

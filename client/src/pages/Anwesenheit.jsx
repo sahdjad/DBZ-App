@@ -84,7 +84,8 @@ function SelfView() {
             <Row label="Verspätet" value={stats.late} />
             <Row label="Entschuldigt" value={stats.excused} />
             <Row label="Unentschuldigt" value={stats.unexcused} />
-            <Row label="Verspätung gesamt" value={`${stats.totalMinutesLate || 0} Min`} />
+            <Row label="Davon unentschuldigt verspätet" value={stats.lateUnexcused || 0} />
+            <Row label="Verspätung gesamt"  value={`${stats.totalMinutesLate || 0} Min`} />
           </div>
         </div>
       </Card>
