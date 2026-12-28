@@ -38,3 +38,7 @@ jobs:
         run: npm audit --audit-level=high
       - name: Bekannte Sicherheitslücken (Client und Werkzeuge, ab Stufe „hoch“)
         run: npm --prefix client audit --audit-level=high
+      - name: Rollen im Browser mit isolierten Demo-Daten prüfen
+        run: |
+          npm install --no-save --ignore-scripts --no-audit playwright-core@1.56.1
+          PLAYWRIGHT_CHROMIUM=$(which google-chrome) node e2e/qa.mjs
