@@ -167,10 +167,11 @@ export default function QuranReader() {
 const VIEW_KEY = 'dbz-surah-view';
 function SurahList({ surahs, marks, onSelect, onOpenPages, onMarksChanged }) {
   const [q, setQ] = useState('');
+  const [bookmarked,onlyBookmarks]=useState(false);
   const [view, setViewState] = useState(() => { try { return localStorage.getItem(VIEW_KEY) || 'grid'; } catch { return 'grid'; } });
   const setView = (v) => { setViewState(v); try { localStorage.setItem(VIEW_KEY, v); } catch { /* egal */ } };
   if (!surahs) return <SkeletonRows rows={6} />;
-  const filtered = surahs.filter((s) => `${s.n} ${s.name} ${s.ar || ''}`.toLowerCase().includes(q.toLowerCase()));
+  const filtered = surahs.filter(s=>!bookmarked||marks?.bookmarks?.some(b=>b.surah===s.n)).filter((s) => `${s.n} ${s.name} ${s.ar || ''}`.toLowerCase().includes(q.toLowerCase()));
 
   const delBookmark = async (id) => { await api.del(`/quran/bookmarks/${id}`); onMarksChanged(); };
 
@@ -217,6 +218,7 @@ function SurahList({ surahs, marks, onSelect, onOpenPages, onMarksChanged }) {
       )}
 
       <div className="flex items-center gap-2">
+        {marks?.bookmarks?.length>0&&<button aria-label="Nur markierte Suren" aria-pressed={bookmarked} onClick={()=>onlyBookmarks(!bookmarked)} className="grid place-items-center min-h-11 w-11 rounded-full bg-subtle text-mint-light"><Bookmark size={20} fill={bookmarked?'currentColor':'none'}/></button>}
         <div className="relative flex-1 min-w-0">
           <Search size={17} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-sage-muted" />
           <input className="input pl-10 rounded-xl" type="search" aria-label="Sure suchen" placeholder="Sure suchen …" value={q} onChange={(e) => setQ(e.target.value)} />

@@ -137,6 +137,11 @@ test('Live, Hausaufgabe und private Wiederholung mit Klassengrenze', async () =>
     assert.equal((await send(pupil, '/quiz', data)).status, 403);
     const game = await ok(teacher, '/quiz', data),
       url = '/quiz/' + game.id;
+    if(mode==='homework'){
+      const calendar=who=>ok(who,'/calendar?from='+date(0)+'&to='+date(3));
+      assert.ok((await calendar(parent)).events.some(e=>e.title.includes('Test')));
+      assert.ok(!(await calendar('beltern')).events.some(e=>e.title.includes('Test')));
+    }
     for (const id of ['bschueler', parent, 'bklassenlehrer']) assert.equal((await send(id, url)).status, 403);
     await ok(pupil, url, { action: 'join' });
     if (mode === 'live') await ok(teacher, url, { action: 'next', index: -1 });
@@ -242,4 +247,91 @@ test('Verspätungsimport prüft erneut und überschreibt keinen Eintrag', async 
   assert.ok(confirm, JSON.stringify(preview));
   await ok(teacher, url, { rows, confirm });
   assert.equal((await send(teacher, url, { rows, confirm })).status, 409);
+});
+test('Lernziele, Quizaufgaben, Frühwarnung und Jahreswechsel mit geänderter Klassenliste', async () => {
+  const path = '/learning/a';
+  for (const who of [parent, pupil, 'bklassenlehrer']) assert.equal((await send(who, path)).status, 403);
+  const target = {
+    studentId: pupil,
+    target: 'Arabisch lesen',
+    step: 'Am Samstag einen Absatz vorlesen',
+    due: date(7),
+  };
+  assert.equal((await send('avertretung', path, target)).status, 403);
+  const { goal } = await ok(teacher, path, target);
+  const update = { studentId: pupil, id: goal.id, revision: 0, done: true };
+  await ok(teacher, path, update);
+  assert.equal((await send(teacher, path, update)).status, 409);
+  for (const who of [parent, pupil]) {
+    const { items } = await ok(who, '/learning-work');
+    assert.ok(items.some((x) => x.target === target.target && x.done));
+    assert.ok(items.some((x) => x.quiz && x.done));
+  }
+  assert.ok(!(await ok('beltern', '/learning-work')).items.some((x) => x.childId === pupil));
+  for (const n of [-5, -6]) await mark(await day(n), 'unexcused');
+  const row = (await ok(teacher, path)).rows.find((r) => r.id === pupil);
+  assert.equal(row.current.missing, 2);
+  assert.ok(row.hints.length > 0);
+  const moves = [{ from: 'a', to: 'b' }],
+    url = '/admin/school-year/advance';
+  const { stamp } = await ok('asuper_admin', url, { moves });
+  db.all('classes').find((c) => c.id === 'b').capacity = 1;
+  assert.equal((await send('asuper_admin', url, { moves, stamp, dryRun: false })).status, 409);
+  assert.equal((await ok('asuper_admin', url, { moves })).warnings.length, 1);
+});
+test('Unterschriften nur mit geprüften Koordinaten und unabhängiger Freigabe', async () => {
+  const r = await report(),
+    url = '/reports/' + r.id;
+  r.grades[0].grade = 2;
+  const body = { revision: r.revision, sign: true, grades: r.grades, status: 'draft' };
+  assert.equal(
+    (
+      await send(
+        teacher,
+        url,
+        {
+          ...body,
+          ink: [
+            [
+              [1, 2],
+              [4000, 2],
+            ],
+          ],
+        },
+        'PATCH',
+      )
+    ).status,
+    400,
+  );
+  const ink = [
+    [
+      [1, 2],
+      [3, 4],
+    ],
+  ];
+  const { report: signed } = await ok(teacher, url, { ...body, ink }, 'PATCH');
+  const { report: out } = await ok(
+    'aleitung',
+    url,
+    { revision: signed.revision, status: 'released', ink },
+    'PATCH',
+  );
+  assert.deepEqual(out.teacherSign.ink, ink);
+  assert.deepEqual(out.leadSign.ink, ink);
+});
+test('Klassenwechsel erhält abgegrenzte Lernhistorie ohne alte Förderpläne und Quizrechte', async () => {
+  const moves = [{ from: 'a', to: 'b' }],
+    url = '/admin/school-year/advance';
+  const teacherB = 'bklassenlehrer';
+  const before = await ok('asuper_admin', url, { moves });
+  await ok('asuper_admin', url, { moves, dryRun: false, stamp: before.stamp });
+  const byStudent = async (who) => (await ok(who, '/learning/b')).rows.find((r) => r.id === pupil);
+  const old = (await byStudent('asuper_admin')).history.find((x) => x.id === 'a');
+  assert.equal(old.attendance.unexcused, 2);
+  assert.ok(old.reports.length >= 1);
+  assert.deepEqual((await byStudent(teacherB)).history, []);
+  assert.deepEqual((await byStudent(teacherB)).goals, []);
+  assert.deepEqual((await ok(pupil, '/learning-work')).items, []);
+  assert.deepEqual((await ok(parent, '/learning-work')).items, []);
+  assert.equal((await send('asuper_admin', url, { moves, dryRun: false, stamp: before.stamp })).status, 409);
 });

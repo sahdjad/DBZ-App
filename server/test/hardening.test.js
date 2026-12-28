@@ -1045,7 +1045,7 @@ test('Schuljahreswechsel: Vorschau, Kette 1->2->3 ohne Doppelversetzung, Austrit
   assert.deepEqual(pre.moves.map((m) => [m.fromName, m.action, m.count]), [['SJ Klasse 1', 'move', 1], ['SJ Klasse 2', 'move', 1], ['SJ Klasse 3', 'left', 1]]);
   assert.deepEqual(db.all('users').find((u) => u.id === a).classIds, [k1.id, kurs.id], 'Vorschau ändert nichts');
 
-  const done = (await admin('POST', '/admin/school-year/advance', { moves, dryRun: false })).data;
+  const done = (await admin('POST', '/admin/school-year/advance', { moves, stamp:pre.stamp,dryRun: false })).data;
   assert.equal(done.moved, 2);
   assert.equal(done.left, 1);
   const cls = (id) => db.all('users').find((u) => u.id === id).classIds;

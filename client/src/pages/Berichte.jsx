@@ -1,3 +1,4 @@
+import {Signature,Ink} from '../components/Signature.jsx';
 import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { FileText, Printer, GraduationCap, Table2, Sparkles, Wand2 } from 'lucide-react';
@@ -201,6 +202,7 @@ function ManagerView({ active, setActive, busy, setBusy }) {
   const [error, setError] = useState(null);
   const [refresh, setRefresh] = useState(0);
   const toast = useToast();
+  const [ink,setInk]=useState([]);
   const [template,setTemplate]=useState(null);
   const [periods, setPeriods] = useState(null);
   const [periodId, setPeriodId] = useState('');
@@ -251,7 +253,7 @@ function ManagerView({ active, setActive, busy, setBusy }) {
 
   const showReport = report => {
     setConflict(false);
-    setActive(report);
+    setInk([]);setActive(report);
     setComment(report.teacherComment || '');
     setGrades(report.grades || []);
     setOverride(report.averageOverride ?? null);
@@ -272,7 +274,7 @@ function ManagerView({ active, setActive, busy, setBusy }) {
     if (withdraw && !window.confirm('Freigabe zurücknehmen? Das Zeugnis ist dann für die Familie nicht mehr sichtbar.')) return;
     setBusy(true);
     try {
-      const body = { status, sign, revision: active.revision, ...(!withdraw && !(active.signaturesRequired && status==="released") && { teacherComment: comment, grades, averageOverride: override }) };
+      const body = { status, sign, ink:(sign||status==="released")&&ink.length?ink:undefined, revision: active.revision, ...(!withdraw && !(active.signaturesRequired && status==="released") && { teacherComment: comment, grades, averageOverride: override }) };
       const { report } = await api.patch(`/reports/${active.id}`, body);
       showReport(report);
       toast.push(withdraw ? 'Freigabe zurückgenommen' : status === 'released' ? 'Zeugnis freigegeben' : 'Entwurf gespeichert', 'success');
@@ -328,7 +330,10 @@ function ManagerView({ active, setActive, busy, setBusy }) {
                   <span className="text-sm text-sage">Kommentar der Lehrkraft</span>
                   <textarea className="input mt-1" rows={4} value={comment} onChange={(e) => setComment(e.target.value)} />
                 </label>
-                </fieldset><div className="flex gap-2 flex-wrap">
+                </fieldset>
+                {active.teacherSign&&<Ink value={active.teacherSign.ink}/>}
+                {active.signaturesRequired&&(active.teacherSign?['leitung','super_admin']:['klassenlehrer','super_admin']).includes(user.role)&&<Signature value={ink} onChange={setInk}/>}
+                <div className="flex gap-2 flex-wrap">
                   <Button variant="outline" onClick={() => save('draft')} disabled={busy}>{active.teacherSign?'Entwurf wieder öffnen':'Entwurf speichern'}</Button>
                   {active.signaturesRequired&&!active.teacherSign&&['klassenlehrer','super_admin'].includes(user.role)&&<Button disabled={busy} onClick={()=>save('draft',true)}>Als Lehrkraft zeichnen</Button>}
                   {canRelease && (!active.signaturesRequired||(active.teacherSign&&['leitung','super_admin'].includes(user.role))) && <Button onClick={() => save('released')} disabled={busy}>Freigeben</Button>}

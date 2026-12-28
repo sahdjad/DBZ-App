@@ -1,4 +1,5 @@
 import { useSchoolData } from '../lib/useSchoolData.js';
+import {MyWork} from '../components/Learning.jsx';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import FamilyChildren, { familyTasks } from '../components/FamilyChildren.jsx';
@@ -22,6 +23,7 @@ export default function Aufgaben() {
   const isManager = MANAGER.includes(user.role);
   return (
     <AppLayout title="Aufgaben" wide>
+      <MyWork key={user.id} role={user.role}/>
       {isManager ? <ManagerView /> : user.role === 'eltern' ? <FamilyView /> : (
         <div className="space-y-4">
           {user.role === 'klassensprecher' && <ProposalForm user={user} />}

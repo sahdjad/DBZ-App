@@ -153,9 +153,10 @@ export default function Nachrichten() {
   }, [selection.active, selection.clear]);
 
   const [query, setQuery] = useState('');
-  const [unreadOnly, setUnreadOnly] = useState(false);
+  const [filterMode,setFilterMode]=useState(0);
+  const unreadOnly=filterMode===1;
   const visibleThreads = (threads || []).filter(t =>
-    (!unreadOnly || t.unread > 0) &&
+    (!unreadOnly || t.unread > 0) && (filterMode!==2||t.archived) &&
     [t.otherName, t.inboxLabel, t.lastBody, ...(t.classNames || [])].join(' ').toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()));
   const newChat = (
     <button type="button" onClick={compose} aria-label="Neue Nachricht" title="Neue Nachricht"
@@ -179,11 +180,11 @@ export default function Nachrichten() {
             </label>
             <div className="hidden md:block">{newChat}</div>
           </div>
-          {threads?.length > 0 && <div className="flex items-center gap-1 my-1">
-            {['Alle', 'Ungelesen'].map((label, index) => (
-              <button key={label} type="button" aria-pressed={unreadOnly === Boolean(index)} onClick={() => setUnreadOnly(Boolean(index))}
+          {threads?.length > 0 && <div className="flex flex-wrap items-center gap-1 my-1">
+            {['Alle', 'Ungelesen', 'Archiv'].map((label, index) => (
+              <button key={label} type="button" aria-pressed={filterMode===index} onClick={() => setFilterMode(index)}
                 className="min-h-11 group text-footnote font-medium text-sage">
-                <span className="inline-block px-3 py-1.5 rounded-full bg-subtle group-aria-pressed:bg-[#d5efe1] group-aria-pressed:text-[#105a43] dark:group-aria-pressed:bg-[#194738] dark:group-aria-pressed:text-[#bff3d8]">{label}</span>
+                <span className="inline-block px-2.5 py-1.5 rounded-full bg-subtle group-aria-pressed:bg-[#d5efe1] group-aria-pressed:text-[#105a43] dark:group-aria-pressed:bg-[#194738] dark:group-aria-pressed:text-[#bff3d8]">{label}</span>
               </button>
             ))}
             <button type="button" className="ml-auto w-11 h-11 grid place-items-center rounded-full text-mint-light disabled:opacity-40"

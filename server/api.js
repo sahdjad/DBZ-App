@@ -1,3 +1,4 @@
+import {learning} from './learning.js';
 import {mountQuiz} from './quiz.js';
 import {schoolOffice,reminderTimes} from './schoolOffice.js';
 import { assignmentStatus, learningWeek, workFor, laterDue } from './learningWeek.js';
@@ -1695,7 +1696,7 @@ function memberOn(student, klass, date, firstSeen) {
 }
 router.post('/classes/:id/late-import',requireAuth,requireRole(ROLES.KLASSENLEHRER,ROLES.SUPER_ADMIN),(req,res)=>{
   const c=findClass(req.params.id);
-  if(!c||!activeClass(c.id)||!canManageClass(req.user,c.id))return res.sendStatus(403);
+  if(!c||!activeClass(c.id)||!canManageClass(req.user,c.id)||!visibleClasses(req.user).some(x=>x.id===c.id))return res.sendStatus(403);
   const rows=req.body?.rows;
   if(!Array.isArray(rows)||!rows.length||rows.length>300)return res.status(400).json({error:'Bitte 1 bis 300 Zeilen eingeben.'});
   const seen=new Set(),pending=[];
@@ -1703,7 +1704,7 @@ router.post('/classes/:id/late-import',requireAuth,requireRole(ROLES.KLASSENLEHR
   const preview=rows.map((r,i)=>{
     const bad=error=>({line:i+1,error});
     if(!r||typeof r.date!=='string'||!validDay(r.date)||r.date>=todayKey()||!Number.isInteger(r.minutes)||r.minutes<1||r.minutes>600)return bad('Datum oder Minuten ungültig');
-    const matches=pupils.filter(u=>u.name===r.name);
+    const matches=pupils.filter(u=>u.name===r.name||u.id===r.name);
     if(matches.length!==1)return bad('Name fehlt oder ist nicht eindeutig');
     const u=matches[0];
     if(cannotAssess(req.user,u.id)||!memberOn(u,c,r.date))return bad('Zugehörigkeit am Unterrichtstag nicht bestätigt');
@@ -2652,6 +2653,18 @@ function viewerClassIds(user) {
   if (user.role === ROLES.ELTERN) return familyClassIds(user);
   return null; // Leitung/Admin: alle
 }
+function addQuizDeadlines(user,add){
+  for(const g of db.all('quiz_games')){
+    if(g.mode!=='homework'||g.closed||!activeClass(g.classId))continue;
+    const eligible=s=>activeStudentIn(s,g.classId)&&(!g.roster||g.roster.includes(s.id));
+    if(eligible(user)||canManageClass(user,g.classId)&&visibleClasses(user).some(c=>c.id===g.classId))add(g,g.deadline);
+    else if(user.role==='eltern')for(const id of user.childIds||[]){
+      const child=findUserById(id);
+      if(eligible(child))add({...g,id:g.id+'-'+id},g.deadline,child.name);
+    }
+  }
+}
+
 function canSeeSharedEvent(user, ev) {
   if (ev.scope === 'school') return true;
   if (ev.scope !== 'class') return ev.userId === user.id;
@@ -2744,6 +2757,7 @@ router.get('/calendar', requireAuth, (req, res) => {
     db.all('assignments').filter((a) => canManageClass(req.user, a.classId)).forEach((a) => add(a, a.dueAt));
   }
 
+  addQuizDeadlines(req.user,add);
   // Persönliche Termine (nur eigene) sowie Klassen-/Schultermine inkl. Wiederholung
   for (const ev of db.all('events').filter((e) => canSeeSharedEvent(req.user, e))) {
     const shared = ev.scope === 'class' || ev.scope === 'school';
@@ -2982,6 +2996,7 @@ function buildCalendarIcs(user) {
   else if (user.role === ROLES.ELTERN) (user.childIds || []).forEach((cid) => { const ch = findUserById(cid); db.all('assignments').filter((a) => assignedTo(a, ch)).forEach((a) => addDue(a, effectiveDue(a, cid), ch?.name)); });
   else if (isClassManager(user)) db.all('assignments').filter((a) => canManageClass(user, a.classId)).forEach((a) => addDue(a, a.dueAt));
 
+  addQuizDeadlines(user,addDue);
   lines.push('END:VCALENDAR');
   return lines.join('\r\n');
 }
@@ -5582,6 +5597,9 @@ function reportData(studentId, givenWin, classId) {
     else if (a.status === 'missed') hw.missed++;
     else hw.open++;
   });
+  const quizzes=db.all('quiz_games').filter(g=>g.mode==='homework'&&g.classId===classId&&g.roster?.includes(studentId)&&inWindow(new Date(g.deadline).toISOString(),win));
+  hw.quizOpen=quizzes.filter(g=>!g.closed&&Date.now()<g.deadline&&!g.players.some(p=>p.id===studentId&&p.answers.length===g.items.length)).length;
+  hw.quizMissed=quizzes.filter(g=>!g.closed&&Date.now()>=g.deadline&&!g.players.some(p=>p.id===studentId&&p.answers.length===g.items.length)).length;
   const beh = db.all('behavior_records').filter((r) => r.studentId === studentId && r.classId === classId && (!win || inWindow(r.createdAt, win)));
   const attempts = db.all('exam_attempts').filter((a) => a.studentId === studentId && a.classId === classId && a.status === 'released' && typeof a.percent === 'number' && (!win || inWindow(a.releasedAt, win)));
   const exams = attempts.length
@@ -5790,15 +5808,19 @@ router.patch('/reports/:id', requireAuth, requireRole(CLASS_MANAGERS), (req, res
     return res.status(400).json({ error: 'Bitte je Fach eine gültige Note von 1 bis 6 oder ein leeres Feld angeben.' });
 
   if(r.signaturesRequired){
+    const ink=req.body.ink;
+    if(ink!=null&&(!Array.isArray(ink)||ink.length>64||!ink.length||ink.some(line=>!Array.isArray(line)||line.length<2||line.length>500||
+      line.some(pt=>!Array.isArray(pt)||pt.length!==2||pt.some((n,i)=>!Number.isInteger(n)||n<0||n>(i?120:400))))||ink.flat().length>2200))
+      return res.status(400).json({error:'Bitte Unterschrift erneut zeichnen.'});
     if(revision===undefined)return staleCorrection(res);
     const signed=!!r.teacherSign;
     if(req.body.sign){
       if(released||signed||!['klassenlehrer','super_admin'].includes(req.user.role)||status!=='draft'||!grades?.some(g=>g.grade!=null&&g.grade!==''))return res.status(400).json({error:'Zum Zeichnen mindestens eine Note im Entwurf eintragen.'});
-      r.teacherSign={id:req.user.id,name:req.user.name,at:new Date().toISOString()};
+      r.teacherSign={ink,id:req.user.id,name:req.user.name,at:new Date().toISOString()};
     }else if(status==='released'){
       if(!signed||!isAdmin(req.user)||personAccounts(req.user).some(a=>a.id===r.teacherSign.id)||[grades,teacherComment,averageOverride].some(v=>v!==undefined))
         return res.status(403).json({error:'Erst durch die Lehrkraft zeichnen lassen. Eine andere Person der Leitung gibt anschließend frei.'});
-      r.leadSign={id:req.user.id,name:req.user.name,at:new Date().toISOString()};
+      r.leadSign={ink,id:req.user.id,name:req.user.name,at:new Date().toISOString()};
     }else{
       r.teacherSign=null;
       r.leadSign=null;
@@ -8900,9 +8922,26 @@ router.post('/admin/school-year/advance', requireAuth, requireRole(ROLES.SUPER_A
     from: p.from.id, fromName: p.from.name, action: p.action, to: p.to?.id || null, toName: p.to?.name || null,
     count: p.members.length, names: p.members.map((u) => u.name).sort((a, b) => a.localeCompare(b, 'de')),
   }));
-  if (req.body?.dryRun !== false) return res.json({ dryRun: true, moves: view });
+  const snapshot=()=>JSON.stringify({
+    moves,classes:db.all('classes').filter(c=>moves.some(m=>[m.from,m.to].includes(c.id))).map(c=>[c.id,c.name,c.capacity,c.active,c.kind]),
+    members:db.all('users').filter(u=>STUDENT_ROLES.includes(u.role)&&u.status!=='disabled'&&moves.some(m=>[m.from,m.to].includes(homeClassId(u)))).map(u=>[u.id,u.name,homeClassId(u),adminOnlyTarget(req.user,u)])
+  });
+  if(plan.some(p=>p.action!=='stay'&&p.members.some(u=>adminOnlyTarget(req.user,u))))return res.status(403).json(independent);
+  const stamp=crypto.createHash('sha256').update(snapshot()).digest('hex');
+  const warnings=[];
+  for(const id of new Set(plan.filter(p=>p.to).map(p=>p.to.id))){
+    const c=findClass(id);
+    if(c.active===false)return res.status(400).json({error:'Zielklasse ist inaktiv.'});
+    const stays=plan.some(p=>p.from.id===id&&p.action!=='stay')?0:students.filter(u=>homeClassId(u)===id).length;
+    const size=stays+plan.filter(p=>p.to?.id===id).reduce((n,p)=>n+p.members.length,0);
+    if(c.capacity&&size>c.capacity)warnings.push(c.name+' · '+size+' Schüler bei '+c.capacity+' Plätzen');
+  }
+  if (req.body?.dryRun !== false) return res.json({ dryRun: true, moves: view,stamp,warnings });
+  const changed=()=>res.status(409).json({error:'Die Klassenbelegung hat sich geändert. Bitte Vorschau neu erstellen.'});
+  if(req.body.stamp!==stamp)return changed();
 
   if (!(await safeguard('schuljahreswechsel'))) return res.status(503).json({ error: BACKUP_FAILED });
+  if(crypto.createHash('sha256').update(snapshot()).digest('hex')!==stamp)return changed();
   let moved = 0; let left = 0;
   for (const p of plan) {
     if (p.action === 'stay') continue;
@@ -8998,7 +9037,10 @@ router.patch('/admin/users/:id', requireAuth, requireRole(ROLES.SUPER_ADMIN, ROL
 // mehreren Löschungen in Folge reicht ein Commit am Ende).
 function hardDeleteUser(u) {
   const removed=new Set([u.id,...roleAccountsOf(u).map(a=>a.id)]);
+  const plans=db.all('learning_goals');
+  for(let i=plans.length-1;i>=0;i--)if(removed.has(plans[i].studentId))plans.splice(i,1);
   for(const game of db.all('quiz_games')){
+    if(game.roster)game.roster=game.roster.filter(id=>!removed.has(id));
     game.players=game.players.filter(p=>!removed.has(p.id));
     if(removed.has(game.owner))game.owner=null;
   }
@@ -9664,6 +9706,7 @@ function sanitizeOverrides(input) {
   return out;
 }
 
+learning(router,{requireAuth,canManageClass,cannotAssess,activeStudentIn,visibleClasses,findUserById,attendanceStats,reportData,addDays,todayKey,validDay,enrollmentsOf});
 mountQuiz(router,{requireAuth,canManageClass,activeStudentIn,visibleClasses});
 export const schoolTick=schoolOffice(router,{requireAuth,canManageClass,activeAccount,activeStudentIn,visibleClasses,attendanceStats,reportData,todayKey,addDays,expandEvent,canSeeSharedEvent,personMain,finishDueLessons,yearWin});
 export default router;

@@ -1,3 +1,5 @@
+import {Learning} from '../components/Learning.jsx';
+import {useSearchParams} from 'react-router-dom';
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useAuth } from '../lib/AuthContext.jsx';
@@ -26,9 +28,10 @@ function Rates({ value: r }) {
 export default function Schulbetrieb() {
   const { user } = useAuth(),
     toast = useToast();
+  const [params]=useSearchParams();
   const [data, set] = useState(null),
     [err, error] = useState(''),
-    [mode, choose] = useState('today'),
+    [mode, choose] = useState(['lernen','weeks'].includes(params.get('ansicht'))?params.get('ansicht'):'today'),
     [filter, select] = useState('');
   const admin = ['leitung', 'super_admin'].includes(user.role);
   useEffect(() => {
@@ -79,7 +82,7 @@ export default function Schulbetrieb() {
             options={[
               ['today', 'Heute'],
               ['year', 'Schuljahr'],
-              ['weeks', 'Berichte'],
+              ['weeks', 'Berichte'],['lernen','Lernen'],
             ]}
           />
           {mode === 'today' && (
@@ -135,7 +138,8 @@ export default function Schulbetrieb() {
                 }
               />
             )}
-          {mode !== 'weeks' &&
+          {mode==='lernen'&&(filter||data.classes.length===1?<Learning key={filter||data.classes[0].id} id={filter||data.classes[0].id}/>:<p>Klasse für die Lernbegleitung auswählen.</p>)}
+          {mode !== 'weeks' && mode!=='lernen' &&
             classes.map((c) => (
               <details key={mode + c.id} className="border-b border-line py-3">
                 <summary className="cursor-pointer min-h-11">
@@ -221,6 +225,7 @@ export default function Schulbetrieb() {
                       <p className="border-t border-line py-2 text-subhead" key={r.id}>
                         <strong>{r.name}</strong> · {r.late} spät · {r.excused} entschuldigt · {r.unexcused}{' '}
                         unentschuldigt · {r.missed} Aufgaben verpasst
+                        {r.hints?.length>0&&<span className="block text-sage-muted">Letzte vier Wochen · {r.hints.join(' ')}</span>}
                       </p>
                     ))}
                   </details>
@@ -244,8 +249,10 @@ function LateImport({ group, refresh }) {
       const rows = text
         .trim()
         .split('\n')
+        .filter(line=>line.trim()&&!/^Datum[;\t]/i.test(line))
         .map((line) => {
-          const [date, name, m, extra] = line.split(/[;\t]/).map((s) => s.trim());
+          const [raw, name, m, extra] = line.split(/[;\t]/).map((s) => s.trim());
+          const date=/^\d{1,2}\.\d{1,2}\.\d{4}$/.test(raw)?raw.split('.').reverse().map(v=>v.padStart(2,'0')).join('-'):raw;
           return { date, name, minutes: extra === undefined ? Number(m) : null };
         });
       const d = await api.post('/classes/' + group.id + '/late-import', {
@@ -269,9 +276,16 @@ function LateImport({ group, refresh }) {
     <details className="py-4 border-b border-line">
       <summary>Verspätungen für {group.name} nachtragen</summary>
       <p className="py-3 text-sm">
-        Vergangene Unterrichtstage, bis zu 300 Zeilen aus einer Tabelle. Datum, vollständiger Name und Minuten
+        Vergangene Unterrichtstage, bis zu 300 Zeilen aus einer Tabelle. Datum, Name oder Schüler-ID und Minuten
         ab Beginn. Bestehende Einträge bleiben unverändert.
       </p>
+      <label className="block py-3 text-sm">CSV oder Textdatei einlesen
+        <input type="file" className="block w-full mt-2" accept=".csv,.tsv,.txt" disabled={busy} onChange={async e=>{
+          const file=e.target.files[0];if(!file)return;
+          e.target.value='';
+          if(file.size>150000){toast.push('Maximal 150 KB','error');return;}
+          try{change(await file.text());set(null);}catch{toast.push('Datei konnte nicht gelesen werden','error');}
+        }}/></label>
       <textarea
         disabled={busy}
         className="input"

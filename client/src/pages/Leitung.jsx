@@ -1,6 +1,6 @@
 import ServiceMetrics from '../components/ServiceMetrics.jsx';
 import { useEffect, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { Link,useNavigate } from 'react-router-dom';
 import { Users, GraduationCap, UserCheck, Scale } from 'lucide-react';
 import LoadError from '../components/LoadError.jsx';
 import AppLayout from '../components/AppLayout.jsx';
@@ -29,6 +29,12 @@ export default function Leitung() {
 
   return (
     <AppLayout title="Leitung" wide>
+      <nav className="school-actions mb-6" aria-label="Schulverwaltung">
+        <Link to="/schulbetrieb"><strong>Schulbetrieb</strong><small>Live und Berichte</small></Link>
+        <Link to="/admin?tab=pending"><strong>Aufnahmen</strong><small>{counts.pendingUsers} offen</small></Link>
+        <Link to="/schulbetrieb?ansicht=lernen"><strong>Lernziele</strong><small>Frühwarnung</small></Link>
+        <Link to="/berichte"><strong>Zeugnisse</strong><small>Freigaben</small></Link>
+      </nav>
       <div className="md:grid md:grid-cols-2 md:gap-x-8 items-start">
       {hasPending && (
         <Section title="Offene Vorgänge" className="mt-0">
@@ -43,7 +49,7 @@ export default function Leitung() {
         </Section>
       )}
 
-      <button className="w-full text-left text-mint-light py-4 font-semibold" onClick={()=>navigate('/schulbetrieb')}>Heute im DBZ · Auslastung und Wochenberichte →</button>
+
       <Section title="Schule" className={hasPending ? '' : 'mt-0'}>
         <ListGroup>
           <ListRow onClick={() => navigate('/admin?tab=classes')} icon={Users} title="Klassen" value={counts.classes} chevron />

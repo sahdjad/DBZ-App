@@ -1312,15 +1312,25 @@ try {
       await teacher.getByLabel('Fächer',{exact:true}).fill('Arabisch\nFiqh\nHausaufgaben');
       await save(teacher,'/report-template',()=>click(teacher,'Vorlage aktivieren'),'PATCH');
       const {report}=await open(teacher);
+      assert.equal(report.periodId,period.id);
       await teacher.locator('label').filter({hasText:'Arabisch'}).locator('select').selectOption('2');
+      await teacher.getByText('Handschriftlich unterschreiben').click();
+      const drawing=teacher.locator('details[open] .touch-none').first();
+      await drawing.scrollIntoViewIfNeeded();
+      const box=await drawing.boundingBox();
+      await teacher.mouse.move(box.x+10,box.y+30);await teacher.mouse.down();
+      for(const [x,y] of [[35,15],[50,35],[90,30]])await teacher.mouse.move(box.x+x,box.y+y,{steps:5});
+      await teacher.mouse.up();
+      await drawing.locator('polyline').first().waitFor({state:'attached'});
       await screenshot(teacher,'Fachnoten');
       await save(teacher,'/reports/'+report.id,()=>click(teacher,'Als Lehrkraft zeichnen'),'PATCH');
       await navigate(lead);
       await open(lead);
       await see(lead,/Gezeichnet von/);
+      await lead.locator('svg[aria-label="Handschriftliche Unterschrift"] polyline').first().waitFor({state:'attached'});
       await save(lead,'/reports/'+report.id,()=>click(lead,'Freigeben'),'PATCH');
       await go(parent,'berichte');
-      await see(parent,/Zeugnis mit Zeichnung/);
+      await see(parent,/Zeugnis mit Zeichnung/,15000);
       for(const p of [teacher,lead]){
         await go(p,'kalender');await p.locator('.dbz-calendar').waitFor();
         await p.waitForTimeout(600);
@@ -1338,6 +1348,31 @@ try {
       await tab(p,'Lesen');await click(p,/Muṣḥaf öffnen/);await p.locator('.mushaf-immersive').getByText(/[ء-ي]/).first().waitFor();
       await go(p,'kalender');await p.getByRole('tab',{name:'Woche',selected:true}).waitFor();
     }finally{await p.context().close();}
+  });
+  await run('Förderplan und Quiz vom Lehrerpult bis zur Familie',async()=>{
+    const teacher=await pageFor('lehrer',390),leader=await pageFor('leitung',1280),pupil=await pageFor('schueler',390),parent=await pageFor('eltern',390);
+    try{
+      await go(teacher,'dashboard');await see(teacher,'Förderpläne');await screenshot(teacher,'Lehrerpult');
+      await go(leader,'leitung');await see(leader,'Frühwarnung');await screenshot(leader,'Leitung');
+      await go(teacher,'schulbetrieb?ansicht=lernen');
+      await teacher.getByLabel('Klasse filtern').selectOption('class_3');
+      await teacher.locator('summary').filter({hasText:'Yusuf'}).first().click();
+      const f=teacher.locator('details[open] form').first();
+      await f.locator('[name=target]').fill('Lesefluss verbessern');
+      await f.locator('[name=step]').fill('Pro Woche zwei Absätze vorlesen');
+      await f.locator('[name=due]').fill(new Date(Date.now()+7*86400000).toISOString().slice(0,10));
+      await save(teacher,'/learning/class_3',()=>click(teacher,'Lernziel speichern'));
+      await see(teacher,'Lesefluss verbessern');
+      await teacher.waitForTimeout(3000);await screenshot(teacher,'Lernziele');
+      const quiz=await teacher.request.post(base+'/api/quiz',{data:{title:'Wortschatz · Woche 3',classId:'class_3',mode:'homework',seconds:30,deadline:new Date(Date.now()+3600000).toISOString(),items:[{text:'Was bedeutet كتاب?',options:['Buch','Stift'],correct:0}]}});
+      assert.ok(quiz.ok());
+      await go(pupil,'aufgaben');await see(pupil,'Lesefluss verbessern');await screenshot(pupil,'Aufgaben');
+      await pupil.getByRole('link',{name:/Quiz öffnen/}).first().click();await click(pupil,'Mitmachen');await click(pupil,/A · Buch/);
+      await see(pupil,'Auswertung');
+      await go(parent,'aufgaben');await see(parent,'Lesefluss verbessern');
+      await see(parent,/Yusuf.*Erledigt/);await screenshot(parent,'Eltern');
+      await go(pupil,'kalender');await tab(pupil,'Tag');await pupil.waitForTimeout(500);await screenshot(pupil,'Tageskalender');
+    }finally{await Promise.all([teacher,leader,pupil,parent].map(p=>p.context().close()));}
   });
   await run('Keine unerwarteten Browserfehler', () => assert.deepEqual(errors, []));
   console.log(`${results.filter(Boolean).length}/${results.length} Abläufe bestanden`);

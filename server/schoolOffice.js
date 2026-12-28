@@ -1,3 +1,4 @@
+import { learningHints } from './learning.js';
 import { db, newId } from './store.js';
 import { notifyBatch, audit } from './domain.js';
 import { STUDENT_ROLES, TEACHING_ROLES, isAdmin } from './rbac.js';
@@ -48,7 +49,7 @@ export function schoolOffice(
         id: u.id,
         name: u.name,
         ...report.attendance,
-        missed: report.homework.missed,
+        missed: report.homework.missed + (report.homework.quizMissed || 0),
         open: report.homework.open,
       };
     });
@@ -185,6 +186,12 @@ export function schoolOffice(
       )
         continue;
       const rows = summary(c, from, to);
+      const month = summary(c, addDays(to, -27), to);
+      for (const row of rows) {
+        const m = month.find((r) => r.id === row.id);
+        row.hints = learningHints({ ...m, missing: m.unexcused, homework: m.missed });
+      }
+      const flagged = rows.filter((r) => r.hints.length).length;
       const lessons = db
         .all('sessions')
         .filter((s) => s.classId === c.id && s.date >= from && s.date <= to && s.status === 'ended');
@@ -214,10 +221,12 @@ export function schoolOffice(
             userId: u.id,
             type: 'weekly_review',
             title: 'Wochenbericht · ' + c.name,
-            body: 'Dein Wochenbericht ist verfügbar.',
+            body: flagged
+              ? 'Wochenbericht mit Hinweisen zur Lernbegleitung verfügbar.'
+              : 'Dein Wochenbericht ist verfügbar.',
             level: 'info',
             refId: week.id,
-            deepLink: '/schulbetrieb',
+            deepLink: '/schulbetrieb?ansicht=weeks',
           })),
       );
     }

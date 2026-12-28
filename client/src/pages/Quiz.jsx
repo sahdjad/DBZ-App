@@ -1,3 +1,4 @@
+import {useSearchParams} from 'react-router-dom';
 import { useEffect, useState, useRef } from 'react';
 import { api } from '../lib/api.js';
 import AppLayout from '../components/AppLayout.jsx';
@@ -15,6 +16,9 @@ export default function Quiz() {
   const [busy, setBusy] = useState(false),
     token = useRef(0),
     toast = useToast();
+  const [params]=useSearchParams();
+  const linked=params.get('runde');
+  useEffect(()=>{if(linked&&/^[a-zA-Z0-9_-]+$/.test(linked))run(linked);},[linked]);
   function load() {
     Promise.all([api.get('/quiz'), api.get('/classes')])
       .then(([a, b]) => {

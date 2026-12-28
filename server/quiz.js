@@ -5,7 +5,8 @@ export function mountQuiz(router, { requireAuth, canManageClass, activeStudentIn
   const games = () => db.all('quiz_games');
   const scope = (u, g) => visibleClasses(u).some((c) => c.id === g.classId && c.active !== false);
   const host = (u, g) => canManageClass(u, g.classId) && scope(u, g);
-  const player = (u, g) => activeStudentIn(u, g.classId) && scope(u, g);
+  const player = (u, g) =>
+    (!g.roster || g.roster.includes(u.id)) && activeStudentIn(u, g.classId) && scope(u, g);
   const allowed = (u, g) => host(u, g) || player(u, g);
   const ended = (g) => g.closed || Date.now() >= g.deadline;
   const mine = (u, g) => g.players.find((p) => p.id === u.id);
@@ -111,6 +112,13 @@ export function mountQuiz(router, { requireAuth, canManageClass, activeStudentIn
     const g = {
       id: newId('quiz'),
       owner: req.user.id,
+      roster:
+        mode === 'homework'
+          ? db
+              .all('users')
+              .filter((s) => activeStudentIn(s, classId))
+              .map((s) => s.id)
+          : null,
       classId,
       title: clean(title),
       mode,

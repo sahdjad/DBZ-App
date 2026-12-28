@@ -762,7 +762,7 @@ function SchoolYearCard({ classes, onDone }) {
     }
     setBusy(true);
     try {
-      const r = await api.post('/admin/school-year/advance', { moves, dryRun });
+      const r = await api.post('/admin/school-year/advance', { moves, dryRun,stamp:preview?.stamp });
       if (dryRun) setPreview(r);
       else { toast.push(`${r.moved} versetzt, ${r.left} ausgetreten`, 'success'); setPreview(null); setTargets({}); setOpen(false); onDone?.(); }
     } catch (err) { toast.push(err.message, 'error'); } finally { setBusy(false); }
@@ -791,6 +791,7 @@ function SchoolYearCard({ classes, onDone }) {
           <Button variant="outline" onClick={() => run(true)} disabled={busy || !moves.length}>Vorschau</Button>
           {preview && (
             <div className="space-y-2">
+              {preview.warnings?.map(w=><p role="alert" key={w}>Kapazität prüfen · {w}</p>)}
               {preview.moves.map((m) => (
                 <details key={m.from} className="rounded-xl border border-line px-3 py-2 text-sm">
                   <summary className="cursor-pointer text-ivory"><span data-noi18n>{m.fromName}</span> → {m.action === 'left' ? 'Austritt' : <span data-noi18n>{m.toName}</span>} · {m.count} Schüler</summary>

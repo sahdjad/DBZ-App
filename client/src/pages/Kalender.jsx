@@ -54,7 +54,7 @@ export default function Kalender() {
   const initial=targetDate||stored.date;
   const start=/^\d{4}-\d{2}-\d{2}$/.test(initial)&&Number.isFinite(Date.parse(initial))?new Date(initial+'T00:00:00'):today;
   const touch=useRef(null);
-  const [query,search]=useState(''),[hidden,hide]=useState([]);
+  const [query,search]=useState(''),[hidden,hide]=useState(Array.isArray(stored.hidden)?stored.hidden:[]);
   const [view, setView] = useState(targetDate?'month':stored.view||'month'); // month | week | day | year
   const [cursor, setCursor] = useState(() => new Date(start.getFullYear(), start.getMonth(), start.getDate()));
   const [selected, setSelected] = useState(() => new Date(start.getFullYear(), start.getMonth(), start.getDate()));
@@ -76,11 +76,12 @@ export default function Kalender() {
   }, [view, cursor]);
 
   const { data, error, reload } = useSchoolData(calendarUrl(range), true);
-  useEffect(()=>{try{sessionStorage.setItem(cacheKey,JSON.stringify({view,date:key(view==='month'?selected:cursor)}));}catch{/* Privater Modus */}},[cacheKey,view,cursor,selected]);
+  useEffect(()=>{try{sessionStorage.setItem(cacheKey,JSON.stringify({view,hidden,date:key(view==='month'?selected:cursor)}));}catch{/* Privater Modus */}},[cacheKey,view,cursor,selected,hidden]);
   const events = useMemo(()=>data?.events?.filter(e=>!hidden.includes(e.scope||e.type)&&[e.title,e.note,e.className].join(' ').toLowerCase().includes(query.trim().toLowerCase())),[data,hidden,query]);
   const byDate = useMemo(() => {
     const m = {};
     (events || []).forEach((e) => { (m[e.date] ||= []).push(e); });
+    for(const entries of Object.values(m))entries.sort((a,b)=>Number(!!b.allDay)-Number(!!a.allDay)||(a.time||'').localeCompare(b.time||''));
     return m;
   }, [events]);
 
@@ -160,10 +161,10 @@ export default function Kalender() {
 
         {/* Raster sofort zeigen; Termine erscheinen, sobald sie da sind (kein Sprung) */}
         {error && <LoadError error={error} retry={reload} />}
-        <div key={view+title} onTouchStart={e=>{touch.current=e.touches.length===1?e.touches[0]:null;}} onTouchEnd={e=>{const a=touch.current,b=e.changedTouches[0];touch.current=null;if(a&&b&&view==='month'&&Math.abs(a.clientX-b.clientX)>75&&Math.abs(a.clientY-b.clientY)<38)move(a.clientX>b.clientX?1:-1);}} aria-busy={!events && !error} className={`dbz-content-change transition-opacity duration-200 ${events ? '' : 'opacity-60'}`}>
+        <div key={view+title} onTouchStart={e=>{touch.current=e.touches.length===1?e.touches[0]:null;}} onTouchEnd={e=>{const a=touch.current,b=e.changedTouches[0];touch.current=null;if(a&&b&&view!=='year'&&a.clientX>24&&Math.abs(a.clientX-b.clientX)>75&&Math.abs(a.clientY-b.clientY)<38)move(a.clientX>b.clientX?1:-1);}} aria-busy={!events && !error} className={`dbz-content-change transition-opacity duration-200 ${events ? '' : 'opacity-60'}`}>
             {view === 'month' && <MonthView cursor={cursor} today={today} selected={selected} setSelected={setSelected} byDate={byDate} onAdd={openNew} />}
             {view === 'week' && <WeekView cursor={cursor} today={today} byDate={byDate} onPick={(d) => { setCursor(d); setView('day'); }} onEvent={openEdit} />}
-            {view === 'day' && <DayView cursor={cursor} byDate={byDate} onEvent={openEdit} onAdd={openNew} />}
+            {view === 'day' && <DayView onPick={setCursor} onDecide={decide} cursor={cursor} byDate={byDate} onEvent={openEdit} onAdd={openNew} />}
             {view === 'year' && <YearView cursor={cursor} today={today} byDate={byDate} onPickMonth={(m) => { setCursor(new Date(cursor.getFullYear(), m, 1)); setSelected(new Date(cursor.getFullYear(), m, 1)); setView('month'); }} />}
         </div>
 
@@ -281,17 +282,16 @@ function WeekView({ cursor, today, byDate, onPick, onEvent }) {
   );
 }
 
-function DayView({ cursor, byDate, onEvent, onAdd }) {
-  const evs = byDate[key(cursor)] || [];
-  return (
-    <div>
-      <div className="flex items-center justify-between gap-2 mb-2">
-        <div className="text-body font-semibold text-ivory">{cursor.toLocaleDateString('de-DE', { weekday: 'long', day: 'numeric', month: 'long' })}</div>
-        <Button size="sm" variant="outline" onClick={() => onAdd(cursor)}><Plus size={16} /> Termin</Button>
-      </div>
-      <DayAgenda events={evs} onEvent={onEvent} />
-    </div>
-  );
+function DayView({ cursor, byDate, onEvent, onDecide,onPick }) {
+  const events=byDate[key(cursor)]||[];
+  const days=Array.from({length:7},(_,i)=>addDays(cursor,i-mondayIndex(cursor)));
+  return <section>
+    <div className="grid grid-cols-7 border-b border-line pb-3 mb-4">{days.map((d,i)=><button key={key(d)} className="text-center min-h-11" aria-pressed={sameDay(d,cursor)} onClick={()=>onPick(d)}>
+      <span className="text-caption text-sage-muted">{WEEKDAYS[i]}</span>
+      <span className={'grid place-items-center mx-auto w-8 h-8 rounded-full font-semibold '+(sameDay(d,cursor)?'bg-[#d33229] text-white':'')}>{d.getDate()}</span>
+    </button>)}</div>
+    <DayAgenda events={events} onEvent={onEvent} onDecide={onDecide}/>
+  </section>;
 }
 
 function YearView({ cursor, today, byDate, onPickMonth }) {
@@ -345,13 +345,13 @@ function DayAgenda({ events, onEvent, onDecide }) {
           <div key={i} className="py-3 flex items-center gap-3">
           <button onClick={() => onEvent(e)} disabled={!editable}
             className={`min-w-0 flex-1 text-left flex items-center gap-3 ${editable ? 'hover:bg-hover rounded-lg px-1' : ''} ${e.status === 'pending' ? 'opacity-70' : ''}`}>
-            <span className="grid place-items-center h-9 w-9 rounded-lg shrink-0" style={{ background: `${c}22`, color: c }}>
+            {e.time&&!e.allDay?<span className="text-sm font-semibold tabular-nums pr-3 border-r-[3px] shrink-0" style={{borderColor:c}}>{e.time.split(/[–-]/)[0]}<small className="block font-normal text-sage-muted">{e.time.split(/[–-]/)[1]}</small></span>:<span className="grid place-items-center h-9 w-9 rounded-lg shrink-0" style={{ background: `${c}22`, color: c }}>
               {e.type === 'lesson' ? <GraduationCap size={18} /> : e.type === 'deadline' ? <Clock size={18} /> : e.scope === 'class' ? <Users size={18} /> : e.scope === 'school' ? <School size={18} /> : <CalendarDays size={18} />}
-            </span>
+            </span>}
             <div className="min-w-0">
-              <div className="text-body text-ivory truncate">{e.title}</div>
+              <div className="text-body font-medium text-ivory break-words">{e.title}</div>
               <div className="text-footnote text-sage-muted">
-                {eventLabel(e)}{e.allDay ? ' · ganztägig' : e.time ? ` · ${e.time}` : ''}{e.recurring ? ' · wiederkehrend' : ''}
+                {eventLabel(e)}{e.allDay ? ' · ganztägig' : ''}{e.recurring ? ' · wiederkehrend' : ''}
                 {e.note ? ` · ${e.note}` : ''}
               </div>
             </div>

@@ -1396,3 +1396,31 @@ html.dbz-simple-ios *, html.dbz-simple-ios *::before, html.dbz-simple-ios *::aft
   @keyframes dbzContentChange { from { opacity:.65 } to { opacity:1 } }
   .dbz-content-change { animation:dbzContentChange .16s ease-out }
 }
+
+.school-actions {
+  display:grid; grid-template-columns:repeat(4,minmax(0,1fr));
+  border-block:1px solid rgb(var(--c-line));
+}
+.school-actions a { display:grid;align-content:center;gap:.15rem;min-height:4.6rem;padding:.75rem;overflow-wrap:anywhere; }
+.school-actions a:hover,.school-actions a:active { background:rgb(var(--c-hover)); }
+.school-actions strong { color:rgb(var(--c-mint-light));letter-spacing:-.02em; }
+.school-actions small { color:rgb(var(--c-sage-muted));font-size:.82rem; }
+.school-actions a+a {border-left:1px solid rgb(var(--c-line));}
+@media(max-width:640px) {
+  .school-actions {grid-template-columns:repeat(2,minmax(0,1fr));}
+  .school-actions a:nth-child(odd) {border-left:0;}
+  .school-actions a:nth-child(n+3) {border-top:1px solid rgb(var(--c-line));}
+}
+.dbz-page .input {border-radius:.85rem;min-width:0;}
+.dbz-page :is(.input,textarea,select):focus-visible,[role=dialog] .input:focus-visible {outline:2px solid rgb(var(--c-mint-light));outline-offset:2px;}
+.dbz-page table {font-variant-numeric:tabular-nums;}
+.dbz-page table :is(th,td) {vertical-align:middle;}
+.dbz-page table thead th {font-size:.85rem;letter-spacing:-.01em;}
+.dbz-page table tbody tr+tr {border-top:1px solid rgb(var(--c-line)/.6);}
+[role=dialog] .input {border-radius:.85rem;}
+@media (prefers-reduced-motion:no-preference) {
+ .dbz-page {animation-duration:.18s;}
+ .dbz-btn {transition:background-color .16s,opacity .16s,transform .15s ease-out;}
+ .dbz-btn:active {transform:scale(.975);}
+ [role=dialog][aria-modal=true] {animation:dbzContentChange .16s ease-out;}
+}

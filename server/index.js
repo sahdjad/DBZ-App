@@ -1,3 +1,4 @@
+import {fileURLToPath} from 'node:url';
 // Express-Einstiegspunkt der DBZ-App. In Produktion liefert der Server
 // zusätzlich das gebaute Frontend (client/dist) und die API auf einem Port aus.
 
@@ -43,6 +44,22 @@ const server = app.listen(PORT, () => {
   const tick=()=>{try{schoolTick();}catch(e){console.error('[Schulbetrieb]',e.message);}};
   tick();
   setInterval(tick,60000).unref();
+  // Optionaler separater Prozess. Ziel muss außerhalb der Anwendung liegen.
+  if(process.env.DBZ_ARCHIVE_AUTO==='1'){
+    import('node:child_process').then(({spawn})=>{
+      let running=false,lastDay;
+      const attempt=()=>{
+        const day=new Date().toLocaleDateString('sv-SE',{timeZone:'Europe/Berlin'});
+        if(running||lastDay===day)return;
+        const task=spawn(process.execPath,[fileURLToPath(new URL('../scripts/archive.mjs',import.meta.url)),'daily'],{stdio:'inherit'});
+        running=true;
+        task.once('error',()=>{running=false;console.error('Archivprozess konnte nicht starten.');});
+        task.once('close',code=>{running=false;if(code===0)lastDay=day;});
+      };
+      setTimeout(attempt,30000).unref();
+      setInterval(attempt,3600000).unref();
+    });
+  }
   scheduleKeepAwake();
 });
 

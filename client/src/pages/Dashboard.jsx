@@ -279,6 +279,13 @@ function TeacherHome({ d }) {
           ))}
         </ListGroup>
       </Section>
+      <Section title="Lehrerpult">
+        <ListGroup>
+          <ListRow to="/schulbetrieb?ansicht=lernen" icon={GraduationCap} title="Förderpläne" subtitle="Lernziele und Gesprächshinweise" chevron/>
+          <ListRow to="/quiz" icon={ClipboardList} title="Klassenquiz" subtitle="Live, Hausaufgabe oder Übung" chevron/>
+          <ListRow to="/schulbetrieb?ansicht=weeks" icon={CalendarClock} title="Wochenberichte" chevron/>
+        </ListGroup>
+      </Section>
       {!sub && <Suggestions />}
     </>
   );
