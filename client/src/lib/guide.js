@@ -17,7 +17,7 @@ const numbers = {
 const homescreen = {
   icon: 'phone',
   title: 'Als App auf dem Handy',
-  text: 'iPhone: in Safari auf „Teilen" → „Zum Home-Bildschirm". Android: im Browser-Menü „App installieren". Nur so kommen Push-Nachrichten zuverlässig an.',
+  text: 'iPhone: in Safari auf „Teilen" → „Zum Home-Bildschirm". Android: im Browser-Menü „App installieren". Für Mitteilungen erlaube Benachrichtigungen in den Einstellungen. In der installierten iOS-App entfällt der Safari-Schritt.',
 };
 
 const studentCore = [

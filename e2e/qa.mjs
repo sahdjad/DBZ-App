@@ -100,6 +100,51 @@ try {
   }
   assert.ok(base, 'Demo konnte nicht starten');
   browser = await chromium.launch({ executablePath: process.env.PLAYWRIGHT_CHROMIUM || '/usr/bin/chromium' });
+  await run('Profilfilter und Bilanz', async()=>{
+    const p=await pageFor('eltern',390), l=await pageFor('leitung',820);
+    try{
+      await go(p,'profil/user_yusuf');
+      await see(p,'Unterrichtsverlauf');
+      await tab(p,'Verspätet');
+      await p.getByText('Unterrichtsverlauf').scrollIntoViewIfNeeded();
+      await screenshot(p,'Verlauf');
+      await tab(p,'Fehlzeiten');
+      await go(l,'schulbetrieb?ansicht=year');
+      await l.locator('summary.school-row').filter({hasText:'Klasse 3'}).first().click();
+      await see(l,'Bilanz im Schuljahr');
+      await screenshot(l,'Jahresbilanz');
+    }finally{await p.context().close();await l.context().close();}
+  });
+  await run('Schulplan mit Klassenbuch und Familienbuchung', async()=>{
+    const t=await pageFor('lehrer',390), s=await pageFor('schueler',390), p=await pageFor('eltern',390);
+    try{
+      await go(t,'schulplan');
+      await t.getByText('Stunde planen',{exact:true}).click();
+      await t.locator('input[name=subject]').fill('Fiqh');
+      await t.locator('textarea[name=topic]').fill('Gebetszeiten');
+      await t.locator('textarea[name=progress]').fill('Interne Lernnotiz');
+      await save(t,'/plan/class_3',()=>click(t,'Speichern'));
+      await tab(t,'Klassenbuch');
+      await see(t,/Intern · Interne Lernnotiz/);
+      await go(s,'schulplan');
+      await see(s,'Gebetszeiten');
+      assert.ok(!(await s.locator('main').innerText()).includes('Interne Lernnotiz'));
+      await screenshot(s,'Stundenplan');
+      await tab(t,'Sprechzeiten');
+      await t.getByText('Gespräch anbieten',{exact:true}).click();
+      await t.locator('input[name=date]').fill(new Date(Date.now()+3*86400000).toLocaleDateString('sv-SE'));
+      await t.locator('input[name=start]').fill('16:00');
+      await t.locator('input[name=end]').fill('16:15');
+      const slot=await save(t,'/plan/class_3',()=>click(t,'Speichern'));
+      await go(p,'schulplan');
+      await tab(p,'Sprechzeiten');
+      await save(p,'/plan/class_3/'+slot.id,()=>click(p,'Termin buchen'),'PATCH');
+      await see(p,/Gebucht für Yusuf/);
+      await t.reload();
+      await tab(t,'Sprechzeiten');
+      await see(t,/Gespräch für Yusuf/);
+    }finally{for(const page of [t,s,p])await page.context().close();}
+  });
   await run('Schulbetrieb, Kalender und Quiz im Unterricht', async()=>{
     const p=await pageFor('lehrer',390),s=await pageFor('schueler',390);
     try {

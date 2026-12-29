@@ -39,6 +39,7 @@ export default function StudentProfil() {
   const [error, setError] = useState(null);
   // Leitung/Admin: Steckbrief & Rollen (Verwaltung) zusätzlich zum Lernstand.
   const isAdmin = ['super_admin', 'leitung'].includes(user.role);
+  const [history, setHistory] = useState('all');
   const [tab, setTab] = useState('steckbrief');
 
   useEffect(() => {
@@ -59,6 +60,8 @@ export default function StudentProfil() {
   if (!data || data.student.id !== id) return <AppLayout title="Profil"><Spinner /></AppLayout>;
 
   const a = data.attendance;
+  const entries = (a.records || []).filter(r=>history==='all' || (history==='late'
+    ? r.status==='late' : ['excused','unexcused','left_early'].includes(r.status)));
   const passed = data.assignments.filter(item => item.status === 'passed').length;
   const corrections = data.assignments.filter(item => item.status === 'revision_required').length;
   return (
@@ -122,12 +125,13 @@ export default function StudentProfil() {
         </Card>
       </div>
 
-      {/* Verspätungen & Fehlzeiten im Einzelnachweis (wann genau, wie viele Minuten) */}
-      {(a.records || []).some((r) => r.status !== 'present') && (
+      {!!a.records?.length && (
         <Card className="p-4 sm:p-5 mt-4">
-          <CardHeader title="Verspätungen & Fehlzeiten" subtitle="Wann genau und wie viele Minuten" icon={CalendarCheck} />
+          <CardHeader title="Unterrichtsverlauf" subtitle={a.records.length+' dokumentierte Termine'} icon={CalendarCheck} />
+          <Segmented options={[['all','Alle'],['late','Verspätet'],['missing','Fehlzeiten']]} value={history} onChange={setHistory}/>
+          {!entries.length && <p className="py-4 text-sage-muted">Keine Einträge für diese Auswahl.</p>}
           <ul className="divide-y divide-line">
-            {a.records.filter((r) => r.status !== 'present').map((r, i) => (
+            {entries.map((r, i) => (
               <li key={i} className="py-2.5 flex flex-wrap items-center justify-between gap-3">
                 <div>
                   <div className="text-ivory text-sm">{fmtDay(r.date)}</div>

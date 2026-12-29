@@ -37,6 +37,7 @@ const Strafen = lazy(() => import('./pages/Strafen.jsx'));
 const Regeln = lazy(() => import('./pages/Regeln.jsx'));
 const Klassenliste = lazy(() => import('./pages/Klassenliste.jsx'));
 const Quiz = lazy(()=>import('./pages/Quiz.jsx'));
+const Schulplan = lazy(()=>import('./pages/Schulplan.jsx'));
 const Schulbetrieb = lazy(()=>import('./pages/Schulbetrieb.jsx'));
 const Leitung = lazy(() => import('./pages/Leitung.jsx'));
 const StudentProfil = lazy(() => import('./pages/StudentProfil.jsx'));
@@ -227,6 +228,7 @@ export default function App() {
         <Route path="/regeln" element={<Protected roles={['klassenlehrer', 'vertretung', 'super_admin', 'leitung', 'schueler', 'klassensprecher', 'eltern']}><Regeln /></Protected>} />
         <Route path="/klassenliste" element={<Protected roles={MANAGERS}><Klassenliste /></Protected>} />
         <Route path="/quiz" element={<Protected roles={[...MANAGERS,"schueler","klassensprecher"]}><Quiz /></Protected>} />
+        <Route path="/schulplan" element={<Protected><Schulplan /></Protected>} />
         <Route path="/schulbetrieb" element={<Protected roles={MANAGERS}><Schulbetrieb /></Protected>} />
         <Route path="/leitung"  element={<Protected roles={ADMINS}><Leitung /></Protected>} />
         <Route path="/profil/:id" element={<Protected><StudentProfil /></Protected>} />

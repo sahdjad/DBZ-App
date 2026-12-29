@@ -214,6 +214,27 @@ if (!process.send && process.argv[2] !== '--isolated') {
       assert.equal(r.status,status);
       return status===200?r.json():null;
     };
+    for(let i=0;i<25;i++){
+      for(let j=0;j<40;j++){
+        db.all('school_plan').push({id:'lesson'+i+'-'+j,kind:'lesson',classId:'k'+i,
+          date:new Date(Date.now()+j*7*86400000).toLocaleDateString('sv-SE'),start:'14:00',end:'14:45',
+          teacher:staff[i].id,subject:'Fiqh',topic:'Einführung',progress:'Intern',version:1});
+      }
+    }
+    const planStart=performance.now();
+    const planTimes=await Promise.all([...staff,...parents].map(async actor=>{
+      const {groups}=await get(actor,'plan');
+      const family=!!actor.u;
+      assert.equal(groups.length,!family && staff.indexOf(actor)>=30?25:1);
+      for(const group of groups){
+        assert.equal(group.items.length,40);
+        assert.ok(group.items.every(x=>family?x.progress===undefined:x.progress==='Intern'));
+        if(family)assert.equal(group.children.length,5);
+      }
+      return Math.round(performance.now()-planStart);
+    }));
+    planTimes.sort((a,b)=>a-b);
+    console.log(JSON.stringify({schoolPlan:1000,requests:planTimes.length,p95ms:planTimes[Math.ceil(planTimes.length*.95)-1]}));
     for(const director of staff.slice(30)) assert.equal((await get(director,'office')).people,500);
     for(const [i,t] of staff.slice(0,25).entries()){
       const {rows}=await get(t,'learning/k'+i);

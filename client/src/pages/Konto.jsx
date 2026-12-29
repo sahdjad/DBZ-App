@@ -678,6 +678,7 @@ function AppVersionCard() {
         if(e.currentTarget.open) e.currentTarget.querySelector('output').textContent = deviceHealth.errors + ' / ' + deviceHealth.stalls;
       }}>
         <summary className="min-h-11 py-3 font-medium">Gerätediagnose</summary>
+        <FrameTest/>
         <p>Fehler / Verzögerungen <output className="font-semibold tabular-nums" /></p>
         <p className="text-sage-muted">Nur auf diesem Gerät seit dem letzten Laden. Verzögerungen über 1,5 Sekunden können auch durch das Betriebssystem entstehen.</p>
       </details>
@@ -697,4 +698,36 @@ function AppVersionCard() {
       </p>
     </Card>
   );
+}
+
+function FrameTest(){
+  const [running,run]=useState(false);
+  const [result,setResult]=useState('');
+  useEffect(()=>{
+    if(!running)return;
+    let id,first,last,count=0,stalls=0,max=0;
+    function frame(t){
+      if(first===undefined)first=t;
+      if(last!==undefined){
+        count++;
+        const gap=t-last;
+        max=Math.max(max,gap);
+        if(gap>50)stalls++;
+      }
+      last=t;
+      if(t-first<4000)id=requestAnimationFrame(frame);
+      else {
+        setResult(Math.round(count*1000/(t-first))+' Bilder/s · '+stalls+' Pausen über 50 ms · längste Pause '+Math.round(max)+' ms.'+(stalls?' Probiere den einfachen Modus und vergleiche erneut.':''));
+        run(false);
+      }
+    }
+    const stop=()=>{if(document.hidden){cancelAnimationFrame(id);setResult('Messung unterbrochen. Bitte App geöffnet lassen.');run(false);}};
+    document.addEventListener('visibilitychange',stop);
+    id=requestAnimationFrame(frame);
+    return ()=>{cancelAnimationFrame(id);document.removeEventListener('visibilitychange',stop);};
+  },[running]);
+  return <div className="mb-4">
+    <Button size="sm" variant="outline" disabled={running} onClick={()=>run(true)}>Bildfluss testen</Button>
+    <p role="status" className="mt-2 text-sm">{running?'Vier Sekunden lang hier scrollen …':result||'Lokale Messung der Bildintervalle. Es werden keine Daten gesendet.'}</p>
+  </div>;
 }

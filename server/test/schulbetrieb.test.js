@@ -80,6 +80,7 @@ before(async () => {
       });
   }
   add('cleitung', 'leitung');
+  add('zweitefamilie','eltern',[],{childIds:['aklassensprecher']});
   db.commit();
   server = createApp().listen(0, '127.0.0.1');
   await new Promise((resolve) => server.once('listening', resolve));
@@ -124,6 +125,35 @@ const report = async () => {
   const { period } = await ok('aleitung', '/report-periods', { name: 'Test' });
   return (await ok(teacher, '/reports', { periodId: period.id, studentId: pupil })).report;
 };
+test('Schulplan: Klassenbuch, Vertretung, Leserechte und konkurrierende Familienbuchung',async()=>{
+  const path='/plan/a',lesson={kind:'lesson',date:date(3),start:'14:00',end:'14:45',subject:'Fiqh',teacherId:'avertretung',topic:'Einführung',progress:'Nur intern'};
+  assert.equal((await send(parent,path,lesson)).status,403);
+  const {id}=await ok(teacher,path,lesson);
+  assert.equal((await send(teacher,path,lesson)).status,409);
+  const group=async who=>(await ok(who,'/plan')).groups.find(c=>c.id==='a');
+  assert.equal(await group('beltern'),undefined);
+  assert.equal((await group(pupil)).items[0].progress,undefined);
+  assert.equal((await group(parent)).items[0].topic,lesson.topic);
+  assert.equal((await group('avertretung')).items[0].progress,lesson.progress);
+  const edit={action:'record',version:1,topic:'Gebet',progress:'Wiederholen'};
+  await ok('avertretung',path+'/'+id,edit,'PATCH');
+  assert.equal((await send(teacher,path+'/'+id,edit,'PATCH')).status,409);
+  const slot=await ok(teacher,path,{...lesson,kind:'meeting',start:'17:00',end:'17:15'});
+  const book={action:'book',version:1,childId:pupil},link=path+'/'+slot.id;
+  assert.equal((await send(parent,link,{...book,childId:'bschueler'},'PATCH')).status,403);
+  const second='zweitefamilie';
+  const requests=await Promise.all([send(parent,link,book,'PATCH'),send(second,link,{...book,childId:'aklassensprecher'},'PATCH')]);
+  const [winner,other]=requests[0].status===200?[parent,second]:[second,parent];
+  assert.equal((await group(other)).items[1].child,undefined);
+  assert.equal((await send(other,link,{action:'cancel',version:2},'PATCH')).status,403);
+  assert.deepEqual(requests.map(r=>r.status).sort(),[200,409]);
+  assert.equal((await group(teacher)).items[1].child,winner===parent?pupil:"aklassensprecher");
+  assert.equal((await group('aleitung')).items.length,1);
+  assert.equal((await group(pupil)).items.length,1);
+  await ok(winner,link,{action:'cancel',version:2},'PATCH');
+  await ok(teacher,link,{action:'remove',version:3},'PATCH');
+  await ok(teacher,path+'/'+id,{action:'remove',version:2},'PATCH');
+});
 test('Live, Hausaufgabe und private Wiederholung mit Klassengrenze', async () => {
   for (const mode of ['live', 'homework', 'practice']) {
     const data = {

@@ -48,7 +48,7 @@ export default function BerichtDruck() {
   ];
 
   return (
-    <div className="min-h-screen min-h-svh bg-bg py-8 px-4">
+    <div className="report-sheet min-h-screen min-h-svh bg-bg py-8 px-4">
       {/* Steuerleiste (nicht drucken) */}
       <div className="no-print max-w-3xl mx-auto mb-4 flex items-center justify-between">
         <button onClick={() => navigate(-1)} className="inline-flex items-center gap-2 text-sm text-sage-muted hover:text-ivory">
@@ -59,12 +59,12 @@ export default function BerichtDruck() {
 
       {/* A4-Dokument (weiß, druckbar) */}
       <div className="print-page mx-auto max-w-3xl bg-white text-[#132a1e] rounded-xl shadow-xl overflow-hidden">
-        <div className="bg-[#0f3d24] text-white px-8 py-6 flex items-center gap-4">
-          <span className="grid place-items-center h-12 w-12 rounded-lg bg-subtle border border-line">
+        <div className="border-t-8 border-[#0f3d24] text-[#0f3d24] px-8 py-6 flex items-center gap-4">
+          <span className="grid place-items-center h-12 w-12 rounded-full border border-[#0f3d24]">
             <BookMarked size={26} />
           </span>
           <div>
-            <div className="text-xl font-semibold">{org?.name || 'Deen Bildungszentrum'}</div>
+            <div className="text-2xl font-serif font-semibold">{org?.name || 'Deen Bildungszentrum'}</div>
             <div className="text-sm opacity-80">{report.status === 'released' ? 'Schülerbericht' : 'Entwurf'} · {report.periodName}</div>
           </div>
         </div>
@@ -72,11 +72,11 @@ export default function BerichtDruck() {
         <div className="px-8 py-6">
           <div className="flex flex-wrap justify-between gap-4 border-b border-[#0f3d24]/15 pb-4 mb-4">
             <div>
-              <div className="text-xs uppercase tracking-wide text-[#132a1e]/50">Schüler/in</div>
+              <div className="text-xs uppercase tracking-wide text-[#132a1e]/75">Schüler/in</div>
               <div className="text-lg font-semibold">{report.studentName}</div>
             </div>
             <div className="text-right">
-              <div className="text-xs uppercase tracking-wide text-[#132a1e]/50">{report.status === 'released' ? 'Ausgestellt am' : 'Erstellt am'}</div>
+              <div className="text-xs uppercase tracking-wide text-[#132a1e]/75">{report.status === 'released' ? 'Ausgestellt am' : 'Erstellt am'}</div>
               <div>{fmt(report.releasedAt || report.createdAt)}</div>
             </div>
           </div>
@@ -88,7 +88,7 @@ export default function BerichtDruck() {
             const nameOf = (gid) => (report.subjects||subjects).find((s) => s.id === gid)?.name || gid;
             return (
               <div className="mb-6">
-                <div className="text-xs uppercase tracking-wide text-[#132a1e]/50 mb-2">Noten</div>
+                <div className="text-xs uppercase tracking-wide text-[#132a1e]/75 mb-2">Noten</div>
                 <table className="w-full text-sm border-collapse">
                   <tbody>
                     {graded.map((g) => (
@@ -107,8 +107,8 @@ export default function BerichtDruck() {
             );
           })()}
 
-          <div className="text-xs uppercase tracking-wide text-[#132a1e]/50 mb-2">Kennzahlen</div>
-          <table className="w-full text-sm border-collapse">
+          <div className="text-xs uppercase tracking-wide text-[#132a1e]/75 mb-2">Kennzahlen</div>
+          <table className="report-metrics w-full text-sm border-collapse">
             <tbody>
               {rows.map(([label, value]) => (
                 <tr key={label} className="border-b border-[#0f3d24]/10">
@@ -121,12 +121,13 @@ export default function BerichtDruck() {
 
           {report.teacherComment && (
             <div className="mt-6">
-              <div className="text-xs uppercase tracking-wide text-[#132a1e]/50 mb-1">Kommentar der Lehrkraft</div>
+              <div className="text-xs uppercase tracking-wide text-[#132a1e]/75 mb-1">Kommentar der Lehrkraft</div>
               <p data-noi18n className="whitespace-pre-line leading-relaxed">{report.teacherComment}</p>
             </div>
           )}
 
-          <div className="mt-12 flex justify-between gap-8">
+          <div className="break-inside-avoid">
+          <div className="mt-12 flex flex-wrap justify-between gap-8 break-inside-avoid">
             <div className="flex-1">
               <Ink value={report.teacherSign?.ink}/>
               <div className="border-t border-[#132a1e]/40 pt-1 text-xs text-[#132a1e]/60">{report.teacherSign ? report.teacherSign.name+' · '+fmt(report.teacherSign.at) : 'Datum, Unterschrift Lehrkraft'}<Ink value={report.leadSign?.ink}/>{report.leadSign && <p>Freigegeben von {report.leadSign.name} · {fmt(report.leadSign.at)}</p>}</div>
@@ -135,10 +136,11 @@ export default function BerichtDruck() {
               <div className="border-t border-[#132a1e]/40 pt-1 text-xs text-[#132a1e]/60">Kenntnisnahme Eltern</div>
             </div>
           </div>
-        </div>
 
-        <div className="px-8 py-3 bg-[#f2f6f3] text-caption text-[#132a1e]/50 text-center">
+        <div className="mt-6 px-3 py-3 bg-[#f2f6f3] text-caption text-[#132a1e]/75 text-center">
           {org?.name || 'Deen Bildungszentrum'} · Dieser Bericht wurde digital in der DBZ-App erstellt.
+          </div>
+        </div>
         </div>
       </div>
     </div>

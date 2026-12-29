@@ -70,6 +70,7 @@ const ITEMS = {
   schulbetrieb: {to:'/schulbetrieb',label:'Schulbetrieb',icon:Gauge},
   leitung: { to: '/leitung', label: 'Leitung', icon: Gauge },
   kalender: { to: '/kalender', label: 'Kalender', icon: CalendarDays },
+  schulplan: { to: '/schulplan', label: 'Schulplan', icon: CalendarCheck },
   anwesenheit: { to: '/anwesenheit', label: 'Anwesenheit', icon: CalendarCheck },
   abwesenheit: { to: '/abwesenheit', label: 'Abwesenheit melden', icon: CalendarX },
   entschuldigungen: { to: '/entschuldigungen', label: 'Entschuldigungen', icon: ClipboardCheck },
@@ -101,7 +102,7 @@ const NAV_GROUPS = {
   '/unterricht': 'Unterricht', '/klassenliste': 'Unterricht', '/checkin': 'Unterricht',
   '/anwesenheit': 'Unterricht', '/abwesenheit': 'Unterricht', '/kalender': 'Unterricht',
   '/korrektur': 'Unterricht', '/abgaben': 'Unterricht', '/entschuldigungen': 'Unterricht', '/protokolle': 'Unterricht',
-  '/aufgaben': 'Unterricht',
+  '/aufgaben': 'Unterricht', '/schulplan':'Unterricht',
   '/quran': 'Lernen', '/hifz': 'Lernen', '/pruefungen': 'Lernen',
   '/quiz':'Lernen','/materialien': 'Lernen', '/berichte': 'Lernen', '/aktivitaeten': 'Lernen',
   '/verhalten': 'Verhalten & Regeln', '/strafen': 'Verhalten & Regeln', '/regeln': 'Verhalten & Regeln',
@@ -418,7 +419,7 @@ export default function AppLayout({ children, title, back, actions, mobileTitleA
     return () => document.removeEventListener('keydown', onKey);
   }, [drawer]);
 
-  const items = navForRole(user?.role);
+  const items = [...navForRole(user?.role), ITEMS.schulplan];
   const tabs = tabsForRole(user?.role);
   const section = `/${pathname.split('/')[1] || ''}`;
   const isTabRoot = tabs.some((t) => t.to === pathname) || pathname === '/mehr';

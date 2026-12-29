@@ -18,7 +18,12 @@ const ICONS = {
 
 export function GuideTour({ guideKey, onClose }) {
   const navigate = useNavigate();
-  const guide = guideFor(guideKey);
+  const full = guideFor(guideKey);
+  const guide = { ...full, steps: [
+    ...full.steps.slice(0, 3),
+    {icon:'calendar',to:'/schulplan',title:'Schulplan',text:'Über Start erreichst du Stunden und Klassenbuch. Lehrkräfte und Eltern finden dort auch die Sprechzeiten.'},
+    full.steps.at(-1),
+  ] };
   const [i, setI] = useState(0);
   const step = guide.steps[i];
   const last = i === guide.steps.length - 1;

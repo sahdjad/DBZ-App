@@ -122,6 +122,7 @@ export function Datenschutz() {
       </UL>
       <H3>Unterricht und Schulbetrieb</H3>
       <UL>
+        <li>Stundenplan und Klassenbuch mit Fach, Unterrichtszeit, Lehrkraft und Thema. Interne Lernnotizen sind der berechtigten Klassen- und Schulverwaltung vorbehalten. Bei Sprechzeiten speichern wir die Zuordnung von Elternkonto, Kind und Lehrkraft. Andere Familien sehen nur die Belegung.</li>
         <li>Anwesenheit (anwesend, verspätet, entschuldigt, unentschuldigt), Check-in-Zeitpunkt</li>
         <li>Abmeldungen und Entschuldigungen mit Begründung (dabei kann es sich um Gesundheitsangaben handeln, z. B. „krank“)</li>
         <li>Hausaufgaben und Abgaben: Texte, Dateien, Fotos und Audioaufnahmen von Rezitationen</li>

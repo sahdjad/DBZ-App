@@ -69,7 +69,7 @@ export default function Schulbetrieb() {
   const [params]=useSearchParams();
   const [data, set] = useState(null),
     [err, error] = useState(''),
-    [mode, choose] = useState(['lernen','weeks'].includes(params.get('ansicht'))?params.get('ansicht'):'today'),
+    [mode, choose] = useState(['lernen','weeks','year'].includes(params.get('ansicht'))?params.get('ansicht'):'today'),
     [filter, select] = useState('');
   const admin = ['leitung', 'super_admin'].includes(user.role);
   useEffect(() => {
@@ -207,6 +207,7 @@ export default function Schulbetrieb() {
                   </form>
                 )}
                 <Rates value={c.rates} />
+                <Development group={c} weeks={data.weeks}/>
                 {c.rows.map((r) => (
                   <details key={r.id} className="border-t border-line py-2">
                     <summary className="cursor-pointer">
@@ -330,4 +331,16 @@ function LateImport({ group, refresh }) {
       </Button>
     </details>
   );
+}
+
+function Development({group,weeks}){
+  const [last,previous]=weeks.filter(w=>w.classId===group.id && w.rates?.presence!=null)
+    .sort((a,b)=>b.to.localeCompare(a.to));
+  const diff=previous?Math.round((last.rates.presence-previous.rates.presence)*10)/10:null;
+  const count=key=>group.rows.reduce((sum,r)=>sum+(r[key]||0),0);
+  return <div className="pb-4 text-subhead">
+    <strong>Bilanz im Schuljahr</strong>
+    <p>{group.rates.sessions ? group.rates.sessions+' Einträge · '+count('late')+' verspätet · '+count('excused')+' entschuldigt · '+count('unexcused')+' unentschuldigt' : 'Noch keine Anwesenheitsdaten.'}</p>
+    {previous && <p className="text-sage-muted">Teilnahme bis {last.to} gegenüber der Woche bis {previous.to} · {diff>0?'+':''}{diff.toLocaleString('de-DE')} Prozentpunkte</p>}
+  </div>;
 }

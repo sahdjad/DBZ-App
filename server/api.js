@@ -1,3 +1,4 @@
+import {planner} from './planner.js';
 import { archiveStatus } from './archiveStatus.js';
 import {learning} from './learning.js';
 import {mountQuiz} from './quiz.js';
@@ -903,6 +904,8 @@ router.post('/me/export', requireAuth, async (req, res) => {
   res.json({
     exportedAt: new Date().toISOString(),
     account: { name, email, role, studentNumber, createdAt },
+    schoolPlan: db.all('school_plan').filter(x=>[x.teacher,x.parent,x.child].includes(user.id))
+      .map(({date,start,end,kind,subject})=>({date,start,end,kind,subject})),
     attendance: own('attendance').map(a => ({ date: dates.get(a.sessionId), status: a.status, minutesLate: a.minutesLate })),
     submissions: own('submissions').map(s => ({ title: titles.get(s.assignmentId), status: s.status, submittedAt: s.submittedAt })),
     practice: db.all('recitation_sessions').filter(r => r.userId === user.id)
@@ -9078,6 +9081,14 @@ router.patch('/admin/users/:id', requireAuth, requireRole(ROLES.SUPER_ADMIN, ROL
 // mehreren Löschungen in Folge reicht ein Commit am Ende).
 function hardDeleteUser(u) {
   const removed=new Set([u.id,...roleAccountsOf(u).map(a=>a.id)]);
+  const slots=db.all('school_plan');
+  for(const x of [...slots]){
+    if(removed.has(x.teacher)){
+      if(x.kind==='lesson' && x.date<todayKey()){x.teacher=null;x.version++;}
+      else slots.splice(slots.indexOf(x),1);
+    }
+    else if(removed.has(x.parent)||removed.has(x.child)){delete x.parent;delete x.child;x.version++;}
+  }
   const plans=db.all('learning_goals');
   for(let i=plans.length-1;i>=0;i--)if(removed.has(plans[i].studentId))plans.splice(i,1);
   for(const game of db.all('quiz_games')){
@@ -9749,6 +9760,7 @@ function sanitizeOverrides(input) {
   return out;
 }
 
+planner(router,{requireAuth,visibleClasses,canManageClass,activeAccount,activeStudentIn,findUserById,validDay,todayKey,personMain,cannotAssess});
 learning(router,{requireAuth,canManageClass,cannotAssess,activeStudentIn,visibleClasses,findUserById,attendanceStats,reportData,addDays,todayKey,validDay,enrollmentsOf});
 mountQuiz(router,{requireAuth,canManageClass,activeStudentIn,visibleClasses});
 export const schoolTick=schoolOffice(router,{requireAuth,canManageClass,activeAccount,activeStudentIn,visibleClasses,attendanceStats,reportData,todayKey,addDays,expandEvent,canSeeSharedEvent,personMain,finishDueLessons,yearWin});

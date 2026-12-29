@@ -123,6 +123,7 @@ function ReviewForm({ marker, sub, onSaved, saveLabel = 'Feedback freigeben' }) 
 // Zeitmarken und Abspieltempo bleiben nur im geöffneten Player.
 function ReviewAudio({subId, file, index, mark}) {
   const player = useRef(null);
+  const [loop, setLoop] = useState(null);
   const [speed, setSpeed] = useState(1);
   const [ready,setReady] = useState(false);
   const [error,setError] = useState(false);
@@ -137,7 +138,11 @@ function ReviewAudio({subId, file, index, mark}) {
       <a href={url} download={file.originalName || true} aria-label="Auf dem Gerät speichern" className="grid place-items-center w-11 h-11 text-sage"><Download size={19}/></a>
     </div>
     <audio controls data-review="" ref={player} src={url} preload="metadata" className="w-full block h-11" aria-label={'Aufnahme '+index}
-      onLoadedMetadata={()=>{setReady(true);setError(false);}}
+      onTimeUpdate={({currentTarget:el})=>{
+        if(loop!==null && !el.paused && el.currentTime>=loop+5) el.currentTime=loop;
+      }}
+      onEnded={()=>setLoop(null)}
+      onLoadedMetadata={()=>{setLoop(null);setReady(true);setError(false);}}
       onError={()=>{setError(true);setReady(false);}}
       onRateChange={e=>setSpeed(e.currentTarget.playbackRate)}
       onPlay={e=>{for(const other of document.querySelectorAll('audio[data-review]')) if(other!==e.currentTarget && !other.paused) other.pause();}}/>
@@ -146,6 +151,15 @@ function ReviewAudio({subId, file, index, mark}) {
     <div className="flex flex-wrap items-center justify-between gap-1 mt-1 text-sage text-footnote">
       <button type="button" className="inline-flex items-center gap-1 min-h-11 disabled:opacity-50" disabled={!ready}
         onClick={()=>{const el=player.current;el.currentTime=Math.max(0,el.currentTime-5);}}><RotateCcw size={16}/>5 Sek. zurück</button>
+      <button type="button" className="min-h-11 px-2 rounded-xl aria-pressed:bg-card font-semibold" aria-pressed={loop!==null}
+        disabled={!ready} onClick={()=>{
+          const el=player.current;
+          if(loop!==null)return setLoop(null);
+          const start=Math.max(0,el.currentTime-5);
+          setLoop(start);
+          el.currentTime=start;
+          el.play().catch(()=>setLoop(null));
+        }}>{loop===null?'5 Sek. wiederholen':'Schleife beenden'}</button>
       <select aria-label="Tempo" className="min-h-11 bg-transparent text-base font-semibold" value={speed}
         onChange={e=>{const rate=Number(e.target.value); player.current.defaultPlaybackRate=rate;player.current.playbackRate=rate;setSpeed(rate);}}>
         {[...new Set([0.5,0.75,1,1.25,1.5,2,speed])].sort((a,b)=>a-b).map(r=><option key={r} value={r}>{r.toLocaleString('de-DE')} ×</option>)}

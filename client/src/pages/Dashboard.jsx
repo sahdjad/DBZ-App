@@ -414,6 +414,7 @@ function AdminHome({ d }) {
       </Section>
       <Section title={admin ? 'Anträge und System' : 'Schulbetrieb'}>
         <ListGroup>
+          <ListRow to="/schulbetrieb?ansicht=year" icon={CalendarDays} title="Schuljahr und Entwicklung" />
           <ListRow to="/admin?tab=pending" icon={UserPlus} title="Neue Anmeldungen" badge={s.pendingUsers} />
           {admin ? <>
             <ListRow to="/admin?tab=approvals" icon={ClipboardCheck} title="Genehmigungen" />
@@ -580,8 +581,9 @@ function QuickActions({ role, childId }) {
   if (!actions[role]) return null;
   return (
     <nav aria-label="Schnellzugriff" className="home-actions">
-      {actions[role].map(([to, Icon, label]) => (
-        <Link key={to} to={to === '/aufgaben' && childId ? familyTasks(childId) : to}><Icon size={23} strokeWidth={1.8} aria-hidden="true" /><span>{label}</span></Link>
+      {[...actions[role], ["/schulplan", CalendarClock, "Schulplan"]].map(([to, Icon, label]) => (
+        <Link key={to} to={to === '/aufgaben' && childId ? familyTasks(childId) : to}
+          state={to==='/schulplan' && childId ? {studentId:childId} : undefined}><Icon size={23} strokeWidth={1.8} aria-hidden="true" /><span>{label}</span></Link>
       ))}
     </nav>
   );
