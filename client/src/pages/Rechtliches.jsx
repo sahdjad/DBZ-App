@@ -122,6 +122,7 @@ export function Datenschutz() {
       </UL>
       <H3>Unterricht und Schulbetrieb</H3>
       <UL>
+        <li>Vereinbarungen aus Elterngesprächen sind für zuständige Klassenlehrkräfte und die Systemadministration bestimmt. Bei einem Verbindungsabbruch können manuell vorgemerkte Anwesenheiten im Arbeitsspeicher des geöffneten Tabs verbleiben. Beim Abgleich, Kontowechsel oder Neuladen werden die jeweiligen Vormerkungen entfernt.</li>
         <li>Stundenplan und Klassenbuch mit Fach, Unterrichtszeit, Lehrkraft und Thema. Interne Lernnotizen sind der berechtigten Klassen- und Schulverwaltung vorbehalten. Bei Sprechzeiten speichern wir die Zuordnung von Elternkonto, Kind und Lehrkraft. Andere Familien sehen nur die Belegung.</li>
         <li>Anwesenheit (anwesend, verspätet, entschuldigt, unentschuldigt), Check-in-Zeitpunkt</li>
         <li>Abmeldungen und Entschuldigungen mit Begründung (dabei kann es sich um Gesundheitsangaben handeln, z. B. „krank“)</li>

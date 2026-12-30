@@ -154,6 +154,43 @@ test('Schulplan: Klassenbuch, Vertretung, Leserechte und konkurrierende Familien
   await ok(teacher,link,{action:'remove',version:3},'PATCH');
   await ok(teacher,path+'/'+id,{action:'remove',version:2},'PATCH');
 });
+test('Stundenserie, automatische Vertretung, Ausfall und private Gesprächserinnerung',async()=>{
+  const path='/plan/a',lesson={kind:'lesson',subject:'Arabisch',date:date(8),start:'11:15',end:'11:45',teacherId:teacher,weeks:3};
+  const {id,count}=await ok(teacher,path,lesson);
+  assert.equal(count,3);
+  assert.equal((await send(teacher,path,{...lesson,date:date(1)})).status,409);
+  const items=()=>db.all('school_plan').filter(x=>x.subject==='Arabisch');
+  assert.equal(items().length,3);
+  const cal=async u=>(await ok(u,'/calendar?from='+date(1)+'&to='+date(30))).events.filter(x=>x.planId);
+  assert.equal((await cal(pupil)).length,3);
+  assert.equal((await cal('beltern')).length,0);
+  await ok(teacher,path+'/'+id,{action:'substitute',version:1},'PATCH');
+  assert.equal(items()[0].teacher,'avertretung');
+  await ok(teacher,path+'/'+id,{action:'cancelLesson',version:2},'PATCH');
+  assert.equal((await send(teacher,path+'/'+id,{action:'record',version:3,topic:'Wiederholung',progress:'Fertig'},'PATCH')).status,409);
+  assert.equal((await cal(parent)).filter(x=>x.cancelled).length,1);
+  assert.ok(db.all('notifications').some(n=>n.userId===parent&&n.refId===id&&n.title.includes('entfällt')));
+  const slot=await ok(teacher,path,{...lesson,kind:'meeting',weeks:1,start:'16:00',end:'16:20'});
+  await ok(parent,path+'/'+slot.id,{action:'book',version:1,childId:pupil},'PATCH');
+  assert.equal((await cal(parent)).length,4);
+  assert.equal((await cal('zweitefamilie')).length,3);
+  assert.equal((await cal(pupil)).length,3);
+  const feed=async who=>{
+    const {url}=await ok(who,'/me/calendar-token');
+    return (await fetch(url)).text();
+  };
+  assert.match(await feed(parent),/Elterngespräch/);
+  assert.doesNotMatch(await feed('zweitefamilie'),/Elterngespräch/);
+  assert.doesNotMatch(await feed(pupil),/Elterngespräch/);
+  assert.match(await feed(pupil),/Entfällt/);
+  const now=Date.parse(date(8)+'T15:00:00');
+  const {schoolTick}=await import('../api.js');
+  schoolTick(now);schoolTick(now);
+  assert.equal(db.all('notifications').filter(n=>n.refId===slot.id&&n.title.includes('Erinnerung')).length,2);
+  await ok(parent,path+'/'+slot.id,{action:'cancel',version:2},'PATCH');
+  assert.equal((await cal(parent)).length,3);
+  for(const x of [...db.all('school_plan')])await ok(teacher,path+'/'+x.id,{action:'remove',version:x.version},'PATCH');
+});
 test('Live, Hausaufgabe und private Wiederholung mit Klassengrenze', async () => {
   for (const mode of ['live', 'homework', 'practice']) {
     const data = {
@@ -288,6 +325,15 @@ test('Verspätungsimport prüft erneut und überschreibt keinen Eintrag', async 
   await ok(teacher, url, { rows, confirm });
   assert.equal((await send(teacher, url, { rows, confirm })).status, 409);
 });
+test('Vereinbarungen aus Elterngesprächen bleiben beim zuständigen Team',async()=>{
+  const doc={studentId:pupil,agreement:'Nächste Woche vorlesen',date:date(-1)};
+  await ok(teacher,'/learning/a/meeting',doc);
+  for(const role of ['avertretung','aleitung','bklassenlehrer',pupil,parent]){
+    assert.equal((await send(role,'/learning/a/meeting',doc)).status,403);
+    assert.ok(!JSON.stringify((await send(role,'/learning/a')).data).includes(doc.agreement));
+  }
+  assert.ok(JSON.stringify(await ok(teacher,'/learning/a')).includes(doc.agreement));
+});
 test('Lernziele, Quizaufgaben, Frühwarnung und Jahreswechsel mit geänderter Klassenliste', async () => {
   const path = '/learning/a';
   for (const who of [parent, pupil, 'bklassenlehrer']) assert.equal((await send(who, path)).status, 403);
@@ -365,6 +411,10 @@ test('Klassenwechsel erhält abgegrenzte Lernhistorie ohne alte Förderpläne un
   const teacherB = 'bklassenlehrer';
   const before = await ok('asuper_admin', url, { moves });
   await ok('asuper_admin', url, { moves, dryRun: false, stamp: before.stamp });
+  assert.equal((await send(teacher,'/admin/school-year/archive')).status,403);
+  const archives=(await ok('aleitung','/admin/school-year/archive')).archives;
+  assert.equal(archives[0].classes[0].destination,'b');
+  assert.ok(!JSON.stringify(archives).includes(pupil));
   const byStudent = async (who) => (await ok(who, '/learning/b')).rows.find((r) => r.id === pupil);
   const old = (await byStudent('asuper_admin')).history.find((x) => x.id === 'a');
   assert.equal(old.attendance.unexcused, 2);
@@ -397,4 +447,12 @@ test('Änderungsprotokoll hält Minuten und getrennte Freigabeschritte ohne Unte
   assert.equal(release.before.leadSigned,false);
   assert.equal(release.after.status,'released');
   assert.ok(!JSON.stringify(release).includes('ink'));
+});
+
+test('Halbjahreszeitraum braucht Schulleitung und eine eindeutige Zeitspanne',async()=>{
+  const half={reportType:'half',name:'1. Halbjahr',startsOn:'2026-09-01',endsOn:'2027-01-31'};
+  assert.equal((await send(teacher,'/report-periods',half)).status,403);
+  const {period}=await ok('aleitung','/report-periods',half);
+  assert.equal(period.endsOn,half.endsOn);
+  assert.equal((await send('bleitung','/report-periods',half)).status,409);
 });

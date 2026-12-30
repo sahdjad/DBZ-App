@@ -135,6 +135,16 @@ export default function Schulbetrieb() {
           {mode === 'year' && (
             <>
               <Rates value={data.rates} />
+              {admin&&<details className="border-y border-line mb-4">
+                <summary className="school-row font-semibold">Prüfungen im Schuljahr</summary>
+                <p className="text-sm text-sage-muted">Ø aller freigegebenen Ergebnisse je Klasse ab drei geprüften Personen. Fächer und Aufgaben können sich unterscheiden.</p>
+                {classes.map(c=><div key={c.id} className="py-3">
+                  <div className="flex items-center justify-between gap-2 flex-wrap"><strong>{c.name}</strong>
+                    <span>{c.performance?c.performance.average+' % · '+c.performance.count+' Ergebnisse':'Zu wenig Daten'}</span>
+                  </div>
+                  {c.performance&&<progress className="w-full accent-mint" value={c.performance.average} max={100} aria-label={c.name}/>}
+                </div>)}
+              </details>}
               <p className="text-footnote text-sage-muted mb-4">
                 Alle Stammklassen · {data.rates.sessions} erfasste Personentermine. Verspätete zählen als
                 teilgenommen.

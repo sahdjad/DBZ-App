@@ -564,7 +564,8 @@ function noSubstitute(req, res, next) {
 }
 // Vertretung mit Enddatum: danach bleibt nur noch das eigene Konto erreichbar
 // (Rolle wechseln, abmelden, Benachrichtigungen lesen).
-const todayIso = () => new Date().toLocaleDateString('sv-SE', { timeZone: process.env.SCHOOL_TZ || 'Europe/Berlin' });
+const localDay = new Intl.DateTimeFormat('sv-SE',{timeZone: process.env.SCHOOL_TZ || 'Europe/Berlin'});
+const todayIso = () => localDay.format(new Date());
 const substituteExpired = (u) => u.role === ROLES.VERTRETUNG && Boolean(u.validUntil) && u.validUntil < todayIso();
 const OPEN_WHEN_EXPIRED = /^\/(me(\/|$)|auth\/|notifications|push\/|org$|legal$)/;
 
@@ -1969,6 +1970,8 @@ router.post('/sessions/:id/attendance', requireAuth, (req, res) => {
   const s = byId('sessions', req.params.id);
   if (!s) return res.status(404).json({ error: 'Sitzung nicht gefunden' });
   if (!canManageClass(req.user, s.classId)) return res.status(403).json({ error: 'Kein Zugriff' });
+  if(req.body?.offline && (req.body.actor!==req.user.id||s.status==='ended'||s.date!==todayKey()||typeof req.body.version!=='string'))
+    return res.status(409).json({error:'Konto oder Unterricht hat sich geändert. Bitte Einträge prüfen.'});
   const { studentId, status, note } = req.body || {};
   const valid = ['present', 'late', 'excused', 'unexcused', 'left_early', 'remote', 'other'];
   if (!valid.includes(status)) return res.status(400).json({ error: 'Ungültiger Status' });
@@ -2767,7 +2770,10 @@ router.get('/calendar', requireAuth, (req, res) => {
   const classes = visibleClasses(req.user);
   const events = [];
 
+  const planned=timetable.events(req.user,fromD,toD);
+  events.push(...planned);
   for (const lesson of lessonsFor(classes, fromD, toD)) {
+    if(planned.some(x=>x.date===lesson.date&&x.classId===lesson.classId&&x.startTime===lesson.startTime&&x.endTime===lesson.endTime&&x.planKind==='lesson'))continue;
     const sess = lesson.classId && db.all('sessions').find(s => s.classId === lesson.classId && s.date === lesson.date);
     events.push({ ...lessonEvent(lesson), status: sess?.status || 'scheduled' });
   }
@@ -3012,7 +3018,10 @@ function buildCalendarIcs(user) {
   };
 
   const classes = visibleClasses(user);
+  const planned=timetable.events(user,fromD,toD);
+  for(const x of planned)push({uid:'plan-'+x.planId,start:icsLocal(x.date,x.startTime),end:icsLocal(x.date,x.endTime),summary:x.className+' · '+x.title});
   for (const l of lessonsFor(classes, fromD, toD)) {
+    if(planned.some(x=>x.date===l.date&&x.classId===l.classId&&x.startTime===l.startTime&&x.endTime===l.endTime&&x.planKind==='lesson'))continue;
     push({ uid: `lesson-${l.id}-${l.date}`, start: icsLocal(l.date, l.startTime), end: icsLocal(l.date, l.endTime), summary: `Unterricht: ${l.title}` });
   }
   // Persönliche Termine sowie Klassen-/Schultermine (inkl. Wiederholung)
@@ -3066,7 +3075,7 @@ router.get('/calendar/:token', (req, res) => {
   const user = token && token.startsWith('cal_')
     ? db.all('users').find((u) => u.calendarToken === token)
     : null;
-  if (!user || user.status === 'disabled') return res.status(404).type('text/plain').send('Nicht gefunden');
+  if (!activeAccount(user)) return res.status(404).type('text/plain').send('Nicht gefunden');
   res.setHeader('Content-Type', 'text/calendar; charset=utf-8');
   res.setHeader('Content-Disposition', 'inline; filename="dbz-kalender.ics"');
   res.setHeader('Cache-Control', 'private, max-age=3600');
@@ -5748,6 +5757,8 @@ router.post('/report-periods', requireAuth, requireRole(ROLES.SUPER_ADMIN, ROLES
   if (typeof name !== 'string' || !name.trim()) return res.status(400).json({ error: 'Name erforderlich' });
   if ((startsOn && !validDay(startsOn)) || (endsOn && !validDay(endsOn)) || (startsOn && endsOn && startsOn > endsOn))
     return res.status(400).json({ error: 'Bitte einen gültigen Berichtszeitraum wählen.' });
+  if(reportType==='half' && db.all('report_periods').some(r=>r.startsOn===startsOn&&r.endsOn===endsOn))
+    return res.status(409).json({error:'Dieser Zeitraum ist bereits vorhanden.'});
   const p = {
     id: newId('period'),
     name: name.trim(),
@@ -6261,6 +6272,16 @@ function openChat({family, inbox, context, boxes}, createdAt) {
 function visibleNote(n, user) {
   // Der Kontobereich bleibt nach Ablauf erreichbar, Klasseninhalte nicht.
   if (!activeAccount(user)) return false;
+  if(n.type==='school_plan'){
+    const slot=byId('school_plan',n.refId);
+    if(!slot||!activeClass(slot.classId))return false;
+    if(slot.kind==='meeting'){
+      if(slot.teacher===user.id)return canManageClass(user,slot.classId);
+      return user.role==='eltern'&&slot.parent===user.id&&user.childIds?.includes(slot.child)&&activeStudentIn(findUserById(slot.child),slot.classId);
+    }
+    return canManageClass(user,slot.classId)||activeStudentIn(user,slot.classId)||
+      (user.role==='eltern'&&user.childIds?.some(id=>activeStudentIn(findUserById(id),slot.classId)));
+  }
   if(n.type==='quiz'){
     const g=byId('quiz_games',n.refId);
     return !!g&&activeClass(g.classId)&&activeStudentIn(user,g.classId);
@@ -8274,7 +8295,11 @@ function upcomingFor(user, learners, days = 14, limit = 5) {
   end.setHours(23, 59, 59, 999);
   const events = [];
   const classes = visibleClasses(user);
-  for (const lesson of lessonsFor(classes, today, end)) events.push(lessonEvent(lesson));
+  const plan=timetable.events(user,today,end);
+  for (const lesson of lessonsFor(classes, today, end)) {
+    if(!plan.some(x=>x.planKind==='lesson'&&x.date===lesson.date&&x.classId===lesson.classId&&x.startTime===lesson.startTime&&x.endTime===lesson.endTime))events.push(lessonEvent(lesson));
+  }
+  for(const x of plan)events.push({...x,title:x.className+' · '+x.title});
   const addDue = (a, due, who) => {
     if (!due) return;
     const dd = new Date(due);
@@ -8297,7 +8322,7 @@ function upcomingFor(user, learners, days = 14, limit = 5) {
   const now = new Date();
   const day = schoolDate.format(now);
   const time = schoolTime.format(now);
-  const nextLesson = events.find(e => e.type === 'lesson' &&
+  const nextLesson = events.find(e => e.type === 'lesson' && !e.cancelled && e.planKind!=='meeting' &&
     (e.date > day || (e.date === day && e.time.split('–')[1] > time)));
   return { upcoming: events.slice(0, limit), nextLesson: nextLesson || null };
 }
@@ -8938,6 +8963,10 @@ router.post('/admin/users/bulk-class', requireAuth, requireRole(ROLES.SUPER_ADMI
 // dem ersten Wechsel festgehalten -- „1 -> 2“ und „2 -> 3“ verschieben also
 // niemanden doppelt. Jeder Wechsel steht mit Grund im Klassenverlauf;
 // einzelne Ausnahmen danach über „Versetzen“ in der Nutzerliste.
+router.get('/admin/school-year/archive',requireAuth,requireRole(ROLES.SUPER_ADMIN,ROLES.LEITUNG),(req,res)=>{
+  const allowed=new Set(visibleClasses(req.user).filter(c=>canManageClass(req.user,c.id)).map(c=>c.id));
+  res.json({archives:db.all('school_archives').map(a=>({...a,classes:a.classes.filter(c=>allowed.has(c.id))})).filter(a=>a.classes.length).reverse()});
+});
 router.post('/admin/school-year/advance', requireAuth, requireRole(ROLES.SUPER_ADMIN, ROLES.LEITUNG), async (req, res) => {
   if (req.user.isDemo) return res.status(403).json({ error: 'Im Demo-Modus nicht möglich' });
   const moves = Array.isArray(req.body?.moves) ? req.body.moves : null;
@@ -8946,11 +8975,13 @@ router.post('/admin/school-year/advance', requireAuth, requireRole(ROLES.SUPER_A
   for (const m of moves) {
     const from = findClass(String(m?.from || ''));
     if (!from || from.kind === 'extra') return res.status(400).json({ error: 'Ausgangsklasse nicht gefunden (nur Stammklassen)' });
+    if(!canManageClass(req.user,from.id))return res.status(403).json(independent);
     if (seen.has(from.id)) return res.status(400).json({ error: `„${from.name}" ist doppelt angegeben` });
     seen.add(from.id);
     if (m.to !== 'stay' && m.to !== 'left') {
       const to = findClass(String(m.to || ''));
       if (!to || to.kind === 'extra') return res.status(400).json({ error: `Zielklasse für „${from.name}" nicht gefunden (nur Stammklassen)` });
+      if(!canManageClass(req.user,to.id))return res.status(403).json(independent);
       if (to.id === from.id) return res.status(400).json({ error: `„${from.name}" bleibt – dafür „bleibt“ wählen` });
     }
   }
@@ -8986,6 +9017,14 @@ router.post('/admin/school-year/advance', requireAuth, requireRole(ROLES.SUPER_A
 
   if (!(await safeguard('schuljahreswechsel'))) return res.status(503).json({ error: BACKUP_FAILED });
   if(crypto.createHash('sha256').update(snapshot()).digest('hex')!==stamp)return changed();
+  const archive={id:newId('archive'),year:schoolYearLabel(),date:todayKey(),classes:plan.map(p=>{
+    const totals={sessions:0,present:0,late:0,excused:0,unexcused:0,totalMinutesLate:0};
+    for(const member of p.members){
+      const stats=attendanceStats(member.id,yearWin(),{classId:p.from.id});
+      for(const key in totals)totals[key]+=stats[key]||0;
+    }
+    return {id:p.from.id,name:p.from.name,count:p.members.length,destination:p.to?.name|| (p.action==='left'?'Abschluss':'Verbleib'),...totals};
+  })};
   let moved = 0; let left = 0;
   for (const p of plan) {
     if (p.action === 'stay') continue;
@@ -8995,6 +9034,7 @@ router.post('/admin/school-year/advance', requireAuth, requireRole(ROLES.SUPER_A
       if (p.action === 'left') left++; else { moved++; announceMove(u, r); }
     }
   }
+  if(moved||left)db.all('school_archives').push(archive);
   db.commit();
   audit(req.user.id, 'school_year.advance', 'organization', org()?.id, null, { moves: view.map(({ names, ...v }) => v), moved, left });
   res.json({ ok: true, moved, left, moves: view });
@@ -9081,6 +9121,8 @@ router.patch('/admin/users/:id', requireAuth, requireRole(ROLES.SUPER_ADMIN, ROL
 // mehreren Löschungen in Folge reicht ein Commit am Ende).
 function hardDeleteUser(u) {
   const removed=new Set([u.id,...roleAccountsOf(u).map(a=>a.id)]);
+  const talks=db.all('learning_meetings');
+  for(let i=talks.length-1;i>=0;i--)if(removed.has(talks[i].studentId)||removed.has(talks[i].author))talks.splice(i,1);
   const slots=db.all('school_plan');
   for(const x of [...slots]){
     if(removed.has(x.teacher)){
@@ -9760,8 +9802,9 @@ function sanitizeOverrides(input) {
   return out;
 }
 
-planner(router,{requireAuth,visibleClasses,canManageClass,activeAccount,activeStudentIn,findUserById,validDay,todayKey,personMain,cannotAssess});
+const timetable=planner(router,{requireAuth,addDays,visibleClasses,canManageClass,activeAccount,activeStudentIn,findUserById,validDay,todayKey,personMain,cannotAssess});
 learning(router,{requireAuth,canManageClass,cannotAssess,activeStudentIn,visibleClasses,findUserById,attendanceStats,reportData,addDays,todayKey,validDay,enrollmentsOf});
 mountQuiz(router,{requireAuth,canManageClass,activeStudentIn,visibleClasses});
-export const schoolTick=schoolOffice(router,{requireAuth,canManageClass,activeAccount,activeStudentIn,visibleClasses,attendanceStats,reportData,todayKey,addDays,expandEvent,canSeeSharedEvent,personMain,finishDueLessons,yearWin});
+export const schoolTick=(now)=>{officeTick(now);timetable.tick(now);};
+const officeTick=schoolOffice(router,{requireAuth,canManageClass,activeAccount,activeStudentIn,visibleClasses,attendanceStats,reportData,todayKey,addDays,expandEvent,canSeeSharedEvent,personMain,finishDueLessons,yearWin});
 export default router;

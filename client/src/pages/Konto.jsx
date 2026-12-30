@@ -675,7 +675,7 @@ function AppVersionCard() {
     <Card className="p-4 sm:p-5">
       <CardHeader title="App-Version" subtitle="Die App aktualisiert sich beim Öffnen automatisch" icon={RefreshCw} />
       <details className="text-footnote mb-3" onToggle={e=>{
-        if(e.currentTarget.open) e.currentTarget.querySelector('output').textContent = deviceHealth.errors + ' / ' + deviceHealth.stalls;
+        if(e.currentTarget.open) e.currentTarget.querySelector('output').textContent = deviceHealth.errors + ' / ' + deviceHealth.stalls + ' · Bildpausen nach Tippen ab 100 ms · '+deviceHealth.slowFrames+' (max. '+deviceHealth.longest+' ms)';
       }}>
         <summary className="min-h-11 py-3 font-medium">Gerätediagnose</summary>
         <FrameTest/>

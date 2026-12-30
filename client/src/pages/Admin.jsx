@@ -746,6 +746,18 @@ function UserDirectory({ users, me, filters = FILTERS, byClass = false, roleFilt
 
 // Schuljahreswechsel: für jede Stammklasse wählen, wohin sie geht; Vorschau,
 // dann alle auf einmal versetzen (Sicherung vorher, Klassenverlauf je Schüler).
+function YearArchive(){
+  const [list,set]=useState(null);
+  useEffect(()=>{let mounted=true;api.get('/admin/school-year/archive').then(d=>{if(mounted)set(d.archives)}).catch(()=>{if(mounted)set(false)});return ()=>{mounted=false}},[]);
+  return <details className="border-y border-line">
+    <summary className="school-row">Archiv der Klassenwechsel</summary>
+    {list===null?<Spinner/>:list===false?<p>Archiv konnte nicht geladen werden.</p>:!list.length?<p>Noch kein Wechsel archiviert.</p>:
+    list.map(a=><section key={a.id} className="pb-4">
+      <strong>{a.year} · {a.date.split('-').reverse().join('.')}</strong>
+      {a.classes.map(c=><p className="text-sm py-2" key={c.id}>{c.name} → {c.destination} · {c.count} Schüler · {c.sessions} Einträge · {c.late} verspätet · {c.unexcused} unentschuldigt</p>)}
+    </section>)}
+  </details>;
+}
 function SchoolYearCard({ classes, onDone }) {
   const toast = useToast();
   const regular = classes.filter((c) => c.kind !== 'extra').sort((a, b) => a.name.localeCompare(b.name, 'de', { numeric: true }));
@@ -774,6 +786,18 @@ function SchoolYearCard({ classes, onDone }) {
         action={<Button size="sm" variant="ghost" onClick={() => setOpen((o) => !o)}>{open ? 'Schließen' : 'Öffnen'}</Button>} />
       {open && (
         <div className="space-y-3">
+          <YearArchive/>
+          <Button variant="outline" disabled={busy} onClick={()=>{
+            const next={};
+            for(const c of regular){
+              const match=c.name.match(/^(.*?)([0-9]+)([^0-9]*)$/);
+              if(!match||c.active===false)continue;
+              const found=regular.filter(k=>k.active!==false&&k.name===match[1]+(Number(match[2])+1)+match[3]);
+              if(found.length===1)next[c.id]=found[0].id;
+            }
+            if(!Object.keys(next).length)return toast.push('Keine eindeutigen Folgeklassen gefunden.');
+            setTargets(old=>({...next,...old}));setPreview(null);
+          }}>Folgeklassen vorschlagen</Button>
           <p className="text-footnote text-sage-muted">Für jede Klasse wählen, wohin ihre Schüler im neuen Schuljahr gehen. Zusatzkurse bleiben unberührt; einzelne Ausnahmen danach in der Nutzerliste über „Versetzen“.</p>
           <ul className="divide-y divide-line">
             {regular.map((c) => (

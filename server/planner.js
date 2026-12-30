@@ -1,5 +1,5 @@
 import { db, newId } from './store.js';
-import { audit } from './domain.js';
+import { audit, notifyBatch } from './domain.js';
 
 const teacher = (u) => ['klassenlehrer', 'vertretung'].includes(u?.role);
 const text = (value, max) => typeof value === 'string' && value.trim().length <= max;
@@ -17,6 +17,7 @@ export function planner(
     activeStudentIn,
     findUserById,
     validDay,
+    addDays,
     todayKey,
     personMain,
     cannotAssess,
@@ -36,6 +37,98 @@ export function planner(
   const same = (a, b) => a && b && personMain(a).id === personMain(b).id;
   function booked(x) {
     return x.parent && family(findUserById(x.parent), x.classId).some((s) => s.id === x.child);
+  }
+  const eligible = (t, x) => staff(t, x.classId) && (!t.validUntil || x.date <= t.validUntil);
+  const conflictFor = (t, x) =>
+    entries().some(
+      (y) =>
+        y !== x &&
+        !y.cancelled &&
+        overlap(x, y) &&
+        (same(t, findUserById(y.teacher)) || (booked(y) && same(t, findUserById(y.parent)))),
+    );
+  function substitutes(x, pool = db.all('users')) {
+    return pool.filter(
+      (t) =>
+        t.role === 'vertretung' && eligible(t, x) && !same(t, findUserById(x.teacher)) && !conflictFor(t, x),
+    );
+  }
+  function message(x, ids, title) {
+    const deliveries = [...new Set(ids)]
+      .filter((id) => activeAccount(findUserById(id)))
+      .map((userId) => ({
+        userId,
+        type: 'school_plan',
+        title,
+        body: x.date.split('-').reverse().join('.') + ' · ' + x.start + ' Uhr',
+        deepLink:
+          '/schulplan?klasse=' + encodeURIComponent(x.classId) + (x.kind === 'meeting' ? '&tab=meeting' : ''),
+        refId: x.id,
+      }));
+    if (deliveries.length) notifyBatch(deliveries);
+  }
+  function announce(x, title) {
+    const recipients = db
+      .all('users')
+      .filter(
+        (u) =>
+          activeAccount(u) &&
+          (activeStudentIn(u, x.classId) || family(u, x.classId).length || staff(u, x.classId)),
+      )
+      .map((u) => u.id);
+    message(x, recipients, title);
+  }
+  function events(u, from, to) {
+    const allowed = new Map(classes(u).map((c) => [c.id, c.name]));
+    return entries()
+      .filter(
+        (x) =>
+          allowed.has(x.classId) &&
+          startOf(x) >= +from &&
+          startOf(x) <= +to &&
+          (x.kind === 'lesson' ||
+            (booked(x) &&
+              staff(findUserById(x.teacher), x.classId) &&
+              (x.teacher === u.id || x.parent === u.id))),
+      )
+      .map((x) => ({
+        date: x.date,
+        planId: x.id,
+        planKind: x.kind,
+        type: 'lesson',
+        time: x.start + '–' + x.end,
+        startTime: x.start,
+        endTime: x.end,
+        classId: x.classId,
+        className: allowed.get(x.classId),
+        scope: 'class',
+        editable: false,
+        recurring: !!x.series,
+        title:
+          x.kind === 'meeting'
+            ? 'Elterngespräch'
+            : (x.cancelled ? 'Entfällt · ' : '') + x.subject + (x.sub ? ' · Vertretung' : ''),
+        note: x.kind === 'lesson' && !x.cancelled ? findUserById(x.teacher)?.name : '',
+        cancelled: !!x.cancelled,
+      }));
+  }
+  function tick(now = Date.now()) {
+    for (const x of entries()) {
+      if (
+        x.kind !== 'meeting' ||
+        !db.all('classes').some((c) => c.id === x.classId && c.active !== false) ||
+        !x.parent ||
+        x.reminded ||
+        !booked(x) ||
+        !staff(findUserById(x.teacher), x.classId)
+      )
+        continue;
+      const left = startOf(x) - now;
+      if (left > 0 && left <= 86400000) {
+        x.reminded = true;
+        message(x, [x.teacher, x.parent], 'Erinnerung an das Elterngespräch');
+      }
+    }
   }
   function access(req, res, next) {
     const group = classes(req.user).find((c) => c.id === req.params.classId);
@@ -75,6 +168,12 @@ export function planner(
           items.push({
             ...item,
             subject: x.subject,
+            cancelled: !!x.cancelled,
+            series: !!x.series,
+            alternatives:
+              manager && u.role !== 'vertretung' && !x.cancelled && startOf(x) > Date.now()
+                ? substitutes(x, faculty).map((t) => ({ id: t.id, name: t.name }))
+                : undefined,
             topic: x.topic,
             progress: manager && (u.role !== 'vertretung' || x.teacher === u.id) ? x.progress : undefined,
             editable: manager && (u.role !== 'vertretung' || x.teacher === u.id),
@@ -131,21 +230,40 @@ export function planner(
         return res.status(400).json({ error: 'Bitte Fach und Textlänge prüfen.' });
       Object.assign(slot, { subject: subject.trim(), topic: topic.trim(), progress: progress.trim() });
     }
+    const count = Number(req.body.weeks ?? 1);
     if (
-      entries().some(
-        (x) =>
-          overlap(x, slot) &&
-          ((x.classId === id && x.kind === 'lesson' && kind === 'lesson') ||
-            same(owner, findUserById(x.teacher)) ||
-            (booked(x) && same(owner, findUserById(x.parent)))),
-      )
+      !Number.isInteger(count) ||
+      count < 1 ||
+      count > 40 ||
+      (count > 1 && (kind !== 'lesson' || date < todayKey()))
     )
-      return res.status(409).json({ error: 'Diese Zeit ist bereits belegt.' });
-    slot.id = newId('plan');
-    slot.version = 1;
-    db.insert('school_plan', slot);
-    audit(u.id, 'plan.create', 'school_plan', slot.id, null, { kind, date });
-    res.json({ id: slot.id });
+      return res.status(400).json({ error: 'Bitte 1 bis 40 Wochen wählen.' });
+    const series = count > 1 ? newId('series') : undefined;
+    const batch = Array.from({ length: count }, (_, i) => ({
+      ...slot,
+      date: addDays(date, i * 7),
+      id: newId('plan'),
+      series,
+      version: 1,
+      ...(i ? { progress: '' } : {}),
+    }));
+    for (const x of batch) {
+      if (
+        !eligible(owner, x) ||
+        conflictFor(owner, x) ||
+        entries().some(
+          (y) =>
+            !y.cancelled && overlap(x, y) && y.classId === id && y.kind === 'lesson' && kind === 'lesson',
+        )
+      )
+        return res
+          .status(409)
+          .json({ error: 'Zeit belegt oder Einsatz nicht möglich am ' + x.date + '. Nichts gespeichert.' });
+    }
+    entries().push(...batch);
+    db.commit();
+    audit(u.id, 'plan.create', 'school_plan', batch[0].id, null, { kind, date, count });
+    res.json({ id: batch[0].id, count });
   });
   router.patch('/plan/:classId/:id', requireAuth, access, (req, res) => {
     const u = req.user,
@@ -159,6 +277,28 @@ export function planner(
       if (!canManageClass(u, id) || (u.role === 'vertretung' && x.teacher !== u.id))
         return res.sendStatus(403);
       if (version !== x.version) return conflict();
+      if (action === 'substitute' || action === 'cancelLesson') {
+        if (u.role === 'vertretung') return res.sendStatus(403);
+        if (x.cancelled || startOf(x) <= Date.now()) return conflict();
+        if (action === 'cancelLesson') x.cancelled = true;
+        else {
+          const options = substitutes(x);
+          const chosen = req.body.teacherId
+            ? options.find((t) => t.id === req.body.teacherId)
+            : options.length === 1
+              ? options[0]
+              : null;
+          if (!chosen) return conflict();
+          x.teacher = chosen.id;
+          x.sub = true;
+        }
+        x.version++;
+        db.commit();
+        announce(x, x.cancelled ? 'Unterricht entfällt' : 'Vertretung eingeteilt');
+        audit(u.id, 'plan.' + action, 'school_plan', x.id, null, { date: x.date });
+        return res.json({ ok: true });
+      }
+      if (x.cancelled && action === 'record') return conflict();
       if (action === 'record' && text(topic, 500) && text(progress, 800)) {
         x.topic = topic.trim();
         x.progress = progress.trim();
@@ -179,12 +319,14 @@ export function planner(
             entries().some(
               (y) =>
                 y !== x &&
+                !y.cancelled &&
                 overlap(x, y) &&
                 (same(u, findUserById(y.teacher)) ||
                   (booked(y) && (y.child === childId || same(u, findUserById(y.parent))))),
             )
           )
             return conflict();
+          x.reminded = startOf(x) - Date.now() <= 86400000;
           x.parent = u.id;
           x.child = childId;
         } else if (action === 'cancel' && x.parent === u.id) {
@@ -196,7 +338,14 @@ export function planner(
     if (action === 'remove') entries().splice(entries().indexOf(x), 1);
     else x.version++;
     db.commit();
+    if (['book', 'cancel'].includes(action))
+      message(
+        x,
+        action === 'cancel' ? [x.teacher] : [x.teacher, u.id],
+        action === 'book' ? 'Elterngespräch gebucht' : 'Elterngespräch abgesagt',
+      );
     audit(u.id, 'plan.' + action, 'school_plan', x.id, null, { date: x.date });
     res.json({ ok: true });
   });
+  return { events, tick };
 }

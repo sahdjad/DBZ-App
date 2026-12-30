@@ -100,6 +100,63 @@ try {
   }
   assert.ok(base, 'Demo konnte nicht starten');
   browser = await chromium.launch({ executablePath: process.env.PLAYWRIGHT_CHROMIUM || '/usr/bin/chromium' });
+  // Unabhängiger Durchgang mit frischer Klassenbelegung, da er die erste Stunde verändert.
+  if(process.env.QA_SCHOOL_DAY==='1'){
+  await run('Offline erfasste Anwesenheit synchronisiert ohne fremde Korrektur zu überschreiben',async()=>{
+    const p=await pageFor('lehrer',390);
+    try {
+      await go(p,'unterricht');
+      const group=p.getByRole('radiogroup',{name:/Status von Yusuf/});
+      await group.waitFor();
+      const session=(await get(p,'sessions/today')).sessions[0].id;
+      const path='/sessions/'+session+'/attendance';
+      const row=async()=>(await get(p,path.slice(1))).attendance.find(s=>s.studentId==='user_yusuf');
+      await p.context().setOffline(true);
+      await group.getByRole('radio',{name:'Da'}).click();
+      await see(p,/1 vorgemerkt/);
+      await p.getByText(/1 vorgemerkt/).scrollIntoViewIfNeeded();await screenshot(p,'Offline');
+      await save(p,path,()=>p.context().setOffline(false));
+      assert.equal((await row()).status,'present');
+      await p.getByText(/1 vorgemerkt/).waitFor({state:'hidden'});
+      await p.context().setOffline(true);
+      await group.getByRole('radio',{name:'Spät'}).click();
+      await see(p,/1 vorgemerkt/);
+      const other=await pageFor('lehrer');
+      const current=(await get(other,path.slice(1))).attendance.find(s=>s.studentId==='user_yusuf');
+      const update=await other.request.post(base+'/api'+path,{data:{studentId:current.studentId,status:'excused',version:current.version}});
+      assert.ok(update.ok());
+      await other.context().close();
+      const rsp=p.waitForResponse(r=>r.request().method()==='POST'&&r.url().endsWith(path));
+      await p.context().setOffline(false);
+      assert.equal((await rsp).status(),409);
+      assert.equal((await row()).status,'excused');
+      await click(p,'Verwerfen');
+    }finally{await p.context().close();}
+  });
+  await run('Lehrkraft erfasst Gespräch, legt Serie an und sieht den Kalendereintrag',async()=>{
+    const p=await pageFor('lehrer',390);
+    try {
+      await go(p,'schulbetrieb?ansicht=lernen');
+      await p.locator('summary').filter({hasText:'Yusuf'}).first().click();
+      await p.locator('details.learning-person[open] summary').filter({hasText:'Elterngespräche'}).first().click();
+      await p.locator('input[name=date]:visible').first().fill(new Date().toLocaleDateString('sv-SE'));
+      await p.locator('textarea[name=agreement]:visible').fill('Gemeinsam wiederholen');
+      await save(p,'/meeting',()=>click(p,'Gespräch dokumentieren'));
+      await see(p,/Gemeinsam wiederholen/);
+      await go(p,'schulplan');
+      await p.getByText('Stunde planen',{exact:true}).click();
+      await p.locator('input[name=subject]').fill('Arabisch');
+      await p.locator('input[name=weeks]').fill('4');
+      const saved=await save(p,'/plan/class_3',()=>click(p,'Speichern'));
+      assert.equal(saved.count,4);
+      await see(p,/Arabisch · Serie/);
+      await screenshot(p,'Serie');
+      await go(p,'kalender');
+      await see(p,'Zum Plan');
+      await screenshot(p,'Kalender29');
+    }finally{await p.context().close();}
+  });
+  } else {
   await run('Profilfilter und Bilanz', async()=>{
     const p=await pageFor('eltern',390), l=await pageFor('leitung',820);
     try{
@@ -688,9 +745,9 @@ try {
       if (path === 'assignments') await screenshot(p, 'Wieder-verbunden');
     } finally { await p.context().close(); }
   });
-  // Höchstens vier Browserkontexte gleichzeitig auf kleinen CI-Maschinen starten.
-  for (let i = 0; i < retries.length; i += 4) {
-    await Promise.all(retries.slice(i, i + 4).map(retryCheck));
+  // Höchstens zwei Browserkontexte gleichzeitig auf kleinen CI-Maschinen starten.
+  for (let i = 0; i < retries.length; i += 2) {
+    await Promise.all(retries.slice(i, i + 2).map(retryCheck));
   }
   await run('Fehlgeschlagene Zustimmung bleibt offen, erneutes Speichern startet weder Kamera noch Mikrofon', async () => {
     const p = await pageFor('schueler', 393, false);
@@ -1443,7 +1500,7 @@ try {
       await go(teacher,'schulbetrieb?ansicht=lernen');
       await teacher.getByLabel('Klasse filtern').selectOption('class_3');
       await teacher.locator('summary').filter({hasText:'Yusuf'}).first().click();
-      const f=teacher.locator('details[open] form').first();
+      const f=teacher.locator('details.learning-person[open] form').filter({has:teacher.locator('[name=target]')});
       await f.locator('[name=target]').fill('Lesefluss verbessern');
       await f.locator('[name=step]').fill('Pro Woche zwei Absätze vorlesen');
       await f.locator('[name=due]').fill(new Date(Date.now()+7*86400000).toISOString().slice(0,10));
@@ -1506,6 +1563,7 @@ try {
       } finally {await p.context().close();}
     }
   });
+  }
   await run('Keine unerwarteten Browserfehler', () => assert.deepEqual(errors, []));
   console.log(`${results.filter(Boolean).length}/${results.length} Abläufe bestanden`);
 } finally {

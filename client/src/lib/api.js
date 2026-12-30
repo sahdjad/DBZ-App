@@ -1,3 +1,4 @@
+import {forgetAttendance} from './attendanceDrafts.js';
 // Schmaler Fetch-Wrapper für die DBZ-App-API.
 
 // Kaltstart des kostenlosen Servers: Die erste Anfrage nach einer Pause kann
@@ -63,7 +64,7 @@ let cacheOwner = null;
 const KEEPS_CACHE = /^\/(notifications\/read-route|quran\/last-read|push\/|recitation-sessions|me\/(consent|guide)$)/;
 export function setCacheOwner(id) {
   const next = id || null;
-  if (next !== cacheOwner) { clearCache(); cacheOwner = next; }
+  if (next !== cacheOwner) { forgetAttendance(); clearCache(); cacheOwner = next; }
 }
 /** Letzter geladener Stand eines GET-Pfads der aktuellen Person (oder null). */
 export function peek(path) {

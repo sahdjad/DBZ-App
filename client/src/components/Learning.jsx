@@ -134,8 +134,8 @@ export function Learning({ id }) {
         </label>
       </div>
       {!matches.length && <p role="status">Keine passenden Schüler.</p>}
-      {rows.map(r => (
-          <details key={r.id} hidden={!matches.includes(r)} className="learning-person border-b border-line">
+      {matches.map(r => (
+          <details key={r.id} className="learning-person border-b border-line">
             <summary className="school-row">
               <ChevronRight className="school-caret" size={18} aria-hidden="true"/>
               <strong>{r.name}</strong>
@@ -183,6 +183,26 @@ export function Learning({ id }) {
               </tbody>
             </table>
             </div>
+            {r.current.exams>0&&<p className="text-sm py-2">{r.current.exams} freigegebene Prüfungen · Ø {r.current.score} % in 28 Tagen</p>}
+            {r.goals.length>0&&<p className="py-2 text-sm">Förderplan · {r.goals.filter(g=>g.done).length} von {r.goals.length} Zielen erreicht</p>}
+            {r.meetings&&<details className="border-y border-line">
+              <summary className="school-row">Elterngespräche · {r.meetings.length}</summary>
+              {[...r.meetings].sort((a,b)=>b.date.localeCompare(a.date)).map(x=><p key={x.id} className="text-sm py-2 whitespace-pre-wrap break-words"><strong>{fmt(x.date)}</strong> · {x.agreement}</p>)}
+              <form className="space-y-2 pb-4" onSubmit={async e=>{
+                e.preventDefault();const form=e.currentTarget;
+                wait(true);
+                try{
+                  const {note}=await api.post(path+'/meeting',{studentId:r.id,...Object.fromEntries(new FormData(form))});
+                  set(list=>list.map(x=>x.id===r.id?{...x,meetings:[note,...x.meetings]}:x));
+                  form.reset();toast.push('Gespräch dokumentiert','success');
+                }catch(err){toast.push(err.message,'error')}finally{wait(false)}
+              }}>
+                <label className="block">Gesprächsdatum<input type="date" name="date" required className="input"/></label>
+                <label className="block">Vereinbarung und nächster Schritt<textarea name="agreement" required maxLength={600} className="input"/></label>
+                <p className="text-footnote">Intern für zuständige Klassenlehrkräfte und Systemadministration. Keine Gesundheitsdaten eintragen.</p>
+                <Button type="submit" disabled={busy}>Gespräch dokumentieren</Button>
+              </form>
+            </details>}
             {r.hints.map((h) => (
               <p key={h} className="py-2 text-sm">
                 {h}

@@ -65,6 +65,13 @@ export function schoolOffice(
     );
     const days = db.all('sessions').filter((s) => s.date === date);
     const all = [];
+    const window=yearWin();
+    const scores=new Map();
+    if(isAdmin(req.user))for(const a of db.all('exam_attempts')){
+      if(a.status!=='released'||!Number.isFinite(a.percent)||!a.releasedAt||a.releasedAt.slice(0,10)<window.from)continue;
+      if(!scores.has(a.classId))scores.set(a.classId,[]);
+      scores.get(a.classId).push(a);
+    }
     const classes = allowed.map((c) => {
       const slots = days.filter(s => s.classId === c.id);
       const lesson = slots.find(s => s.status === 'active') ||
@@ -111,16 +118,20 @@ export function schoolOffice(
         const stats = {
           id: u.id,
           name: u.name,
-          ...attendanceStats(u.id, yearWin(), { classId: c.id, includeExtra: true }),
+          ...attendanceStats(u.id, window, { classId: c.id, includeExtra: true }),
         };
         if (c.kind !== 'extra') all.push(stats);
         return { ...stats, rates: rates([stats]), todayStatus: today ? rec?.status || (absent ? 'excused' : 'open') : null };
       });
       const faculty = teachers(c);
+      const ids=new Set(roster.map(s=>s.id));
+      const graded=(scores.get(c.id)||[]).filter(a=>ids.has(a.studentId));
+      const performance=new Set(graded.map(a=>a.studentId)).size>=3?
+        {count:graded.length,average:Math.round(graded.reduce((n,a)=>n+a.percent,0)/graded.length)}:undefined;
       return {
         id: c.id,
         name: c.name,
-        capacity: c.capacity || null,
+        capacity: c.capacity || null,performance,
         size: roster.length,
         today,
         ended: lesson?.status === 'ended',

@@ -27,6 +27,9 @@ const CATS = {
 const SCHOOL_COLOR = '#15653F';
 function eventColor(e) {
   if (['exam', 'holiday'].includes(e.category)) return CATS[e.category].color;
+  if(e.cancelled)return '#b6402e';
+  if(e.planKind==='meeting')return '#8055bd';
+  if(e.planKind==='lesson')return '#137454';
   if (e.scope === 'class') return e.color || '#2563EB';
   if (e.scope === 'school') return SCHOOL_COLOR;
   if (e.type === 'lesson') return '#15653F';
@@ -196,7 +199,7 @@ export default function Kalender() {
 function Legend({ events }) {
   // Klassenfarben aus den geladenen Terminen (Leitung/Admin sehen so auf
   // einen Blick, bei welcher Klasse was stattfindet).
-  const classColors = [...new Map((events || []).filter((e) => e.scope === 'class').map((e) => [e.className, e.color])).entries()];
+  const classColors = [...new Map((events || []).filter((e) => e.scope === 'class').map((e) => [e.className, e.color||eventColor(e)])).entries()];
   return (
     <div className="flex flex-wrap gap-3 mt-4 text-xs text-sage-muted">
       <span className="flex items-center gap-1.5"><Dot c="#15653F" /> Unterricht / DBZ (ganze Schule)</span>
@@ -213,9 +216,9 @@ const Dot = ({ c }) => <span className="h-2 w-2 rounded-full" style={{ backgroun
 function MonthView({ cursor, setCursor, today, selected, setSelected, byDate, onAdd }) {
   const first = new Date(cursor.getFullYear(), cursor.getMonth(), 1);
   const start = addDays(first, -mondayIndex(first));
-  const grid = Array.from({ length: 42 }, (_, i) => addDays(start, i));
+  const grid = Array.from({ length: Math.max(35,7*Math.ceil((mondayIndex(first)+new Date(cursor.getFullYear(),cursor.getMonth()+1,0).getDate())/7)) }, (_, i) => addDays(start, i));
   return (
-    <div className="grid grid-cols-7 gap-y-1">
+    <div className="month-days grid grid-cols-7 gap-y-1">
       {WEEKDAYS.map((w) => <div key={w} className="text-center text-caption font-semibold text-sage-muted pb-2 border-b border-line/70 mb-1">{w}</div>)}
       {grid.map((d) => {
         const inMonth = d.getMonth() === cursor.getMonth();
@@ -381,6 +384,7 @@ function DayAgenda({ events, onEvent, onDecide }) {
               </div>
             </div>
           </button>
+          {e.planId&&<a href={'#/schulplan?klasse='+encodeURIComponent(e.classId)+(e.planKind==='meeting'?'&tab=meeting':'')} className="min-h-11 inline-flex items-center text-mint-light text-sm">Zum Plan</a>}
           {e.canApprove && (
             <div className="flex gap-1 shrink-0">
               <Button size="sm" onClick={() => onDecide(e, true)}><Check size={15} /> Bestätigen</Button>

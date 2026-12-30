@@ -236,6 +236,10 @@ function TeacherHome({ d }) {
   const openCount = todo.reduce((s, t) => s + (t.n || 0), 0);
   return (
     <>
+      {openCount>0&&<Link className="staff-next" to={todo[0].to}>
+        <span><small>{openCount} offene Vorgänge</small><strong>{todo[0].label}</strong></span>
+        <span className="flex items-center gap-2">{todo[0].n}<ChevronRight size={20}/></span>
+      </Link>}
       {sub && <div className="home-sub">
         <Clock size={19} aria-hidden="true" />
         <span>{d.user.validUntil ? 'Vertretung bis ' + d.user.validUntil.split('-').reverse().join('.') : 'Vertretung ohne Enddatum'}</span>

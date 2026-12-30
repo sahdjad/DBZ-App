@@ -24,3 +24,7 @@ Koranschule,Stundenplan,Klassenbuch,Hausaufgaben,Eltern,Anwesenheit,Quran,Lernen
 ## Vor der Einreichung
 
 Die fünf Bilder im Ordner store sind Browseraufnahmen mit Demodaten in 1320 × 2868 Pixeln. Sie zeigen Schüler, Kalender, Familie, Lehrkraft und Leitung. Für die Einreichung mit dem signierten iOS-Build abgleichen, insbesondere die native Leiste, Systemränder und Berechtigungen. Die Store-Datenschutzangaben, die Geräteauswahl und den Zugang für die Prüfung gesondert bestätigen. Keine Zugangsdaten in diesen Text übernehmen.
+
+## Entwurf für die Versionshinweise
+
+Der Kalender zeigt geplante Stunden, Vertretungen und Ausfälle. Familien und Lehrkräfte finden gebuchte Sprechzeiten im Kalender. Lehrkräfte können wiederkehrende Stunden anlegen und bei einer kurzen Netzunterbrechung Anwesenheiten in der geöffneten Stunde vormerken. Lass die Ansicht bis zum erfolgreichen Abgleich geöffnet.

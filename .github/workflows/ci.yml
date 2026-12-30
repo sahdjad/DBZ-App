@@ -42,3 +42,4 @@ jobs:
         run: |
           npm install --no-save --ignore-scripts --no-audit playwright-core@1.56.1
           PLAYWRIGHT_CHROMIUM=$(which google-chrome) node e2e/qa.mjs
+          QA_SCHOOL_DAY=1 PLAYWRIGHT_CHROMIUM=$(which google-chrome) node e2e/qa.mjs

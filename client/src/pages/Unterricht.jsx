@@ -1,3 +1,4 @@
+import {pendingFor,queueAttendance,discardAttendance,syncAttendance} from '../lib/attendanceDrafts.js';
 import { useSearchParams } from 'react-router-dom';
 import AttendanceNote from '../components/AttendanceNote.jsx';
 import { useEffect, useState, useCallback, useRef } from 'react';
@@ -101,7 +102,7 @@ export default function Unterricht() {
       </AppLayout>
     );
   }
-  return <TeacherUnterricht key={requested} requested={requested} selectSession={id => setParams(id ? { sitzung: id } : {}, { replace: true })} />;
+  return <TeacherUnterricht key={user.id+':'+requested} requested={requested} selectSession={id => setParams(id ? { sitzung: id } : {}, { replace: true })} />;
 }
 
 function TeacherUnterricht({ requested, selectSession }) {
@@ -116,8 +117,19 @@ function TeacherUnterricht({ requested, selectSession }) {
   const [sessions, setSessions] = useState(cached.t?.sessions ?? null);
   const [active, setActive] = useState(cached.id ?? null); // session id
   const [conflict, setConflict] = useState(null);
-  const [attendance, setAttendance] = useState(cached.att?.attendance ?? null);
+  const [savedRows, setAttendance] = useState(cached.att?.attendance ?? null);
   const [session, setSession] = useState(cached.att?.session ?? null);
+  const {user}=useAuth();
+  const [,redraw]=useState(0);
+  const [syncError,showError]=useState('');
+  const flushing=useRef(false);
+  const [online,isOnline]=useState(navigator.onLine);
+  const queue=pendingFor(active);
+  const byStudent=new Map(queue.map(x=>[x.studentId,x]));
+  const attendance=savedRows?.map(row=>{
+    const change=byStudent.get(row.studentId);
+    return change?{...row,status:change.status,minutesLate:change.minutesLate}:row;
+  });
   const [qr, setQr] = useState(null);
   const [busy, setBusy] = useState(false);
   useEffect(() => {
@@ -147,20 +159,44 @@ function TeacherUnterricht({ requested, selectSession }) {
     try {
       const d = await api.get(`/sessions/${sid}/attendance`);
       if (seq !== latest.current) return;
-      setAttendanceError(null);
+      setAttendanceError(null);isOnline(true);
       setAttendance(d.attendance);
       setSession(d.session);
       if (!d.session?.hasActiveQr) setQr(null);
       if (d.session?.classId) api.get(`/classes/${d.session.classId}/checkin-qr`)
         .then((qr) => { if (seq === latest.current) setDoor(qr); }).catch(() => {});
     } catch (err) {
-      if (seq === latest.current) setAttendanceError(err);
+      if (seq === latest.current) {
+        if(err.network) isOnline(false);
+        setAttendanceError(err);
+      }
     } finally {
       if (seq === latest.current) pendingAttendance.current = false;
     }
   }, []);
 
+  const flush=useCallback(async()=>{
+    if(!active||flushing.current||!navigator.onLine)return;
+    flushing.current=true;
+    try{
+      const problem=await syncAttendance(active,body=>api.post('/sessions/'+active+'/attendance',body));
+      showError(problem?.error.message||'');
+      redraw(x=>x+1);
+      await loadAttendance(active);
+    }finally{flushing.current=false;}
+  },[active,loadAttendance]);
+  useEffect(()=>{
+    const off=()=>isOnline(false);
+    const on=()=>{isOnline(true);flush();};
+    const warn=e=>{if(pendingFor(active).length){e.preventDefault();e.returnValue='';}};
+    window.addEventListener('offline',off);window.addEventListener('online',on);
+    window.addEventListener('beforeunload',warn);
+    if(pendingFor(active).length && navigator.onLine)flush();
+    const timer=setInterval(()=>{if(!document.hidden&&!syncError&&navigator.onLine&&pendingFor(active).length)flush()},12000);
+    return ()=>{clearInterval(timer);window.removeEventListener('offline',off);window.removeEventListener('online',on);window.removeEventListener('beforeunload',warn)};
+  },[active,flush,syncError]);
   const changeSession = async action => {
+    if(queue.length)return toast.push('Bitte zuerst die vorgemerkten Einträge abgleichen.','error');
     if (busy || !active || session?.id !== active) return;
     setBusy(true);
     try {
@@ -193,7 +229,7 @@ function TeacherUnterricht({ requested, selectSession }) {
   };
 
   useEffect(() => {
-    if (!active || attendanceError) return;
+    if (!active || attendanceError || !online) return;
     loadAttendance(active);
     // Die Wiederholungen eines Abrufs können länger als das Intervall dauern.
     // Ein laufender Abruf muss sein Ergebnis oder seinen Fehler anzeigen können.
@@ -201,22 +237,30 @@ function TeacherUnterricht({ requested, selectSession }) {
       if (!document.hidden && !pendingAttendance.current) loadAttendance(active);
     }, 8000);
     return () => clearInterval(t);
-  }, [active, loadAttendance, attendanceError]);
+  }, [active, loadAttendance, attendanceError, online]);
 
   const setStatus = async (studentId, status, minutesLate) => {
     const row = attendance?.find(r => r.studentId === studentId);
-    if (!row || session?.id !== active) return;
+    if (!row || session?.id !== active || flushing.current) return;
+    const keep=()=>{
+      if(session.status==='ended')return toast.push('Abgeschlossene Stunden nur online korrigieren.','error');
+      queueAttendance({sessionId:active,studentId,status,minutesLate,version:row.version,actor:user.id});
+      redraw(x=>x+1);
+    };
+    if(!navigator.onLine || !online || queue.length){keep();return;}
     try {
       await api.post(`/sessions/${active}/attendance`, { studentId, status, minutesLate, version: row.version });
       setConflict(null);
     } catch (err) {
-      if (err.status === 409) setConflict({ studentId, status, minutesLate, sessionId: active });
+      if(err.network){keep();isOnline(false);}
+      else if (err.status === 409) setConflict({ studentId, status, minutesLate, sessionId: active });
       else toast.push(err.message, 'error');
     } finally { await loadAttendance(active); }
   };
   const selection = useSelection();
   const hasEntry = (r) => Boolean(r.source) || STATUSES.some(([v]) => v === r.status);
   const deleteEntries = async (ids) => {
+    if (queue.length || flushing.current) return toast.push('Vor dem Löschen bitte die Anwesenheit abgleichen.', 'error');
     if (!window.confirm(`${ids.length} Anwesenheitseintrag/-einträge löschen? Die Schüler haben für diese Sitzung dann keinen Eintrag mehr.`)) return;
     let ok = 0;
     for (const sid of ids) {
@@ -229,6 +273,7 @@ function TeacherUnterricht({ requested, selectSession }) {
     loadAttendance(active);
   };
   const resetSession = async () => {
+    if(queue.length)return toast.push('Zuerst abgleichen.','error');
     if (!window.confirm('Diese Sitzung komplett zurücksetzen? Alle Anwesenheitseinträge dieser Sitzung werden gelöscht und die Sitzung steht wieder auf „geplant". (z. B. nach einem Probedurchlauf)')) return;
     try {
       const d = await api.post(`/sessions/${active}/reset`);
@@ -241,7 +286,7 @@ function TeacherUnterricht({ requested, selectSession }) {
 
   // Erst zeigen, wenn Sitzung UND Anwesenheit da sind -- sonst springt die
   // Seite, wenn Knöpfe und Liste nachträglich erscheinen (gemessen: CLS 0,2).
-  if (sessionError || (active && attendanceError)) return <AppLayout title="Unterricht">
+  if (sessionError || (active && attendanceError && !(attendanceError.network && savedRows && session?.id===active))) return <AppLayout title="Unterricht">
     <LoadError error={sessionError || attendanceError} retry={sessionError ? loadSessions : () => loadAttendance(active)} />
   </AppLayout>;
   if (sessions && requested && !active) return <AppLayout title="Unterricht">
@@ -261,6 +306,16 @@ function TeacherUnterricht({ requested, selectSession }) {
   return (
     <AppLayout title="Unterricht">
       <SchoolDayBanner />
+      {(!online||queue.length>0)&&<section className="mb-4 border-l-4 border-status-late pl-4" role="status">
+        <strong>{online?'Abgleich ausstehend':'Offline'} · {queue.length} vorgemerkt</strong>
+        <p className="text-sm">Status und Minuten bleiben nur in diesem Tab bis zum Abgleich. Bei Verbindung wird erneut geprüft. Nicht neu laden oder das Konto wechseln.</p>
+        {syncError&&<p role="alert">{syncError}</p>}
+        {queue.map(x=><div key={x.key} className="flex items-center justify-between flex-wrap gap-2">
+          <span>{savedRows?.find(r=>r.studentId===x.studentId)?.name||'Eintrag'} · {describe(x.status)} {x.minutesLate||''}</span>
+          <button className="min-h-11 text-mint-light" onClick={()=>{if(!flushing.current){discardAttendance(x);redraw(n=>n+1);showError('');}}}>Verwerfen</button>
+        </div>)}
+        <Button size="sm" onClick={flush}>Jetzt abgleichen</Button>
+      </section>}
       {sessions.length > 1 && (
         <Segmented className="w-full mb-4" options={sessions.map((s) => [s.id, s.className])} value={active} onChange={selectSession} />
       )}

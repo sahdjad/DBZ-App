@@ -23,8 +23,13 @@ const tabs = [
 export default function Schulplan() {
   const { user } = useAuth();
   const { data, error, reload } = useSchoolData('/plan');
-  const [selected, select] = useState('');
-  const [tab, choose] = useState('plan');
+  const query = new URLSearchParams(useLocation().search);
+  const [selected, select] = useState(query.get('klasse') || '');
+  const [tab, choose] = useState(
+    query.get('tab') === 'meeting' && ['eltern', 'klassenlehrer', 'vertretung'].includes(user.role)
+      ? 'meeting'
+      : 'plan',
+  );
   const [busy, setBusy] = useState(false);
   const toast = useToast();
   const preferred = useLocation().state?.studentId;
@@ -35,6 +40,7 @@ export default function Schulplan() {
   const meeting = tab === 'meeting';
   const teacher = ['klassenlehrer', 'vertretung'].includes(user.role);
   const parent = user.role === 'eltern';
+  const [limit, more] = useState(40);
   const items =
     group?.items.filter((x) =>
       meeting
@@ -44,6 +50,18 @@ export default function Schulplan() {
   if (tab === 'book') items.reverse();
   async function save(values, item) {
     if (busy) return;
+    if (
+      values.action === 'cancelLesson' &&
+      !window.confirm(
+        'Diese einzelne Stunde als ausgefallen markieren und die Klasse benachrichtigen? Der QR-Zeitraum bleibt unverändert.',
+      )
+    )
+      return;
+    if (
+      values.action === 'substitute' &&
+      !window.confirm('Vertretung einteilen und die Klasse benachrichtigen?')
+    )
+      return;
     if (
       ['remove', 'cancel'].includes(values.action) &&
       !window.confirm(values.action === 'cancel' ? 'Buchung absagen?' : 'Eintrag endgültig löschen?')
@@ -162,6 +180,24 @@ export default function Schulplan() {
                       />
                     </label>
                   </div>
+                  {tab === 'plan' && (
+                    <label className="block">
+                      Anzahl der Wochen
+                      <input
+                        className="input"
+                        type="number"
+                        min="1"
+                        max="40"
+                        defaultValue="1"
+                        name="weeks"
+                        required
+                      />
+                      <small>
+                        Wöchentlich am gleichen Tag, einschließlich des ersten Termins. Auch Ferien zählen.
+                        Jeder Termin bleibt einzeln änderbar.
+                      </small>
+                    </label>
+                  )}
                   {!meeting && (
                     <>
                       <label className="block">
@@ -214,7 +250,7 @@ export default function Schulplan() {
                     : 'Noch keine einzelnen Stunden geplant.'}
               </p>
             )}
-            {items.map((x, i) => (
+            {items.slice(0, limit).map((x, i) => (
               <div key={x.id}>
                 {items[i - 1]?.date !== x.date && (
                   <h3 className="text-lg font-semibold mt-5 mb-2">{day(x.date)}</h3>
@@ -234,7 +270,9 @@ export default function Schulplan() {
                       ) : (
                         <CalendarDays size={17} />
                       )}
+                      {x.cancelled ? 'Entfällt · ' : ''}
                       {x.subject || x.teacher}
+                      {x.series ? ' · Serie' : ''}
                     </h4>
                     {!meeting && (
                       <p className="text-sage-muted text-sm">
@@ -248,7 +286,39 @@ export default function Schulplan() {
                         Intern · {x.progress}
                       </p>
                     )}
-                    {x.editable && (
+                    {x.alternatives && (
+                      <details>
+                        <summary className="school-row text-mint-light">Vertretung oder Ausfall</summary>
+                        {x.alternatives.length ? (
+                          <form onSubmit={submit('substitute', x)} className="space-y-2 pb-3">
+                            <label className="block">
+                              Freie Vertretung
+                              <select name="teacherId" className="input" required>
+                                {x.alternatives.length > 1 && <option value="">Bitte auswählen</option>}
+                                {x.alternatives.map((t) => (
+                                  <option key={t.id} value={t.id}>
+                                    {t.name}
+                                  </option>
+                                ))}
+                              </select>
+                            </label>
+                            <Button disabled={busy} type="submit">
+                              Vertretung einteilen
+                            </Button>
+                          </form>
+                        ) : (
+                          <p>Keine freie Vertretung mit gültiger Klassenzuordnung.</p>
+                        )}
+                        <Button
+                          disabled={busy}
+                          variant="outline"
+                          onClick={() => save({ action: 'cancelLesson' }, x)}
+                        >
+                          Stunde absagen
+                        </Button>
+                      </details>
+                    )}
+                    {x.editable && !x.cancelled && (
                       <details>
                         <summary className="py-3 cursor-pointer text-mint-light">
                           Unterricht dokumentieren
@@ -265,7 +335,7 @@ export default function Schulplan() {
                               disabled={busy}
                               onClick={() => save({ action: 'remove' }, x)}
                             >
-                              Stunde löschen
+                              Fehleintrag löschen
                             </Button>
                           </div>
                         </form>
@@ -330,6 +400,11 @@ export default function Schulplan() {
                 </article>
               </div>
             ))}
+            {items.length > limit && (
+              <Button variant="outline" onClick={() => more((n) => n + 40)}>
+                Weitere Termine anzeigen
+              </Button>
+            )}
           </div>
         </div>
       )}

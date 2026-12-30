@@ -193,7 +193,8 @@ export function computeStanding(data, weights) {
   const sorted = [...active].sort((a, b) => a.quality - b.quality);
   const weak = sorted[0];
   const strong = sorted[sorted.length - 1];
-  let summary = `Vorschlag auf Basis von ${active.map((d) => d.label).join(', ')}.`;
+  let summary = `Unterstützt durch ${evidence} bewertete Leistungen. Vorschlag auf Basis von ${active.map((d) => d.label).join(', ')}.`;
+  if(active.filter(d=>samples[d.key]>0).length===1)summary+=' Die bewerteten Leistungen stammen aus nur einem Bereich. Weitere Beobachtungen einbeziehen.';
   if (weak && weak.quality < 60) summary += ` Schwerpunkt zum Verbessern: ${weak.label} (${weak.detail}).`;
   if (strong && strong.quality >= 80 && strong !== weak) summary += ` Stark: ${strong.label}.`;
 

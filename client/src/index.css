@@ -1545,3 +1545,36 @@ details[open]>.school-row .school-caret {transform:rotate(90deg)}
   .report-metrics td:last-child {white-space:nowrap;}
   .report-sheet .uppercase {break-after:avoid;}
 }
+
+/* Unterricht, Profil und Kalender */
+.student-overview, .staff-next {
+  display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap;
+  gap:1rem; margin-bottom:1.25rem; padding:1.15rem; overflow-wrap:anywhere;
+  border-radius:1.25rem; background:rgb(var(--c-mint) / .075); color:rgb(var(--c-ivory));
+}
+.student-overview dl {display:flex;flex-wrap:wrap;gap:.8rem 1.4rem}
+.student-overview dt, .student-overview p, .staff-next small {font-size:.84rem;color:rgb(var(--c-sage))}
+.student-overview dd {font-size:1.35rem;font-weight:650;font-variant-numeric:tabular-nums}
+.staff-next strong {display:block; font-size:1.1rem;}
+.staff-next > span:last-child {color:rgb(var(--c-mint)); font-weight:650;}
+.month-days button {border-radius:0; border-top:1px solid rgb(var(--c-line)/.7)}
+.month-days button:nth-child(7n), .month-days button:nth-child(7n - 1) {color:rgb(var(--c-sage-muted))}
+.month-days button>span:first-child {font-family:inherit; font-variant-numeric:tabular-nums;}
+.month-days button[aria-pressed=true] {border-radius: .75rem; background:rgb(var(--c-mint)/.08)}
+.month-days button[aria-current=date]>span:first-child {background:#ca352c; color:white;}
+.school-planner article {content-visibility:auto; contain-intrinsic-size:auto 112px}
+@media(min-width:950px) {
+  .school-planner article {padding-block:1.2rem;gap:1.5rem;}
+  .school-planner article>div:first-child {min-width:6.25rem;font-size:1rem}
+  .school-planner article h4 {font-size:1.15rem;font-weight:600;}
+  .month-days button {min-height:5rem}
+}
+@media(max-width:600px){
+  .calendar-agenda {max-height:none;overflow:visible;}
+  .school-calendar-head h2 {flex-basis:100%;}
+  .school-calendar-head button:first-of-type {margin-right:auto;}
+}
+@media(prefers-reduced-motion:no-preference) {
+  .staff-next, .student-overview,.month-days {animation:dbzContentChange .16s ease-out}
+  .month-days button>span:first-child {transition:background-color .14s,color .14s}
+}

@@ -350,7 +350,24 @@ function ManagerView({ active, setActive, busy, setBusy }) {
   return (
     <div className="space-y-4">
       <div className="flex gap-2 flex-wrap items-center">
-        <select disabled={busy} aria-label="Zeitraum" className="input w-auto max-w-full" value={periodId} onChange={(e) => setPeriodId(e.target.value)}>
+        {['leitung','super_admin'].includes(user.role)&&<details className="basis-full border-b border-line">
+          <summary className="school-row text-mint-light">Halbjahreszeitraum anlegen</summary>
+          <form className="flex flex-wrap gap-3 pb-3 items-end" onSubmit={async e=>{
+            e.preventDefault();const f=new FormData(e.currentTarget);
+            const year=Number(f.get('year')),second=f.get('half')==='2';
+            const name=(second?'2.':'1.')+' Halbjahr '+year+'/'+String(year+1).slice(-2);
+            setBusy(true);
+            try{
+              const {period}=await api.post('/report-periods',{name,reportType:'half',startsOn:second?(year+1)+'-02-01':year+'-09-01',endsOn:(year+1)+(second?'-08-31':'-01-31')});
+              setPeriods(old=>[period,...old]);setPeriodId(period.id);toast.push('Zeitraum angelegt','success');
+            }catch(err){toast.push(err.message,'error')}finally{setBusy(false)}
+          }}>
+            <label>Startjahr<input type="number" className="input" min="2000" max="2100" name="year" required defaultValue={new Date().getFullYear()-(new Date().getMonth()<8?1:0)}/></label>
+            <label>Halbjahr<select className="input" name="half"><option value="1">September – Januar</option><option value="2">Februar – August</option></select></label>
+            <Button disabled={busy} type="submit">Zeitraum anlegen</Button>
+          </form>
+        </details>}
+        <select disabled={busy} aria-label="Zeitraum"  className="input w-auto max-w-full" value={periodId} onChange={(e) => setPeriodId(e.target.value)}>
           {periods.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
         </select>
         {classes.length > 1 && (

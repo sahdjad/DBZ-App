@@ -55,6 +55,8 @@ const emptyDb = () => ({
   sessions: [], // Unterrichtssitzungen (lesson_sessions)
   learning_goals: [],
   school_plan: [],
+  school_archives: [],
+  learning_meetings: [],
   quiz_games: [],
   class_weeks: [],
   attendance: [], // attendance_records

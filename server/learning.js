@@ -23,6 +23,19 @@ export function learning(
     canManageClass(u, id) && visibleClasses(u).some((c) => c.id === id && c.active !== false);
   const participants = (id) => db.all('users').filter((s) => activeStudentIn(s, id));
   const goals = (s, c) => db.all('learning_goals').filter((g) => g.studentId === s && g.classId === c);
+  const canDocument=(u,id,child)=>['klassenlehrer','super_admin'].includes(u.role)&&staff(u,id)&&
+    activeStudentIn(findUserById(child),id)&&!cannotAssess(u,child);
+  router.post('/learning/:classId/meeting',requireAuth,(req,res)=>{
+    const classId=req.params.classId;
+    const {studentId,date,agreement}=req.body||{};
+    if(!canDocument(req.user,classId,studentId))return res.sendStatus(403);
+    if(!validDay(date)||date>todayKey()||typeof agreement!=='string'||!agreement.trim()||agreement.length>600)
+      return res.status(400).json({error:'Gesprächsdatum und Vereinbarung prüfen.'});
+    const note={id:newId('talk'),studentId,classId,date,agreement:agreement.trim(),author:req.user.id};
+    db.insert('learning_meetings',note);
+    audit(req.user.id,'learning.meeting','meeting',note.id,null,{date});
+    res.json({note:{date,id:note.id,agreement:note.agreement}});
+  });
   router.get('/learning/:classId', requireAuth, (req, res) => {
     const id = req.params.classId;
     if (!staff(req.user, id)) return res.sendStatus(403);
@@ -32,11 +45,11 @@ export function learning(
         const span = (offset) => {
           const from = addDays(now, -27 - offset),
             to = addDays(now, -offset);
-          const { attendance: a, homework: h } = reportData(s.id, { from, to }, id);
+          const { attendance: a, homework: h, exams } = reportData(s.id, { from, to }, id);
           return {
             from,
             to,
-            days: a.sessions,
+            days: a.sessions, exams:exams?.count||0, score:exams?.count?exams.avgPercent:null,
             late: a.late,
             missing: a.unexcused,
             excused: a.excused,
@@ -81,6 +94,8 @@ export function learning(
           previous,
           hints,
           history,
+          meetings:canDocument(req.user,id,s.id)?db.all('learning_meetings')
+            .filter(x=>x.studentId===s.id&&x.classId===id).map(({date,id,agreement})=>({date,id,agreement})):undefined,
           goals: goals(s.id, id),
           editable: ['klassenlehrer', 'super_admin'].includes(req.user.role) && !cannotAssess(req.user, s.id),
         };
@@ -190,5 +205,6 @@ export function learningHints(current) {
   if (current.late >= 3) hints.push('Ankunftszeit besprechen und ein erreichbares Ziel setzen.');
   if (current.homework >= 2) hints.push('Aufgabenumfang und Zugang zu Materialien prüfen.');
   if (current.excused >= 3) hints.push('Nachholmaterial anbieten.');
+  if(current.exams>=3&&current.score!=null&&current.score<50)hints.push('Prüfungsaufgaben gemeinsam durchgehen und Verständnis prüfen.');
   return hints;
 }

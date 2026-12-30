@@ -33,6 +33,13 @@ function start() {
   return slot;
 }
 
+// Die erste Anmeldung muss nicht auf den Start des Worker-Moduls warten.
+export function warmPasswordWorkers(){
+  while(!disabled && workers.size<capacity){
+    try{start().thread.unref();}catch{disabled=true;}
+  }
+}
+
 function dispatch() {
   while (queue.length) {
     let slot = [...workers].find((s) => !s.job);

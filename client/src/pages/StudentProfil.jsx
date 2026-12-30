@@ -75,6 +75,12 @@ export default function StudentProfil() {
       )}
       {isAdmin && tab === 'steckbrief' && <PersonAdminPanel userId={id} viewer={user} />}
       {(!isAdmin || tab === 'lernstand') && (<>
+      <header className="student-overview">
+        <div><h2 className="text-title2 font-semibold">{data.student.name}</h2><p>{data.student.classNames.join(' · ')}</p></div>
+        <dl><div><dt>Teilnahme</dt><dd>{a.sessions?rate(a)+' %':'–'}</dd></div>
+        <div><dt>Bestanden</dt><dd>{passed} / {data.assignments.length}</dd></div>
+        <div><dt>Überarbeiten</dt><dd>{corrections}</dd></div></dl>
+      </header>
       <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
         {/* Anwesenheit */}
         <Card className="p-4 sm:p-5">

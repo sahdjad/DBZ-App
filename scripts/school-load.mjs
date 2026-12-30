@@ -33,9 +33,9 @@ if (!process.send && process.argv[2] !== '--isolated') {
   const { issueToken } = await import('../server/auth.js');
   const { DEFAULT_ORG } = await import('../server/content.js');
   db.insert('organizations', { ...DEFAULT_ORG });
-  const users = Array.from({ length: 500 }, (_, i) => {
-    const classId = 'k' + Math.floor(i / 20);
-    if (i % 20 === 0)
+  const users = Array.from({ length: 1000 }, (_, i) => {
+    const classId = 'k' + Math.floor(i / 40);
+    if (i % 40 === 0)
       db.all('classes').push({
         id: classId,
         name: classId,
@@ -67,7 +67,22 @@ if (!process.send && process.argv[2] !== '--isolated') {
   const server = createApp().listen(0, '127.0.0.1');
   await new Promise((resolve) => server.once('listening', resolve));
   try {
-    for (const n of [100, 250, 500]) {
+    const {hashPassword}=await import('../server/auth.js');
+    const {warmPasswordWorkers}=await import('../server/passwordCheck.js');
+    warmPasswordWorkers();
+    const pw=randomUUID();
+    const passwordHash=await hashPassword(pw);
+    const accounts=db.all('users').slice(0,8);
+    const loginStart=performance.now();
+    await Promise.all(accounts.map(async (u,i)=>{
+      u.email='demo'+i+'@test.invalid';u.passwordHash=passwordHash;
+      const response=await fetch('http://127.0.0.1:'+server.address().port+'/api/auth/login',{
+        method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({email:u.email,password:pw})});
+      assert.equal(response.status,200);
+      assert.equal((await response.json()).user.id,u.id);
+    }));
+    console.log(JSON.stringify({logins:accounts.length,totalMs:Math.round(performance.now()-loginStart)}));
+    for (const n of [100, 250, 500, 1000]) {
       const start = performance.now();
       const results = await Promise.allSettled(
         users.slice(0, n).map(async ({ id, cookie }) => {
@@ -164,23 +179,23 @@ if (!process.send && process.argv[2] !== '--isolated') {
       }),
     );
     const rows = db.all('attendance');
-    assert.equal(rows.length, 500);
-    assert.equal(new Set(rows.map((r) => r.studentId)).size, 500);
-    assert.ok(rows.every((r) => r.classId === 'k' + Math.floor(Number(r.studentId.slice(1)) / 20)));
+    assert.equal(rows.length, 1000);
+    assert.equal(new Set(rows.map((r) => r.studentId)).size, 1000);
+    assert.ok(rows.every((r) => r.classId === 'k' + Math.floor(Number(r.studentId.slice(1)) / 40)));
     console.log(
       JSON.stringify({
-        scans: 520,
+        scans: 1020,
         teachers: 30,
         directors: 3,
         unique: rows.length,
-        p95ms: results.sort((a, b) => a - b)[525],
+        p95ms: results.sort((a, b) => a - b)[Math.ceil(results.length*0.95)-1],
         totalMs: Math.round(performance.now() - start),
       }),
     );
     // Vier abgeschlossene Wochen, je eine Stunde pro Klasse, plus heutiger QR-Lauf.
     const { schoolTick } = await import('../server/api.js');
     const parents = [];
-    for (let i=0; i<100; i++) {
+    for (let i=0; i<200; i++) {
       const u = { id:'family'+i, name:'Familie '+i, role:'eltern', status:'active',
         childIds:users.slice(i*5,i*5+5).map(x=>x.id), familyReminders:i%2===0, classIds:[] };
       db.all('users').push(u);
@@ -195,10 +210,10 @@ if (!process.send && process.argv[2] !== '--isolated') {
       day.setDate(day.getDate()-2-7*(i-1));
       for (const c of db.all('classes')) {
         const sessionId=c.id+'w'+i;
-        const expectedIds=users.slice(Number(c.id.slice(1))*20,Number(c.id.slice(1))*20+20).map(u=>u.id);
+        const expectedIds=users.slice(Number(c.id.slice(1))*40,Number(c.id.slice(1))*40+40).map(u=>u.id);
         db.all('sessions').push({id:sessionId,classId:c.id,status:'ended',date:day.toLocaleDateString('sv-SE'),expectedIds});
         expectedIds.forEach((studentId,j)=>{
-          const status=['late','unexcused','excused','remote','left_early'][j] || 'present';
+          const status=['late','unexcused','excused','remote','left_early'][j%20] || 'present';
           db.all('attendance').push({id:sessionId+'_'+j,sessionId,classId:c.id,studentId,status,minutesLate:j===0?18:0});
         });
       }
@@ -207,7 +222,7 @@ if (!process.send && process.argv[2] !== '--isolated') {
     schoolTick();
     assert.equal(db.all('class_weeks').length,25);
     const alerts=db.all('notifications').filter(n=>n.type==='family_weekly');
-    assert.equal(alerts.length,25);
+    assert.equal(alerts.length,50);
     assert.deepEqual(new Set(alerts.map(a=>a.userId)),new Set(parents.filter((_,i)=>i%4===0).map(p=>p.u.id)));
     const get=async (u,path,status=200)=>{
       const r=await fetch('http://127.0.0.1:'+server.address().port+'/api/'+path,{headers:{cookie:u.cookie}});
@@ -235,12 +250,12 @@ if (!process.send && process.argv[2] !== '--isolated') {
     }));
     planTimes.sort((a,b)=>a-b);
     console.log(JSON.stringify({schoolPlan:1000,requests:planTimes.length,p95ms:planTimes[Math.ceil(planTimes.length*.95)-1]}));
-    for(const director of staff.slice(30)) assert.equal((await get(director,'office')).people,500);
+    for(const director of staff.slice(30)) assert.equal((await get(director,'office')).people,1000);
     for(const [i,t] of staff.slice(0,25).entries()){
       const {rows}=await get(t,'learning/k'+i);
-      assert.equal(rows.length,20);
+      assert.equal(rows.length,40);
       const count = Math.min(4,Math.floor((27-(new Date(date+"T12:00:00").getDay()+6)%7-2)/7)+1);
-      assert.equal(rows.find(r=>r.id==="s"+(i*20)).current.minutes,18*count + db.all('attendance').find(a=>a.studentId==='s'+(i*20)).minutesLate);
+      assert.equal(rows.find(r=>r.id==="s"+(i*40)).current.minutes,18*count + db.all('attendance').find(a=>a.studentId==='s'+(i*40)).minutesLate);
       await get(t,'learning/k'+((i+1)%25),403);
     }
     for(const p of parents) {
@@ -248,7 +263,7 @@ if (!process.send && process.argv[2] !== '--isolated') {
       assert.equal((await get(p,'learning-work')).enabled,p.u.familyReminders);
       assert.equal((await get(p,'notifications')).items.some(n=>n.type==='family_weekly'),alerts.some(a=>a.userId===p.u.id));
     }
-    console.log(JSON.stringify({weeks:4,classes:25,entries:2000,families:100,weeklySummaries:25,alerts:alerts.length}));
+    console.log(JSON.stringify({weeks:4,classes:25,entries:4000,families:200,weeklySummaries:25,alerts:alerts.length}));
   } finally {
     server.close();
     server.closeAllConnections();

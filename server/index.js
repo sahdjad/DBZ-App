@@ -4,6 +4,7 @@ import {fileURLToPath} from 'node:url';
 // zusätzlich das gebaute Frontend (client/dist) und die API auf einem Port aus.
 
 import './tz.js';
+import {warmPasswordWorkers} from './passwordCheck.js';
 import { schoolTick } from './api.js';
 import { createApp } from './app.js';
 import { seed, removeLegacyDemoAccounts } from './seed.js';
@@ -33,6 +34,7 @@ process.on('uncaughtException', (err) => console.error('[uncaughtException]', er
 
 // Datenbestand aus dem aktiven Backend (Supabase oder lokale Datei) laden,
 // bevor irgendein Code darauf zugreift.
+warmPasswordWorkers();
 await initStore();
 await ensureFileBucket(); // Datei-Bucket (Supabase Storage) sicherstellen
 await seed();
