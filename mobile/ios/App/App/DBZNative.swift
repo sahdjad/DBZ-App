@@ -82,15 +82,24 @@ final class DBZRootController: UIViewController, UITabBarDelegate {
     }
 
     func showBar(_ visible: Bool) {
+        guard tabBar.isHidden == visible else { return }
         tabBar.isHidden = !visible
+        tabBar.accessibilityElementsHidden = !visible
     }
 
     /// Bereiche setzen (vom Plugin aufgerufen, Hauptthread).
     func configure(tabs: [[String: Any]], active: Int, dark: Bool? = nil) {
         // Hell/Dunkel folgt der Wahl in der App (Konto → Darstellung). Nur die Leiste,
         // nicht die Webansicht – sonst bliebe „System“ in der Web-Oberfläche hängen.
-        if let dark { tabBar.overrideUserInterfaceStyle = dark ? .dark : .light }
+        if let dark {
+            let style: UIUserInterfaceStyle = dark ? .dark : .light
+            if tabBar.overrideUserInterfaceStyle != style { tabBar.overrideUserInterfaceStyle = style }
+        }
         let newPaths = tabs.compactMap { $0["path"] as? String }
+        guard !tabs.isEmpty, newPaths.count == tabs.count else {
+            showBar(false)
+            return
+        }
         if newPaths != paths || (tabBar.items?.count ?? 0) != tabs.count {
             paths = newPaths
             let items = tabs.enumerated().map { index, tab -> UITabBarItem in
@@ -100,6 +109,7 @@ final class DBZRootController: UIViewController, UITabBarDelegate {
                     image: UIImage(systemName: symbol),
                     selectedImage: UIImage(systemName: symbol + ".fill") ?? UIImage(systemName: symbol)
                 )
+                item.accessibilityIdentifier = "dbz.tab." + newPaths[index]
                 item.tag = index
                 return item
             }
@@ -107,7 +117,13 @@ final class DBZRootController: UIViewController, UITabBarDelegate {
         }
         for (index, tab) in tabs.enumerated() where index < (tabBar.items?.count ?? 0) {
             let badge = tab["badge"] as? Int ?? 0
-            tabBar.items?[index].badgeValue = badge > 0 ? (badge > 99 ? "99+" : String(badge)) : nil
+            guard let item = tabBar.items?[index] else { continue }
+            let title = tab["title"] as? String ?? ""
+            if item.title != title { item.title = title }
+            let value = badge > 0 ? (badge > 99 ? "99+" : String(badge)) : nil
+            if item.badgeValue != value { item.badgeValue = value }
+            let label = badge > 0 ? title + ", " + String(badge) + " ungelesen" : title
+            if item.accessibilityLabel != label { item.accessibilityLabel = label }
         }
         // Nur bei echter Änderung neu auswählen – sonst stört es die laufende Druck-Animation.
         let target = (active >= 0 && active < (tabBar.items?.count ?? 0)) ? tabBar.items?[active] : nil
