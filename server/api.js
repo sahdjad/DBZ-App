@@ -1,4 +1,5 @@
 import {planner} from './planner.js';
+import {attendanceKey} from './auth.js';
 import { archiveStatus } from './archiveStatus.js';
 import {learning} from './learning.js';
 import {mountQuiz} from './quiz.js';
@@ -530,7 +531,26 @@ function ensureClassCheckinCode(klass) {
 //   'too_early'  -> vor dem Fenster: Check-in ablehnen (nicht zu früh einchecken)
 //   'wrong_day'  -> heute kein Unterrichtstag: ablehnen
 // Nach Unterrichtsende ist ein neuer Scan erst nach expliziter Öffnung möglich.
+function schoolHoliday(date){
+  const day=new Date(date+'T00:00:00');
+  return db.all('events').some(e=>e.scope==='school' && e.status==='approved' && e.category==='holiday' && e.allDay && expandEvent(e,day,day).length);
+}
+// Eine Absage betrifft den Tages-Check-in nur, wenn der reguläre Block
+// vollständig abgedeckt ist oder es an dem Tag keinen Regelunterricht gibt.
+function noClass(s){
+  if(schoolHoliday(s.date))return true;
+  const slots=db.all('school_plan').filter(x=>x.kind==='lesson'&&x.classId===s.classId&&x.date===s.date);
+  if(!slots.length||slots.some(x=>!x.cancelled))return false;
+  const c=findClass(s.classId), shared=schoolDayOn(s.date);
+  if(!shared&&c?.weekday!==new Date(s.date+'T12:00:00').getDay())return true;
+  const block=shared||c;
+  let cursor=block?.startTime;
+  if(!cursor||!block.endTime)return false;
+  for(const x of slots.sort((a,b)=>a.start.localeCompare(b.start)))if(x.start<=cursor&&x.end>cursor)cursor=x.end;
+  return cursor>=block.endTime;
+}
 function doorCheckinOpen(session) {
+  if(session&&noClass(session))return {open:false,code:'cancelled',reason:'Unterricht entfällt.'};
   const now = Date.now();
   if (!session) return { open: false, reason: 'Heute ist kein Unterricht geplant.', code: 'no_session' };
   if (session.date !== todayKey() || !activeClass(session.classId)) return { open: false, code: 'wrong_day' };
@@ -907,6 +927,8 @@ router.post('/me/export', requireAuth, async (req, res) => {
     account: { name, email, role, studentNumber, createdAt },
     schoolPlan: db.all('school_plan').filter(x=>[x.teacher,x.parent,x.child].includes(user.id))
       .map(({date,start,end,kind,subject})=>({date,start,end,kind,subject})),
+    learningGoals:own('learning_goals').map(({target,step,due,done})=>({target,step,due,done})),
+    releasedReports:own('student_reports').filter(r=>r.status==='released').map(({periodName,grades,teacherComment})=>({periodName,grades,teacherComment})),
     attendance: own('attendance').map(a => ({ date: dates.get(a.sessionId), status: a.status, minutesLate: a.minutesLate })),
     submissions: own('submissions').map(s => ({ title: titles.get(s.assignmentId), status: s.status, submittedAt: s.submittedAt })),
     practice: db.all('recitation_sessions').filter(r => r.userId === user.id)
@@ -1388,7 +1410,8 @@ function sessionView(s, klass, user) {
     status: s.status,
     startedAt: s.startedAt,
     endedAt: s.endedAt,
-    hasActiveQr:
+    cancelled:noClass(s),
+    hasActiveQr:!noClass(s)&&
       s.status === 'active' && s.date === todayKey() && !!s.qr && !s.qr.revoked && new Date(s.qr.expiresAt).getTime() > Date.now(),
     checkinOpenUntil: s.status !== 'ended' && s.date === todayKey() && Date.parse(s.checkinOpenUntil) > Date.now() ? s.checkinOpenUntil : null,
     doorOpen: doorCheckinOpen(s).open,
@@ -1409,6 +1432,7 @@ function liveSession(req, res, next) {
   if (!canManageClass(req.user, s.classId)) return res.status(403).json({ error: 'Kein Zugriff' });
   if (s.date !== todayKey() || !activeClass(s.classId))
     return res.status(409).json({ error: 'Diese Unterrichtsstunde ist nicht mehr aktuell. Bitte neu laden.' });
+  if(noClass(s)&&!req.path.endsWith('/end'))return res.status(409).json({error:'Unterricht entfällt.'});
   req.lesson = s;
   next();
 }
@@ -1426,7 +1450,7 @@ router.post('/sessions/:id/start', requireAuth, liveSession, (req, res) => {
 });
 
 function provisional(s,studentId,approved) {
-  if(s.status!=='active' || !s.expectedIds?.includes(studentId)) return null;
+  if(noClass(s)||s.status!=='active' || !s.expectedIds?.includes(studentId)) return null;
   if(approved.includes('absent')) return 'excused';
   if(approved.includes('late')) return 'expected';
   if(Date.now() < Date.parse(s.scheduledStart)+(sessionRules(s).lateAfterMinutes+1)*60000) return null;
@@ -1438,7 +1462,7 @@ function finishLesson(s,actor) {
   const approved=approvedFor(s.classId,s.date);
   const pending=new Set(db.all('absence_requests').filter(r=>r.classId===s.classId&&r.sessionDate===s.date&&['pending','needs_info'].includes(r.status)).map(r=>r.studentId));
   let added=0;
-  for(const studentId of s.expectedIds||[]){
+  for(const studentId of noClass(s)?[]:s.expectedIds||[]){
     if(taken.has(studentId)||pending.has(studentId)||!activeStudentIn(findUserById(studentId),s.classId))continue;
     const status=approved.get(studentId)?.includes('absent')?'excused':'unexcused';
     db.all('attendance').push({id:newId('att'),sessionId:s.id,classId:s.classId,studentId,status,minutesLate:0,source:'closing',updatedAt:now,checkInAt:null});
@@ -1612,7 +1636,8 @@ router.post('/checkin', requireAuth, requireRole(STUDENT_ROLES), (req, res) => {
     session.startedAt=now;
     session.autoFinish=Date.parse(session.scheduledEnd)>Date.now() || Date.parse(session.checkinOpenUntil)>Date.now();
   }
-  db.insert('attendance', rec);
+  // Der Audit-Eintrag schreibt beide Änderungen mit einem Commit.
+  db.all('attendance').push(rec);
   audit(req.user.id, 'attendance.checkin', 'attendance', rec.id, null, { status, minutesLate });
   res.json({ status, minutesLate, lateUnexcused, className: findClass(session.classId)?.name });
 });
@@ -1962,7 +1987,7 @@ router.get('/sessions/:id/attendance', requireAuth, (req, res) => {
       note: rec ? rec.note || null : null,
     };
   });
-  res.json({ session: sessionView(s, findClass(s.classId), req.user), attendance: list });
+  res.json({ session: sessionView(s, findClass(s.classId), req.user), attendance: list, draftKey:s.date===todayKey()&&s.status!=='ended'&&!inSandbox()?attendanceKey(req.user,s):undefined });
 });
 
 // Manuelle Anwesenheit setzen/korrigieren (Verwalter, auditiert).
@@ -1970,7 +1995,8 @@ router.post('/sessions/:id/attendance', requireAuth, (req, res) => {
   const s = byId('sessions', req.params.id);
   if (!s) return res.status(404).json({ error: 'Sitzung nicht gefunden' });
   if (!canManageClass(req.user, s.classId)) return res.status(403).json({ error: 'Kein Zugriff' });
-  if(req.body?.offline && (req.body.actor!==req.user.id||s.status==='ended'||s.date!==todayKey()||typeof req.body.version!=='string'))
+  if(noClass(s)&&s.date===todayKey()&&s.status!=='ended')return res.status(409).json({error:'Der Unterricht entfällt. Es werden keine neuen Anwesenheiten eingetragen.'});
+  if(req.body?.offline && (noClass(s)||req.body.actor!==req.user.id||s.status==='ended'||s.date!==todayKey()||typeof req.body.version!=='string'))
     return res.status(409).json({error:'Konto oder Unterricht hat sich geändert. Bitte Einträge prüfen.'});
   const { studentId, status, note } = req.body || {};
   const valid = ['present', 'late', 'excused', 'unexcused', 'left_early', 'remote', 'other'];
@@ -2744,6 +2770,7 @@ function* lessonsFor(classes, from, to) {
   if (!active.length) return;
   for (let d = new Date(from); d <= to; d.setDate(d.getDate() + 1)) {
     const date = localDateKey(d);
+    if(schoolHoliday(date))continue;
     const shared = schoolDayOn(date);
     if (shared) {
       yield { date, id: shared.id, title: shared.title, startTime: shared.startTime, endTime: shared.endTime };
@@ -6287,6 +6314,10 @@ function visibleNote(n, user) {
     return !!g&&activeClass(g.classId)&&activeStudentIn(user,g.classId);
   }
   if(n.type==='family_weekly') return user.role === 'eltern' && user.familyReminders === true && !!user.childIds?.length;
+  if(n.type==='learning_due'){
+    const g=byId('learning_goals',n.refId);
+    return g&&!g.done&&activeClass(g.classId)&&canManageClass(user,g.classId)&&!cannotAssess(user,g.studentId)&&activeStudentIn(findUserById(g.studentId),g.classId);
+  }
   if(n.type==='weekly_review'){
     const w=byId('class_weeks',n.refId);
     return !!w&&activeClass(w.classId)&&canManageClass(user,w.classId);
@@ -8601,6 +8632,7 @@ function applyChangeRequest(cr) {
     const classIds = cr.payload.classIds || (cr.payload.classId ? [cr.payload.classId] : []);
     if (classIds.some((id) => !findClass(id))) throw new Error('Klasse nicht gefunden');
     if (STUDENT_ROLES.includes(role) && classIds.length !== 1) throw new Error('Klasse nicht gefunden');
+    if(STUDENT_ROLES.includes(role)&&!availableSeat(findClass(classIds[0])))throw new Error('Klasse voll oder inaktiv');
     activatePending(u, role, classIds);
     return u.id;
   }
@@ -8608,15 +8640,57 @@ function applyChangeRequest(cr) {
 }
 
 // Wartende offene Registrierungen (ohne Klasse) auflisten/zuweisen/ablehnen.
+function availableSeat(c){
+  return c && c.active!==false&&!isExtraClass(c.id)&&(!c.capacity||targetStudentsOfClass(c.id).length<c.capacity);
+}
+router.post('/admin/pending-registrations/:id/wait',requireAuth,requireRole(ROLES.SUPER_ADMIN,ROLES.LEITUNG),(req,res)=>{
+  const u=findUserById(req.params.id), c=findClass(req.body?.classId);
+  if(!u||u.status!=='pending'||Boolean(req.user.isDemo)!==Boolean(u.isDemo))return res.sendStatus(404);
+  if(pendingPlacement(u.id))return res.status(409).json({error:'Zuweisung wartet auf Freigabe.'});
+  if(req.body?.classId===null)delete u.waiting;
+  else if(!c||c.active===false||isExtraClass(c.id)||!visibleClasses(req.user).some(k=>k.id===c.id))return res.sendStatus(400);
+  else if(u.waiting?.classId!==c.id)u.waiting={classId:c.id,since:new Date().toISOString()};
+  audit(req.user.id,'registration.wait','user',u.id,null,u.waiting);
+  res.json({ok:true});
+});
+router.get('/admin/student-archive',requireAuth,requireRole(ROLES.SUPER_ADMIN,ROLES.LEITUNG),(req,res)=>{
+ const allowed=new Map(visibleClasses(req.user).filter(c=>canManageClass(req.user,c.id)).map(c=>[c.id,c.name]));
+ const pupils=db.all('users').filter(s=>STUDENT_ROLES.includes(s.role)&&s.status!=='pending'&&!cannotAssess(req.user,s.id)&&(!req.user.isDemo||s.isDemo));
+ if(!req.query.id)return res.json({people:pupils.map(({id,name,studentNumber})=>({id,name,studentNumber})).sort((a,b)=>a.name.localeCompare(b.name,'de'))});
+ const pupil=pupils.find(p=>p.id===req.query.id);
+ if(!pupil)return res.sendStatus(404);
+ const years=new Map(), dates=new Map(db.all('sessions').map(s=>[s.id,s.date]));
+ function row(id,date){
+   if(!date||!allowed.has(id))return;
+   const start=Number(date.slice(0,4))-(date.slice(5,7)<'09'?1:0);
+   if(!Number.isInteger(start))return;
+   const key=start+'-'+id;
+   if(!years.has(key))years.set(key,{start,name:allowed.get(id),present:0,late:0,minutes:0,excused:0,unexcused:0,reports:[],exams:[]});
+   return years.get(key);
+ }
+ for(const a of db.all('attendance'))if(a.studentId===pupil.id){
+   const r=row(a.classId,dates.get(a.sessionId));
+   if(!r||!['present','late','excused','unexcused'].includes(a.status))continue;
+   r[a.status]++; if(a.status==='late')r.minutes+=a.minutesLate||0;
+ }
+ for(const a of db.all('exam_attempts'))if(a.studentId===pupil.id&&a.status==='released'&&Number.isFinite(a.percent))row(a.classId,a.releasedAt)?.exams.push(a.percent);
+ for(const a of db.all('student_reports'))if(a.studentId===pupil.id&&a.status==='released'){
+   const period=byId('report_periods',a.periodId);
+   row(a.classId,period?.startsOn||a.releasedAt||a.createdAt)?.reports.push({name:a.periodName||period?.name,grades:(a.grades||[]).filter(g=>g.grade!=null).map(g=>({subject:a.subjects?.find(s=>s.id===g.subject)?.name||g.subject,grade:g.grade}))});
+ }
+ res.json({years:[...years.values()].sort((a,b)=>b.start-a.start)});
+});
 router.get('/admin/pending-registrations', requireAuth, requireRole(ROLES.SUPER_ADMIN, ROLES.LEITUNG), (req, res) => {
   let list = db.all('users').filter((u) => u.status === 'pending');
   if (req.user.isDemo) list = list.filter((u) => u.isDemo);
-  res.json({ users: list.map(publicUser), needsApproval: needsApproval(req.user) });
+  const places=visibleClasses(req.user).filter(c=>c.active!==false&&!isExtraClass(c.id)).map(c=>({id:c.id,name:c.name,free:c.capacity?Math.max(0,c.capacity-targetStudentsOfClass(c.id).length):null}));
+  res.json({ places,users: list.map(u=>({...publicUser(u),waiting:u.waiting})), needsApproval: needsApproval(req.user) });
 });
 
 // Offene Registrierung freischalten: als Schüler einer Klasse (Standard) oder
 // direkt mit einer anderen Rolle (Lehrkraft, Leitung, ...).
 function activatePending(target, role, classIds, by = null) {
+  delete target.waiting;
   target.role = role;
   target.status = 'active';
   if (STUDENT_ROLES.includes(role)) {
@@ -8652,6 +8726,7 @@ router.post('/admin/pending-registrations/:id/assign', requireAuth, requireRole(
   }
   if (STUDENT_ROLES.includes(role) && isExtraClass(classIds[0])) return res.status(400).json({error:'Bitte eine Stammklasse wählen.'});
   if (pendingPlacement(target.id)) return res.status(409).json({error:'Die Zuweisung wartet bereits auf Freigabe.'});
+  if(STUDENT_ROLES.includes(role)&&!availableSeat(findClass(classIds[0])))return res.status(409).json({error:'Keine freien Plätze. Bitte die Warteliste nutzen.'});
   const label = ROLE_LABELS[role] || role;
   const klassNames = classIds.map((id) => findClass(id).name).join(', ');
 
@@ -8671,7 +8746,7 @@ router.post('/admin/pending-registrations/:id/assign', requireAuth, requireRole(
 // eigene Klasse aufnehmen -- z. B. nach dem Probeunterricht. Nur Name und Datum
 // (keine Adresse/Telefonnummer); Ablehnen und andere Rollen bleiben bei Leitung/Admin.
 router.get('/classes/pending-students', requireAuth, requireRole(ROLES.KLASSENLEHRER, ROLES.SUPER_ADMIN, ROLES.LEITUNG), (req, res) => {
-  const list = db.all('users').filter((u) => u.status === 'pending' && STUDENT_ROLES.includes(u.role) && Boolean(u.isDemo) === Boolean(req.user.isDemo));
+  const list = db.all('users').filter((u) => u.status === 'pending' && STUDENT_ROLES.includes(u.role) && (!u.waiting||canManageClass(req.user,u.waiting.classId)) && Boolean(u.isDemo) === Boolean(req.user.isDemo));
   res.json({ students: list.map((u) => ({ id: u.id, name: u.name, createdAt: u.createdAt || null })) });
 });
 router.post('/classes/:id/take-pending/:userId', requireAuth, requireRole(ROLES.KLASSENLEHRER, ROLES.SUPER_ADMIN, ROLES.LEITUNG), (req, res) => {
@@ -8683,6 +8758,7 @@ router.post('/classes/:id/take-pending/:userId', requireAuth, requireRole(ROLES.
   if (!target || target.status !== 'pending' || !STUDENT_ROLES.includes(target.role)) return res.status(404).json({ error: 'Anmeldung nicht gefunden' });
   if (Boolean(target.isDemo) !== Boolean(req.user.isDemo)) return res.status(403).json({ error: 'Demo-Konten dürfen nur Demo-Daten bearbeiten, keine echten Konten/Klassen' });
   if (pendingPlacement(target.id)) return res.status(409).json({error:'Die Zuweisung wartet bereits auf Freigabe.'});
+  if(!availableSeat(klass)||target.waiting&&target.waiting.classId!==klass.id)return res.status(409).json({error:'Kein Platz oder andere Wunschklasse.'});
   activatePending(target, ROLES.SCHUELER, [klass.id], req.user.id);
   db.commit();
   audit(req.user.id, 'user.assign_class', 'user', target.id, null, { classIds: [klass.id], role: ROLES.SCHUELER });
@@ -9125,6 +9201,9 @@ function hardDeleteUser(u) {
   for(let i=talks.length-1;i>=0;i--)if(removed.has(talks[i].studentId)||removed.has(talks[i].author))talks.splice(i,1);
   const slots=db.all('school_plan');
   for(const x of [...slots]){
+    if(removed.has(x.invited)||removed.has(x.requester)){delete x.invited;delete x.requester;x.version++;}
+    if(removed.has(x.absentId))delete x.absentId;
+    if(removed.has(x.handoverAuthor)){delete x.handover;delete x.handoverAuthor;x.version++;}
     if(removed.has(x.teacher)){
       if(x.kind==='lesson' && x.date<todayKey()){x.teacher=null;x.version++;}
       else slots.splice(slots.indexOf(x),1);
@@ -9802,9 +9881,9 @@ function sanitizeOverrides(input) {
   return out;
 }
 
-const timetable=planner(router,{requireAuth,addDays,visibleClasses,canManageClass,activeAccount,activeStudentIn,findUserById,validDay,todayKey,personMain,cannotAssess});
+const timetable=planner(router,{schoolHoliday,requireAuth,addDays,visibleClasses,canManageClass,activeAccount,activeStudentIn,findUserById,validDay,todayKey,personMain,cannotAssess});
 learning(router,{requireAuth,canManageClass,cannotAssess,activeStudentIn,visibleClasses,findUserById,attendanceStats,reportData,addDays,todayKey,validDay,enrollmentsOf});
 mountQuiz(router,{requireAuth,canManageClass,activeStudentIn,visibleClasses});
 export const schoolTick=(now)=>{officeTick(now);timetable.tick(now);};
-const officeTick=schoolOffice(router,{requireAuth,canManageClass,activeAccount,activeStudentIn,visibleClasses,attendanceStats,reportData,todayKey,addDays,expandEvent,canSeeSharedEvent,personMain,finishDueLessons,yearWin});
+const officeTick=schoolOffice(router,{noClass,cannotAssess,requireAuth,canManageClass,activeAccount,activeStudentIn,visibleClasses,attendanceStats,reportData,todayKey,addDays,expandEvent,canSeeSharedEvent,personMain,finishDueLessons,yearWin});
 export default router;

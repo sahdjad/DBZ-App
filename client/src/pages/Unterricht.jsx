@@ -1,4 +1,4 @@
-import {pendingFor,queueAttendance,discardAttendance,syncAttendance} from '../lib/attendanceDrafts.js';
+import {restoreDrafts,pendingFor,queueAttendance,discardAttendance,syncAttendance} from '../lib/attendanceDrafts.js';
 import { useSearchParams } from 'react-router-dom';
 import AttendanceNote from '../components/AttendanceNote.jsx';
 import { useEffect, useState, useCallback, useRef } from 'react';
@@ -159,6 +159,8 @@ function TeacherUnterricht({ requested, selectSession }) {
     try {
       const d = await api.get(`/sessions/${sid}/attendance`);
       if (seq !== latest.current) return;
+      await restoreDrafts(user.id,sid,d.draftKey);
+      if(seq!==latest.current)return;
       setAttendanceError(null);isOnline(true);
       setAttendance(d.attendance);
       setSession(d.session);
@@ -173,7 +175,7 @@ function TeacherUnterricht({ requested, selectSession }) {
     } finally {
       if (seq === latest.current) pendingAttendance.current = false;
     }
-  }, []);
+  }, [user.id]);
 
   const flush=useCallback(async()=>{
     if(!active||flushing.current||!navigator.onLine)return;
@@ -242,9 +244,11 @@ function TeacherUnterricht({ requested, selectSession }) {
   const setStatus = async (studentId, status, minutesLate) => {
     const row = attendance?.find(r => r.studentId === studentId);
     if (!row || session?.id !== active || flushing.current) return;
+    if(session.cancelled&&session.status!=='ended')return toast.push('Der Unterricht entfällt.','error');
     const keep=()=>{
       if(session.status==='ended')return toast.push('Abgeschlossene Stunden nur online korrigieren.','error');
-      queueAttendance({sessionId:active,studentId,status,minutesLate,version:row.version,actor:user.id});
+      const entry=queueAttendance({sessionId:active,studentId,status,minutesLate,version:row.version,actor:user.id});
+      entry.saved.then(()=>redraw(n=>n+1));
       redraw(x=>x+1);
     };
     if(!navigator.onLine || !online || queue.length){keep();return;}
@@ -308,7 +312,7 @@ function TeacherUnterricht({ requested, selectSession }) {
       <SchoolDayBanner />
       {(!online||queue.length>0)&&<section className="mb-4 border-l-4 border-status-late pl-4" role="status">
         <strong>{online?'Abgleich ausstehend':'Offline'} · {queue.length} vorgemerkt</strong>
-        <p className="text-sm">Status und Minuten bleiben nur in diesem Tab bis zum Abgleich. Bei Verbindung wird erneut geprüft. Nicht neu laden oder das Konto wechseln.</p>
+        <p className="text-sm">{queue.length&&queue.every(r=>r.storageName)?'Verschlüsselt auf diesem Gerät vorgemerkt. Zum Abgleich dieselbe Stunde heute wieder öffnen.':'Bis zur Sicherung bitte diesen Tab offen lassen.'} Vor dem Kontowechsel abgleichen.</p>
         {syncError&&<p role="alert">{syncError}</p>}
         {queue.map(x=><div key={x.key} className="flex items-center justify-between flex-wrap gap-2">
           <span>{savedRows?.find(r=>r.studentId===x.studentId)?.name||'Eintrag'} · {describe(x.status)} {x.minutesLate||''}</span>
@@ -329,21 +333,22 @@ function TeacherUnterricht({ requested, selectSession }) {
           </div>
           <Badge tone={session?.status === 'active' ? 'present' : 'neutral'}>{statusLabel}</Badge>
         </div>
-        {session && session.status !== 'ended' && Date.parse(session.scheduledEnd) <= Date.now() && (
+        {session?.cancelled&&<p role="status" className="font-semibold py-3">Unterricht entfällt · kein Check-in und keine automatischen Fehlzeiten.</p>}
+        {session && !session.cancelled && session.status !== 'ended' && Date.parse(session.scheduledEnd) <= Date.now() && (
           <p role="status" className="mt-3 border-l-2 border-current pl-3 text-status-late text-sm">
             Die geplante Stunde ist vorbei. Ein Scan zählt ab dem geplanten Beginn
             um {new Date(session.scheduledStart).toLocaleTimeString('de-DE',{hour:'2-digit',minute:'2-digit',timeZone:'Europe/Berlin'})} Uhr.
             Frühere Ankünfte bitte mit der tatsächlichen Zeit nachtragen.
           </p>
         )}
-        {session?.lateFrom&&session.status!=='ended'&&<p className="text-sm text-sage mt-2">Ab {new Date(session.lateFrom).toLocaleTimeString('de-DE',{hour:'2-digit',minute:'2-digit',timeZone:'Europe/Berlin'})} Uhr verspätet · Minuten zählen ab Unterrichtsbeginn</p>}
+        {!session?.cancelled&&session?.lateFrom&&session.status!=='ended'&&<p className="text-sm text-sage mt-2">Ab {new Date(session.lateFrom).toLocaleTimeString('de-DE',{hour:'2-digit',minute:'2-digit',timeZone:'Europe/Berlin'})} Uhr verspätet · Minuten zählen ab Unterrichtsbeginn</p>}
         <div className="mt-4 flex flex-wrap gap-2">
-          {session?.status !== 'active' && session?.status !== 'ended' && (
+          {!session?.cancelled&&session?.status !== 'active' && session?.status !== 'ended' && (
             <Button size="lg" className="flex-1 sm:flex-none" disabled={busy} onClick={() => changeSession('start')}><Play size={18} /> Unterricht starten</Button>
           )}
           {session?.status === 'active' && (
             <>
-              <Button className="flex-1 sm:flex-none" disabled={busy} onClick={() => changeSession('qr')}><QrCode size={18} /> Check-in-Code</Button>
+              {!session.cancelled&&<Button className="flex-1 sm:flex-none" disabled={busy} onClick={() => changeSession('qr')}><QrCode size={18} /> Check-in-Code</Button>}
               <Button variant="danger" className="flex-1 sm:flex-none" disabled={busy} onClick={() => changeSession('end')}><Square size={16} /> Beenden</Button>
             </>
           )}
@@ -485,7 +490,7 @@ function TeacherUnterricht({ requested, selectSession }) {
       </Section>
 
       {/* Tür-QR-Code: eingeklappt, wird selten gebraucht */}
-      {door?.sessionId === active && (
+      {!session?.cancelled&&door?.sessionId === active && (
         <Section title="Tür-QR-Code">
           <Card className="overflow-hidden">
             <button type="button" onClick={() => setDoorOpen((v) => !v)} className="w-full flex items-center gap-3 px-4 py-3.5 text-left active:bg-hover">

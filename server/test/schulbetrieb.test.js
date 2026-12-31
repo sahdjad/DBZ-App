@@ -334,6 +334,95 @@ test('Vereinbarungen aus Elterngesprächen bleiben beim zuständigen Team',async
   }
   assert.ok(JSON.stringify(await ok(teacher,'/learning/a')).includes(doc.agreement));
 });
+test('Schulferien nehmen die Klasse aus der Tageserwartung, private Ferien nicht',async()=>{
+ const holiday={id:'holiday35',scope:'personal',category:'holiday',allDay:true,status:'approved',date:date(0),userId:teacher};
+ const c=db.all('classes').find(k=>k.id==='a'),weekday=c.weekday;
+ const today=async()=> (await ok(teacher,'/office')).classes.find(k=>k.id==='a');
+ try{
+   c.weekday=new Date().getDay();
+   db.all('events').push(holiday);
+   assert.equal((await today()).cancelled,false);
+   holiday.scope='school';
+   assert.equal((await today()).cancelled,true);
+   assert.equal((await today()).today,false);
+   assert.equal((await today()).missing,0);
+ }finally{db.all('events').splice(db.all('events').indexOf(holiday),1);c.weekday=weekday}
+});
+test('Wiedervorlage nur einmal bei der eigenen Lehrkraft, keine Namen in der Meldung',async()=>{
+ const {schoolTick}=await import('../api.js');
+ const {goal}=await ok(teacher,'/learning/a',{studentId:pupil,due:date(0),step:'Lesen',target:'Ein Absatz'});
+ try{
+   schoolTick();schoolTick();
+   const notes=db.all('notifications').filter(n=>n.refId===goal.id&&n.type==='learning_due');
+   assert.deepEqual(notes.map(n=>n.userId),[teacher]);
+   assert.ok(!notes[0].body.includes(pupil));
+   const row=(await ok(teacher,'/learning/a')).rows.find(r=>r.id===pupil);
+   assert.equal(row.periods.length,4);
+   assert.ok(row.hints.some(t=>t.includes('Wiedervorlage')));
+ }finally{const gs=db.all('learning_goals');gs.splice(gs.findIndex(g=>g.id===goal.id),1)}
+});
+test('Vertretungsanfrage, Rückmeldung und Übergabe bleiben in der Klasse',async()=>{
+ const slot={kind:'lesson',subject:'Fiqh',date:date(45),start:'11:15',end:'11:45',teacherId:teacher};
+ const {id}=await ok(teacher,'/plan/a',slot), path='/plan/a/'+id;
+ const patch=(user,action,version,extras={})=>ok(user,path,{action,version,...extras},'PATCH');
+ await patch(teacher,'handover',1,{note:'Kapitel 4 wiederholen'});
+ await patch(teacher,'absent',2);
+ await patch(teacher,'invite',3,{teacherId:'avertretung'});
+ const view=async user=>(await ok(user,'/plan')).groups.find(c=>c.id==='a').items.find(i=>i.id===id);
+ assert.equal((await view('avertretung')).invitation,true);
+ assert.equal((await view(parent)).handover,undefined);
+ assert.equal((await view(parent)).vacant,false);
+ assert.equal((await send('bvertretung',path,{action:'accept',version:4},'PATCH')).status,403);
+ await patch('avertretung','decline',4);
+ await patch(teacher,'invite',5,{teacherId:'avertretung'});
+ await patch('avertretung','accept',6);
+ assert.equal((await view(parent)).sub,true);
+ assert.equal((await view(teacher)).handover,'Kapitel 4 wiederholen');
+ assert.equal((await view('avertretung')).handover,'Kapitel 4 wiederholen');
+ assert.equal((await send('avertretung',path,{action:'accept',version:6},'PATCH')).status,409);
+});
+test('Nur genehmigte schulweite ganztägige Ferien sperren Unterricht und Serien',async()=>{
+ const day=date(56);
+ const event={id:'break35',status:'approved',scope:'personal',allDay:true,date:day,category:'holiday',userId:teacher};
+ db.all('events').push(event);
+ const slot={kind:'meeting',date:day,start:'15:00',end:'15:15',slots:4};
+ assert.equal((await ok(teacher,'/plan/a',slot)).count,4);
+ event.scope='school';
+ const series={kind:'lesson',subject:'Arabisch',teacherId:teacher,date:day,start:'09:00',end:'10:00',weeks:3};
+ const result=await ok(teacher,'/plan/a',series);
+ assert.equal(result.skipped,1);assert.equal(result.count,2);
+ assert.equal((await send(teacher,'/plan/a',{...series,weeks:1})).status,409);
+});
+test('Ganzausfall erzeugt keine Fehlzeiten, Teilausfall lässt den Tag bestehen',async()=>{
+ const {finishDueLessons}=await import('../api.js');
+ const dateKey=date(-35), session={id:'cancel35',classId:'a',date:dateKey,status:'active',autoFinish:true,scheduledEnd:dateKey+'T11:00:00',expectedIds:[pupil]};
+ db.all('sessions').push(session);
+ const a={kind:'lesson',classId:'a',date:dateKey,start:'09:00',end:'10:00',cancelled:true},b={...a,start:'10:00',end:'11:00',cancelled:false};
+ db.all('school_plan').push(a,b);
+ const view=async()=>(await ok(teacher,'/sessions/cancel35/attendance')).session;
+ assert.equal((await view()).cancelled,false);
+ b.cancelled=true;
+ assert.equal((await view()).cancelled,true);
+ finishDueLessons();
+ assert.equal(session.status,'ended');
+ assert.ok(!db.all('attendance').some(x=>x.sessionId===session.id));
+});
+test('Warteliste und Archiv prüfen Rolle und freie Plätze',async()=>{
+ const c=db.all('classes').find(x=>x.id==='a'), capacity=c.capacity;
+ c.capacity=1;
+ const u={id:'pending35',status:'pending',role:'schueler',name:'Neu',classIds:[]};
+ db.all('users').push(u);
+ const path='/admin/pending-registrations/'+u.id;
+ assert.equal((await send(parent,path+'/wait',{classId:'a'})).status,403);
+ await ok('aleitung',path+'/wait',{classId:'a'});
+ assert.equal(u.waiting.classId,'a');
+ assert.equal((await send('asuper_admin',path+'/assign',{classId:'a'})).status,409);
+ assert.equal((await send(teacher,'/admin/student-archive')).status,403);
+ const {years}=await ok('aleitung','/admin/student-archive?id='+pupil);
+ assert.ok(Array.isArray(years));
+ c.capacity=capacity;
+});
+
 test('Lernziele, Quizaufgaben, Frühwarnung und Jahreswechsel mit geänderter Klassenliste', async () => {
   const path = '/learning/a';
   for (const who of [parent, pupil, 'bklassenlehrer']) assert.equal((await send(who, path)).status, 403);

@@ -322,7 +322,7 @@ function setAppBadge(n) {
 // Seitenleiste am Mac/iPad: Standard „automatisch“ – sie ist ausgeblendet,
 // damit der Inhalt (Qur'an, Chat …) den ganzen Platz bekommt, und gleitet per
 // Knopf oben links herein. Wer sie dauerhaft möchte, heftet sie an (pro Gerät).
-const readSideMode = () => { try { return localStorage.getItem('dbz-sidebar-mode') === 'pinned' ? 'pinned' : 'auto'; } catch { return 'auto'; } };
+const readSideMode = () => { try { return localStorage.getItem('dbz-sidebar-mode') || (window.matchMedia('(min-width: 1200px)').matches ? 'pinned' : 'auto'); } catch { return 'auto'; } };
 
 export default function AppLayout({ children, title, back, actions, mobileTitleAction, wide = false }) {
   const { user, logout } = useAuth();
@@ -437,6 +437,21 @@ export default function AppLayout({ children, title, back, actions, mobileTitleA
     return navigate(tab ? tab.to : '/mehr');
   };
 
+  // Safari übernimmt seine eigene Randgeste. In der App entspricht sie der sichtbaren Zurück-Taste.
+  const edge=useRef(null);
+  const beginEdge=e=>{
+    edge.current=null;
+    if(!isNativeShell()||!showBack||drawer||accountOpen||window.innerWidth>=768||e.touches.length!==1||
+       e.target.closest('button,a,input,select,textarea,canvas,video,[role="dialog"],[contenteditable]')||
+       document.querySelector('[aria-modal="true"]'))return;
+    const t=e.touches[0];
+    if(t.clientX<22)edge.current={x:t.clientX,y:t.clientY,at:Date.now(),path:pathname};
+  };
+  const endEdge=e=>{
+    const a=edge.current,t=e.changedTouches[0];edge.current=null;
+    if(!a||!t||e.touches.length||a.path!==pathname||Date.now()-a.at>750||e.defaultPrevented)return;
+    if(t.clientX-a.x>90&&Math.abs(t.clientY-a.y)<40)goBack();
+  };
   const handleLogout = async () => {
     await logout();
     navigate('/login');
@@ -562,7 +577,7 @@ export default function AppLayout({ children, title, back, actions, mobileTitleA
         {pathname === '/dashboard' && <GuideGate />}
         {/* Eigener Scroll-Container: scrollt unabhängig von der Navigation und
             beginnt unter der schwebenden Kopfzeile (--dbz-header-h). */}
-        <main ref={scrollRef} className="dbz-scroll relative flex-1 overflow-y-auto overscroll-contain" style={{ paddingTop: 'var(--dbz-header-h, 0px)', scrollPaddingTop: 'var(--dbz-header-h, 0px)' }}>
+        <main onTouchStart={beginEdge} onTouchCancel={()=>{edge.current=null}} onTouchEnd={endEdge} ref={scrollRef} className="dbz-scroll relative flex-1 overflow-y-auto overscroll-contain" style={{ paddingTop: 'var(--dbz-header-h, 0px)', scrollPaddingTop: 'var(--dbz-header-h, 0px)' }}>
           {/* Hülle ohne eigene Animation: wird beim Herunterziehen verschoben. */}
           <div ref={pageRef}>
             {user && !user.demo && <PushNudge user={user} />}

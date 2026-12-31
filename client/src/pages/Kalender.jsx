@@ -16,7 +16,7 @@ const addDays = (d, n) => { const x = new Date(d); x.setDate(x.getDate() + n); r
 
 const CATS = {
   exam: { label: 'Prüfung', color: '#A44162' },
-  holiday: { label: 'Ferien', color: '#0D9488' },
+  holiday: { label: 'Ferien / Feiertag', color: '#0D9488' },
   dbz: { label: 'DBZ', color: '#15653F' },
   personal: { label: 'Privat', color: '#7C3AED' },
   school: { label: 'Schule', color: '#2563EB' },
@@ -228,8 +228,8 @@ function MonthView({ cursor, setCursor, today, selected, setSelected, byDate, on
         return (
           <button key={key(d)} aria-current={isToday?'date':undefined} aria-pressed={isSel} aria-label={`${d.toLocaleDateString('de-DE')} · ${evs.length} Termine`} onDoubleClick={() => onAdd(d)} onClick={() => {setSelected(new Date(d));if(!inMonth)setCursor(new Date(d));}}
             className={['min-w-0 min-h-[3rem] md:min-h-[4.5rem] xl:min-h-[5rem] flex flex-col items-center pt-1 gap-1 transition-colors rounded-xl active:bg-hover hover:bg-hover/60',
-              isSel ? 'bg-subtle text-ivory' : inMonth ? 'text-ivory' : 'text-sage-muted/60'].join(' ')}>
-            <span className={['h-8 w-8 grid place-items-center rounded-full text-[1.0625rem] font-mono',
+              isSel ? 'bg-subtle/70 text-ivory' : inMonth ? 'text-ivory' : 'text-sage-muted/60'].join(' ')}>
+            <span className={['h-8 w-8 grid place-items-center rounded-full text-[1.0625rem] tabular-nums font-medium',
               isToday ? 'bg-[#c8352d] text-white font-semibold' : isSel ? 'bg-ivory text-bg font-semibold' : ''].join(' ')}>{d.getDate()}</span>
             <span className="flex xl:hidden flex-wrap justify-center gap-0.5 px-1 h-1.5">
               {evs.slice(0, 4).map((e, i) => <span key={i} className="h-1.5 w-1.5 rounded-full" style={{ background: eventColor(e) }} />)}
@@ -479,6 +479,7 @@ function EventModal({ init, user, classes, onClose, onSave, onDelete }) {
             <label className="block"><span className="text-sm text-sage">Datum</span>
               <input type="date" className="input mt-1" value={f.date} onChange={(e) => set({ date: e.target.value })} /></label>
             <label className="block"><span className="text-sm text-sage">Kategorie</span>
+              {target==='school'&&f.allDay&&f.category==='holiday'&&<span className="block text-status-late">Schulweit unterrichtsfrei. Kein Check-in, keine automatischen Fehlzeiten. Bestehende Gespräche bitte mit den Familien klären.</span>}
               <select className="input mt-1" value={f.category} onChange={(e) => set({ category: e.target.value })}>
                 {Object.entries(CATS).map(([k, v]) => <option key={k} value={k}>{target !== 'personal' && k === 'personal' ? 'Termin' : v.label}</option>)}
               </select></label>

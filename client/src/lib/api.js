@@ -64,7 +64,7 @@ let cacheOwner = null;
 const KEEPS_CACHE = /^\/(notifications\/read-route|quran\/last-read|push\/|recitation-sessions|me\/(consent|guide)$)/;
 export function setCacheOwner(id) {
   const next = id || null;
-  if (next !== cacheOwner) { forgetAttendance(); clearCache(); cacheOwner = next; }
+  if (next !== cacheOwner) { forgetAttendance(Boolean(cacheOwner)); clearCache(); cacheOwner = next; }
 }
 /** Letzter geladener Stand eines GET-Pfads der aktuellen Person (oder null). */
 export function peek(path) {

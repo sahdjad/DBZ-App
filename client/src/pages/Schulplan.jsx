@@ -1,3 +1,4 @@
+import { createPortal } from 'react-dom';
 import { useLocation } from 'react-router-dom';
 import { useState } from 'react';
 import { BookOpen, CalendarDays, Plus, Users } from 'lucide-react';
@@ -40,20 +41,27 @@ export default function Schulplan() {
   const meeting = tab === 'meeting';
   const teacher = ['klassenlehrer', 'vertretung'].includes(user.role);
   const parent = user.role === 'eltern';
+  const [search, filter] = useState('');
   const [limit, more] = useState(40);
-  const items =
+  const allItems =
     group?.items.filter((x) =>
       meeting
         ? x.kind === 'meeting'
         : x.kind === 'lesson' && (tab === 'book' ? x.date <= data.today : x.date >= data.today),
     ) || [];
+  const items = allItems.filter((x) =>
+    [x.subject, x.teacher, x.topic, x.date, day(x.date)]
+      .join(' ')
+      .toLocaleLowerCase('de')
+      .includes(search.trim().toLocaleLowerCase('de')),
+  );
   if (tab === 'book') items.reverse();
   async function save(values, item) {
     if (busy) return;
     if (
       values.action === 'cancelLesson' &&
       !window.confirm(
-        'Diese einzelne Stunde als ausgefallen markieren und die Klasse benachrichtigen? Der QR-Zeitraum bleibt unverändert.',
+        'Diese einzelne Stunde als ausgefallen markieren und die Klasse benachrichtigen? Bei vollständigem Tagesausfall werden der Check-in und automatische Fehlzeiten gesperrt.',
       )
     )
       return;
@@ -67,12 +75,23 @@ export default function Schulplan() {
       !window.confirm(values.action === 'cancel' ? 'Buchung absagen?' : 'Eintrag endgültig löschen?')
     )
       return;
+    if (
+      values.action === 'absent' &&
+      !window.confirm(
+        'Für alle deine noch bevorstehenden Stunden an diesem Tag als verhindert melden? Das zuständige Team kann eine Vertretung organisieren.',
+      )
+    )
+      return;
     setBusy(true);
     try {
       const path = '/plan/' + group.id;
+      let result;
       if (item) await api.patch(path + '/' + item.id, { ...values, version: item.version });
-      else await api.post(path, { ...values, kind: meeting ? 'meeting' : 'lesson' });
-      toast.push('Schulplan aktualisiert', 'success');
+      else result = await api.post(path, { ...values, kind: meeting ? 'meeting' : 'lesson' });
+      toast.push(
+        result?.skipped ? result.skipped + ' schulfreie Termine ausgelassen' : 'Schulplan aktualisiert',
+        'success',
+      );
       reload();
     } catch (e) {
       toast.push(e.message, 'error');
@@ -103,7 +122,11 @@ export default function Schulplan() {
                 disabled={busy}
                 aria-label="Klasse"
                 value={group.id}
-                onChange={(e) => select(e.target.value)}
+                onChange={(e) => {
+                  select(e.target.value);
+                  filter('');
+                  more(40);
+                }}
               >
                 {data.groups.map((g) => (
                   <option key={g.id} value={g.id}>
@@ -117,9 +140,51 @@ export default function Schulplan() {
             options={teacher || parent ? tabs : tabs.slice(0, 2)}
             value={tab}
             onChange={(value) => {
-              if (!busy) choose(value);
+              if (!busy) {
+                choose(value);
+                filter('');
+                more(40);
+              }
             }}
           />
+          <div className="flex items-center flex-wrap gap-3 mt-4">
+            <input
+              type="search"
+              aria-label="Schulplan durchsuchen"
+              className="input flex-1"
+              placeholder="Fach, Lehrkraft oder Datum"
+              value={search}
+              onChange={(e) => {
+                filter(e.target.value);
+                more(40);
+              }}
+            />
+            {!meeting && items.length > 0 && (
+              <Button variant="ghost" onClick={() => window.print()}>
+                PDF / Drucken
+              </Button>
+            )}
+          </div>
+          {!meeting &&
+            createPortal(
+              <section className="dbz-plan-print">
+                <h1>
+                  {group.name} · {tab === 'plan' ? 'Stundenplan' : 'Unterrichtsverlauf'}
+                </h1>
+                {items.map((x) => (
+                  <p key={x.id}>
+                    <strong>
+                      {day(x.date)} · {x.start}–{x.end}
+                    </strong>
+                    <br />
+                    {x.cancelled ? 'Entfällt · ' : ''}
+                    {x.subject} · {x.teacher}
+                    {x.topic ? ' · ' + x.topic : ''}
+                  </p>
+                ))}
+              </section>,
+              document.body,
+            )}
           <div key={group.id + tab} className="dbz-content-change">
             {tab === 'plan' && (
               <p className="py-4 text-sage-muted text-sm">
@@ -180,6 +245,23 @@ export default function Schulplan() {
                       />
                     </label>
                   </div>
+                  {meeting && (
+                    <label className="block">
+                      Gesprächszeiten hintereinander
+                      <input
+                        type="number"
+                        className="input"
+                        min="1"
+                        max="24"
+                        name="slots"
+                        defaultValue="1"
+                        required
+                      />
+                      <small>
+                        Beginn und Ende bestimmen die erste Gesprächszeit. Die weiteren schließen direkt an.
+                      </small>
+                    </label>
+                  )}
                   {tab === 'plan' && (
                     <label className="block">
                       Anzahl der Wochen
@@ -193,8 +275,9 @@ export default function Schulplan() {
                         required
                       />
                       <small>
-                        Wöchentlich am gleichen Tag, einschließlich des ersten Termins. Auch Ferien zählen.
-                        Jeder Termin bleibt einzeln änderbar.
+                        Wöchentlich am gleichen Tag, einschließlich des ersten Termins. Schulweite ganztägige
+                        Ferien und Feiertage im Kalender werden ausgelassen. Jeder Termin bleibt einzeln
+                        änderbar.
                       </small>
                     </label>
                   )}
@@ -243,11 +326,13 @@ export default function Schulplan() {
             )}
             {!items.length && (
               <p className="text-sage-muted py-8">
-                {meeting
-                  ? 'Keine Gesprächszeiten vorhanden.'
-                  : tab === 'book'
-                    ? 'Noch keine Stunden dokumentiert.'
-                    : 'Noch keine einzelnen Stunden geplant.'}
+                {search
+                  ? 'Keine passenden Termine.'
+                  : meeting
+                    ? 'Keine Gesprächszeiten vorhanden.'
+                    : tab === 'book'
+                      ? 'Noch keine Stunden dokumentiert.'
+                      : 'Noch keine einzelnen Stunden geplant.'}
               </p>
             )}
             {items.slice(0, limit).map((x, i) => (
@@ -286,11 +371,58 @@ export default function Schulplan() {
                         Intern · {x.progress}
                       </p>
                     )}
+                    {user.role === 'vertretung' && x.handover && (
+                      <p className="whitespace-pre-wrap py-2 text-sm">Interne Übergabe · {x.handover}</p>
+                    )}
+                    {x.mayReport && (
+                      <Button disabled={busy} variant="ghost" onClick={() => save({ action: 'absent' }, x)}>
+                        Krank oder verhindert melden
+                      </Button>
+                    )}
+                    {x.vacant && <p className="text-status-late">Vertretung offen</p>}
+                    {x.requested && <p>Angefragt · {x.requested}</p>}
+                    {x.invitation && (
+                      <div className="py-2">
+                        <strong>Vertretung angefragt</strong>
+                        <div className="flex gap-2 flex-wrap">
+                          <Button disabled={busy} onClick={() => save({ action: 'accept' }, x)}>
+                            Annehmen
+                          </Button>
+                          <Button
+                            disabled={busy}
+                            variant="outline"
+                            onClick={() => save({ action: 'decline' }, x)}
+                          >
+                            Ablehnen
+                          </Button>
+                        </div>
+                      </div>
+                    )}
+                    {x.editable && !x.cancelled && user.role !== 'vertretung' && (
+                      <details>
+                        <summary className="school-row">Übergabe an die Klassenleitung</summary>
+                        <form onSubmit={submit('handover', x)}>
+                          <label>
+                            Interne Übergabe · keine Gesundheitsdaten
+                            <textarea
+                              className="input"
+                              name="note"
+                              key={x.version}
+                              maxLength="800"
+                              defaultValue={x.handover || ''}
+                            />
+                          </label>
+                          <Button type="submit" disabled={busy}>
+                            Übergabe speichern
+                          </Button>
+                        </form>
+                      </details>
+                    )}
                     {x.alternatives && (
                       <details>
                         <summary className="school-row text-mint-light">Vertretung oder Ausfall</summary>
                         {x.alternatives.length ? (
-                          <form onSubmit={submit('substitute', x)} className="space-y-2 pb-3">
+                          <form onSubmit={submit('invite', x)} className="space-y-2 pb-3">
                             <label className="block">
                               Freie Vertretung
                               <select name="teacherId" className="input" required>
@@ -303,7 +435,7 @@ export default function Schulplan() {
                               </select>
                             </label>
                             <Button disabled={busy} type="submit">
-                              Vertretung einteilen
+                              Vertretung anfragen
                             </Button>
                           </form>
                         ) : (

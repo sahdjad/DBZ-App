@@ -10,6 +10,7 @@ const startOf = (x) => Date.parse(x.date + 'T' + x.start + ':00');
 export function planner(
   router,
   {
+    schoolHoliday,
     requireAuth,
     visibleClasses,
     canManageClass,
@@ -38,7 +39,10 @@ export function planner(
   function booked(x) {
     return x.parent && family(findUserById(x.parent), x.classId).some((s) => s.id === x.child);
   }
-  const eligible = (t, x) => staff(t, x.classId) && (!t.validUntil || x.date <= t.validUntil);
+  const unavailable = (t, x) =>
+    entries().some((y) => y.date === x.date && y.absentId && same(t, findUserById(y.absentId)));
+  const eligible = (t, x) =>
+    staff(t, x.classId) && !unavailable(t, x) && (!t.validUntil || x.date <= t.validUntil);
   const conflictFor = (t, x) =>
     entries().some(
       (y) =>
@@ -78,6 +82,7 @@ export function planner(
       .map((u) => u.id);
     message(x, recipients, title);
   }
+  const off = (x) => x.cancelled || schoolHoliday(x.date);
   function events(u, from, to) {
     const allowed = new Map(classes(u).map((c) => [c.id, c.name]));
     return entries()
@@ -107,9 +112,9 @@ export function planner(
         title:
           x.kind === 'meeting'
             ? 'Elterngespräch'
-            : (x.cancelled ? 'Entfällt · ' : '') + x.subject + (x.sub ? ' · Vertretung' : ''),
-        note: x.kind === 'lesson' && !x.cancelled ? findUserById(x.teacher)?.name : '',
-        cancelled: !!x.cancelled,
+            : (off(x) ? 'Entfällt · ' : '') + x.subject + (x.sub ? ' · Vertretung' : ''),
+        note: x.kind === 'lesson' && !off(x) ? findUserById(x.teacher)?.name : '',
+        cancelled: !!off(x),
       }));
   }
   function tick(now = Date.now()) {
@@ -117,6 +122,7 @@ export function planner(
       if (
         x.kind !== 'meeting' ||
         !db.all('classes').some((c) => c.id === x.classId && c.active !== false) ||
+        schoolHoliday(x.date) ||
         !x.parent ||
         x.reminded ||
         !booked(x) ||
@@ -138,7 +144,13 @@ export function planner(
   }
   router.get('/plan', requireAuth, (req, res) => {
     const u = req.user;
-    const faculty = db.all('users').filter(teacher);
+    const faculty = db.all('users').filter((t) => t.role === 'vertretung');
+    const instructors = db.all('users').filter(teacher);
+    const freeByDate = new Map();
+    const holiday = (date) => {
+      if (!freeByDate.has(date)) freeByDate.set(date, schoolHoliday(date));
+      return freeByDate.get(date);
+    };
     const byClass = new Map();
     for (const entry of entries()) {
       if (!byClass.has(entry.classId)) byClass.set(entry.classId, []);
@@ -147,7 +159,7 @@ export function planner(
     const groups = classes(u).map((c) => {
       const manager = canManageClass(u, c.id);
       const teachers = manager
-        ? faculty
+        ? instructors
             .filter((t) => staff(t, c.id))
             .map((t) => ({ id: t.id, name: t.name, sub: t.role === 'vertretung' }))
         : [];
@@ -168,10 +180,20 @@ export function planner(
           items.push({
             ...item,
             subject: x.subject,
-            cancelled: !!x.cancelled,
+            cancelled: !!x.cancelled || holiday(x.date),
+            mayReport: x.teacher === u.id && !x.absentId && !off(x) && startOf(x) > Date.now(),
+            invitation: x.invited === u.id && !off(x) && startOf(x) > Date.now(),
+            requested:
+              manager && u.role !== 'vertretung' && x.invited ? findUserById(x.invited)?.name : undefined,
+            vacant: manager && x.absentId === x.teacher,
+            handover: manager && (u.role !== 'vertretung' || x.teacher === u.id) ? x.handover : undefined,
             series: !!x.series,
             alternatives:
-              manager && u.role !== 'vertretung' && !x.cancelled && startOf(x) > Date.now()
+              manager &&
+              u.role !== 'vertretung' &&
+              !x.cancelled &&
+              !holiday(x.date) &&
+              startOf(x) > Date.now()
                 ? substitutes(x, faculty).map((t) => ({ id: t.id, name: t.name }))
                 : undefined,
             topic: x.topic,
@@ -180,6 +202,7 @@ export function planner(
           });
         } else if (
           startOf(x) > Date.now() &&
+          !holiday(x.date) &&
           staff(owner, c.id) &&
           (x.teacher === u.id || u.role === 'eltern')
         ) {
@@ -238,15 +261,34 @@ export function planner(
       (count > 1 && (kind !== 'lesson' || date < todayKey()))
     )
       return res.status(400).json({ error: 'Bitte 1 bis 40 Wochen wählen.' });
+    const slots = Number(req.body.slots ?? 1);
+    const minute = (t) => Number(t.slice(0, 2)) * 60 + Number(t.slice(3));
+    const format = (m) => String(Math.floor(m / 60)).padStart(2, '0') + ':' + String(m % 60).padStart(2, '0');
+    const duration = minute(end) - minute(start);
+    if (
+      !Number.isInteger(slots) ||
+      slots < 1 ||
+      slots > 24 ||
+      (slots > 1 && (kind !== 'meeting' || duration < 5 || minute(start) + duration * slots >= 1440))
+    )
+      return res
+        .status(400)
+        .json({
+          error: 'Bitte 1 bis 24 Gesprächszeiten am selben Tag mit mindestens fünf Minuten je Block wählen.',
+        });
     const series = count > 1 ? newId('series') : undefined;
-    const batch = Array.from({ length: count }, (_, i) => ({
+    const batch = Array.from({ length: count * slots }, (_, i) => ({
       ...slot,
-      date: addDays(date, i * 7),
+      date: addDays(date, kind === 'lesson' ? i * 7 : 0),
+      start: format(minute(start) + i * (slots > 1 ? duration : 0)),
+      end: format(minute(end) + i * (slots > 1 ? duration : 0)),
       id: newId('plan'),
       series,
       version: 1,
       ...(i ? { progress: '' } : {}),
-    }));
+    })).filter((x) => !schoolHoliday(x.date));
+    if (!batch.length)
+      return res.status(409).json({ error: 'An diesen Tagen sind Schulferien oder Feiertage eingetragen.' });
     for (const x of batch) {
       if (
         !eligible(owner, x) ||
@@ -263,7 +305,7 @@ export function planner(
     entries().push(...batch);
     db.commit();
     audit(u.id, 'plan.create', 'school_plan', batch[0].id, null, { kind, date, count });
-    res.json({ id: batch[0].id, count });
+    res.json({ id: batch[0].id, count: batch.length, skipped: count * slots - batch.length });
   });
   router.patch('/plan/:classId/:id', requireAuth, access, (req, res) => {
     const u = req.user,
@@ -274,12 +316,78 @@ export function planner(
     const conflict = () =>
       res.status(409).json({ error: 'Der Plan hat sich geändert. Bitte erneut prüfen.' });
     if (x.kind === 'lesson') {
+      if (!canManageClass(u, id)) return res.sendStatus(403);
+      if (['invite', 'accept', 'decline', 'absent', 'handover'].includes(action)) {
+        if (x.version !== version || off(x)) return conflict();
+        if (action === 'handover') {
+          if (u.role === 'vertretung' || !text(req.body.note, 800)) return res.sendStatus(403);
+          x.handover = req.body.note.trim();
+          x.handoverAuthor = u.id;
+        } else {
+          if (startOf(x) <= Date.now()) return conflict();
+          if (action === 'absent') {
+            if (u.id !== x.teacher || x.absentId === u.id) return res.sendStatus(403);
+            const affected = entries().filter(
+              (y) =>
+                y.kind === 'lesson' &&
+                y.teacher === u.id &&
+                y.date === x.date &&
+                !y.cancelled &&
+                startOf(y) > Date.now(),
+            );
+            for (const y of affected) {
+              y.absentId = u.id;
+              if (y !== x) y.version++;
+              message(
+                y,
+                db
+                  .all('users')
+                  .filter(
+                    (t) =>
+                      ['leitung', 'super_admin', 'klassenlehrer'].includes(t.role) &&
+                      t.id !== u.id &&
+                      activeAccount(t) &&
+                      canManageClass(t, y.classId),
+                  )
+                  .map((t) => t.id),
+                'Vertretung benötigt',
+              );
+            }
+          } else if (action === 'invite') {
+            if (u.role === 'vertretung') return res.sendStatus(403);
+            const chosen = substitutes(x).find((t) => t.id === req.body.teacherId);
+            if (!chosen || x.invited === chosen.id) return conflict();
+            x.invited = chosen.id;
+            x.requester = u.id;
+            message(x, [chosen.id], 'Vertretung angefragt');
+          } else {
+            if (u.id !== x.invited || u.role !== 'vertretung') return res.sendStatus(403);
+            if (action === 'accept') {
+              if (!substitutes(x).some((t) => t.id === u.id)) return conflict();
+              x.teacher = u.id;
+              x.sub = true;
+              announce(x, 'Vertretung eingeteilt');
+            }
+            if (canManageClass(findUserById(x.requester) || {}, id))
+              message(
+                x,
+                [x.requester],
+                action === 'accept' ? 'Vertretung angenommen' : 'Vertretung abgelehnt',
+              );
+            delete x.invited;
+            delete x.requester;
+          }
+        }
+        x.version++;
+        audit(u.id, 'plan.' + action, 'school_plan', x.id, null, { date: x.date });
+        return res.json({ ok: true });
+      }
       if (!canManageClass(u, id) || (u.role === 'vertretung' && x.teacher !== u.id))
         return res.sendStatus(403);
       if (version !== x.version) return conflict();
       if (action === 'substitute' || action === 'cancelLesson') {
         if (u.role === 'vertretung') return res.sendStatus(403);
-        if (x.cancelled || startOf(x) <= Date.now()) return conflict();
+        if (off(x) || startOf(x) <= Date.now()) return conflict();
         if (action === 'cancelLesson') x.cancelled = true;
         else {
           const options = substitutes(x);
@@ -292,13 +400,15 @@ export function planner(
           x.teacher = chosen.id;
           x.sub = true;
         }
+        delete x.invited;
+        delete x.requester;
         x.version++;
         db.commit();
         announce(x, x.cancelled ? 'Unterricht entfällt' : 'Vertretung eingeteilt');
         audit(u.id, 'plan.' + action, 'school_plan', x.id, null, { date: x.date });
         return res.json({ ok: true });
       }
-      if (x.cancelled && action === 'record') return conflict();
+      if (off(x) && action === 'record') return conflict();
       if (action === 'record' && text(topic, 500) && text(progress, 800)) {
         x.topic = topic.trim();
         x.progress = progress.trim();
@@ -312,6 +422,7 @@ export function planner(
         if (u.role !== 'eltern') return res.sendStatus(403);
         if (version !== x.version) return conflict();
         if (action === 'book') {
+          if (schoolHoliday(x.date)) return conflict();
           if (!family(u, id).some((s) => s.id === childId) || cannotAssess(owner, childId) || same(u, owner))
             return res.sendStatus(403);
           if (

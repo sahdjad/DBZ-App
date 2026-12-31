@@ -331,6 +331,9 @@ function ManagerView({ active, setActive, busy, setBusy }) {
                   <textarea className="input mt-1" rows={4} value={comment} onChange={(e) => setComment(e.target.value)} />
                 </label>
                 </fieldset>
+                <details><summary className="school-row">Zeugnisvorschau · aktueller Entwurf</summary>
+                  <ReportView report={{...active,teacherComment:comment,grades,effectiveAverage:override!==''&&override!=null?Number(override):computedAvg}} subjects={active.subjects||subjects}/>
+                </details>
                 {active.teacherSign&&<Ink value={active.teacherSign.ink}/>}
                 {active.signaturesRequired&&(active.teacherSign?['leitung','super_admin']:['klassenlehrer','super_admin']).includes(user.role)&&<Signature value={ink} onChange={setInk}/>}
                 <div className="flex gap-2 flex-wrap">

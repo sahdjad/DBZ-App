@@ -122,7 +122,7 @@ export function Datenschutz() {
       </UL>
       <H3>Unterricht und Schulbetrieb</H3>
       <UL>
-        <li>Vereinbarungen aus Elterngesprächen sind für zuständige Klassenlehrkräfte und die Systemadministration bestimmt. Bei einem Verbindungsabbruch können manuell vorgemerkte Anwesenheiten im Arbeitsspeicher des geöffneten Tabs verbleiben. Beim Abgleich, Kontowechsel oder Neuladen werden die jeweiligen Vormerkungen entfernt.</li>
+        <li>Vereinbarungen aus Elterngesprächen sind für zuständige Klassenlehrkräfte und die Systemadministration bestimmt. Bei Netzverlust können Status, Verspätungsminuten und interne Kennungen verschlüsselt auf dem Gerät zwischengespeichert werden. Die App löscht die Kopie nach dem Abgleich, beim Abmelden oder Rollenwechsel und bereinigt nach 24 Stunden abgelaufene Kopien beim nächsten Start. Für die Wiederherstellung ist am selben Tag Zugriff auf die laufende Stunde erforderlich.</li>
         <li>Stundenplan und Klassenbuch mit Fach, Unterrichtszeit, Lehrkraft und Thema. Interne Lernnotizen sind der berechtigten Klassen- und Schulverwaltung vorbehalten. Bei Sprechzeiten speichern wir die Zuordnung von Elternkonto, Kind und Lehrkraft. Andere Familien sehen nur die Belegung.</li>
         <li>Anwesenheit (anwesend, verspätet, entschuldigt, unentschuldigt), Check-in-Zeitpunkt</li>
         <li>Abmeldungen und Entschuldigungen mit Begründung (dabei kann es sich um Gesundheitsangaben handeln, z. B. „krank“)</li>

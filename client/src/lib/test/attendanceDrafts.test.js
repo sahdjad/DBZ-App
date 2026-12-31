@@ -45,3 +45,46 @@ test('Vormerkungen sind je Stunde getrennt. Kontowechsel leert auch wartende Üb
   assert.equal(calls, 1);
   assert.equal(pendingFor('a').length + pendingFor('b').length, 0);
 });
+
+test('Geschützte Kopie übersteht Neustart und ist ohne den passenden Schlüssel unlesbar', async () => {
+  const store = {};
+  globalThis.localStorage = {
+    setItem: (k, v) => {
+      store[k] = v;
+      globalThis.localStorage[k] = v;
+    },
+    getItem: (k) => store[k],
+    removeItem: (k) => {
+      delete store[k];
+      delete globalThis.localStorage[k];
+    },
+  };
+  const { restoreDrafts } = await import('../attendanceDrafts.js');
+  const key = btoa('0'.repeat(32)),
+    other = btoa('1'.repeat(32));
+  try {
+    forgetAttendance();
+    assert.ok(await restoreDrafts('teacher', 'session', key));
+    const entry = queueAttendance({
+      sessionId: 'session',
+      actor: 'teacher',
+      studentId: 'private-student',
+      version: 'v',
+      status: 'late',
+      minutesLate: 15,
+    });
+    assert.ok(await entry.saved);
+    assert.ok(!JSON.stringify(store).includes('private-student'));
+    forgetAttendance(false);
+    await restoreDrafts('another', 'session', other);
+    assert.equal(pendingFor('session').length, 0);
+    forgetAttendance(false);
+    await restoreDrafts('teacher', 'session', key);
+    assert.equal(pendingFor('session')[0].minutesLate, 15);
+    await syncAttendance('session', async () => {});
+    assert.equal(Object.keys(store).length, 0);
+  } finally {
+    forgetAttendance();
+    delete globalThis.localStorage;
+  }
+});

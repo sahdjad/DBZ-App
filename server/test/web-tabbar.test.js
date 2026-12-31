@@ -25,7 +25,8 @@ test(
       const layout = fs.readFileSync('client/src/components/AppLayout.jsx', 'utf8');
       assert.ok(layout.includes('dbz-web-layout'));
       const nav = layout.match(/className="(dbz-tabbar [^"]+)"/)[1];
-      const main = layout.match(/<main ref=\{scrollRef\} className="([^"]+)"/)[1];
+      const main = layout.match(/<main\b[^\n]*?className="(dbz-scroll [^"]+)"/)?.[1];
+      assert.ok(main, 'Scrollbereich der App fehlt');
       fs.writeFileSync(
         path.join(dir, 'frame.html'),
         `<link rel="stylesheet" href="layout.css">

@@ -133,6 +133,32 @@ try {
       await click(p,'Verwerfen');
     }finally{await p.context().close();}
   });
+  await run('Verschlüsselte Anwesenheit nach Schließen im selben Browser wiederherstellen',async()=>{
+    const p=await pageFor('lehrer',390);
+    const ctx=p.context();
+    try{
+      const session=(await get(p,'sessions/today')).sessions[0].id;
+      const path='/sessions/'+session+'/attendance';
+      await go(p,'unterricht');
+      const group=p.getByRole('radiogroup',{name:/Status von Yusuf/});
+      await group.waitFor();
+      await ctx.setOffline(true);
+      await group.getByRole('radio',{name:'Da'}).click();
+      await see(p,/Verschlüsselt auf diesem Gerät/);
+      const stored=await p.evaluate(()=>Object.entries(localStorage).filter(([k])=>k.startsWith('dbz:attendance:')));
+      assert.equal(stored.length,1);
+      assert.ok(!JSON.stringify(stored).includes('user_yusuf'));
+      await p.close();
+      await ctx.setOffline(false);
+      const reopened=await ctx.newPage();
+      await go(reopened,'unterricht');
+      await see(reopened,/1 vorgemerkt/,15000);
+      await save(reopened,path,()=>click(reopened,'Jetzt abgleichen'));
+      await reopened.getByText(/1 vorgemerkt/).waitFor({state:'hidden'});
+      assert.equal(await reopened.evaluate(()=>Object.keys(localStorage).filter(k=>k.startsWith('dbz:attendance:')).length),0);
+      assert.equal((await get(reopened,path.slice(1))).attendance.find(s=>s.studentId==='user_yusuf').status,'present');
+    }finally{await ctx.close();}
+  });
   await run('Lehrkraft erfasst Gespräch, legt Serie an und sieht den Kalendereintrag',async()=>{
     const p=await pageFor('lehrer',390);
     try {
@@ -1522,6 +1548,7 @@ try {
       const p=await pageFor(role,1440);
       try {
         await go(p,'kalender');
+        await click(p,'Seitenleiste lösen (automatisch ausblenden)');
         await click(p,'Seitenleiste einblenden');
         await click(p,'Seitenleiste anheften');
         const search=p.getByRole('searchbox',{name:'Menü durchsuchen'});

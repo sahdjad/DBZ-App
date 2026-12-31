@@ -5,11 +5,16 @@
 // - Token im httpOnly-Cookie (kein Zugriff durch JavaScript / XSS-Schutz).
 // - JWT_SECRET zwingend über Umgebungsvariable in Produktion setzen.
 
+import { createSecretKey, createHmac } from 'node:crypto';
 import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
 
 export const JWT_SECRET =
   process.env.JWT_SECRET || 'dbz-dev-secret-nur-fuer-lokale-entwicklung-bitte-aendern';
+const signingKey=createSecretKey(Buffer.from(JWT_SECRET));
+export function attendanceKey(user,session) {
+  return createHmac('sha256',signingKey).update(JSON.stringify(['attendance-draft-v1',user.id,user.sessionVersion||0,session.id,session.date])).digest('base64');
+}
 const COOKIE_NAME = 'dbz_token';
 const TOKEN_TTL = '7d';
 
@@ -23,7 +28,7 @@ export function issueToken(res, user, extra = {}) {
   // extra.sb: Demo-Sandkasten-Sitzung (siehe api.js) -- nur Demo-Daten.
   // v: Sitzungs-Version der Person. Wird sie erhöht (Passwort geändert, „überall
   // abmelden"), sind alle älteren Tokens sofort ungültig (siehe sessionValid).
-  const token = jwt.sign({ id: user.id, role: user.role, v: user.sessionVersion || 0, ...(extra.sb ? { sb: true } : {}) }, JWT_SECRET, { expiresIn: TOKEN_TTL });
+  const token = jwt.sign({ id: user.id, role: user.role, v: user.sessionVersion || 0, ...(extra.sb ? { sb: true } : {}) }, signingKey, { expiresIn: TOKEN_TTL });
   res.cookie(COOKIE_NAME, token, {
     httpOnly: true,
     sameSite: 'lax',
@@ -40,7 +45,7 @@ export function readToken(req) {
   const token = req.cookies?.[COOKIE_NAME];
   if (!token) return null;
   try {
-    return jwt.verify(token, JWT_SECRET);
+    return jwt.verify(token, signingKey,{algorithms:['HS256']});
   } catch {
     return null;
   }

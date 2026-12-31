@@ -450,17 +450,9 @@ export function Reveal({ children, className = '', delay = 0 }) {
   );
 }
 
-// Lade-Anzeige im DBZ-Stil: kleines Logo mit kreisendem Ring und
-// wechselnden, freundlichen Hinweisen statt eines nüchternen "Lädt …".
-const LOAD_LINES = ['Einen Moment …', 'Bismillah …', 'Gleich geht\u2019s los …', 'Daten werden geholt …'];
+// Konstante Ansage, damit der Screenreader keine wechselnden Texte vorliest.
 export function Spinner({ label }) {
-  const [i, setI] = useState(0);
-  useEffect(() => {
-    if (label !== undefined) return undefined;
-    const t = setInterval(() => setI((x) => (x + 1) % LOAD_LINES.length), 1600);
-    return () => clearInterval(t);
-  }, [label]);
-  const text = label !== undefined ? label : LOAD_LINES[i];
+  const text=label===undefined?'Wird geladen …':label;
   return (
     <div className="flex flex-col items-center justify-center gap-3 py-16 text-sage-muted" role="status" aria-live="polite">
       <span className="dbz-loader" aria-hidden="true"><img src="/logo.png" alt="" /></span>

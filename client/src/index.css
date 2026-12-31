@@ -1578,3 +1578,39 @@ details[open]>.school-row .school-caret {transform:rotate(90deg)}
   .staff-next, .student-overview,.month-days {animation:dbzContentChange .16s ease-out}
   .month-days button>span:first-child {transition:background-color .14s,color .14s}
 }
+
+/* Stundenplan ohne interne Notizen, Bedienelemente oder Buchungsdaten drucken. */
+.dbz-plan-print {display:none}
+@media print {
+  body:has(>.dbz-plan-print) > :not(.dbz-plan-print) {display:none!important}
+  body:has(>.dbz-plan-print),html:has(.dbz-plan-print){height:auto!important;overflow:visible!important;position:static!important;}
+  .dbz-plan-print{display:block;color:#112a23;background:white;font-size:12pt}
+  .dbz-plan-print h1 {font-size:20pt;font-weight:650;margin-bottom:8mm}
+  .dbz-plan-print p {padding:4mm 0;border-top:1px solid #aebfb9;break-inside:avoid}
+}
+.dbz-calendar [aria-current=date] {font-variant-numeric:tabular-nums}
+.dbz-calendar button[aria-pressed=true]:focus-visible,.school-planner :focus-visible,.learning-person :focus-visible{outline:2px solid currentColor;outline-offset:2px}
+.dbz-calendar button[aria-label*="Termine"] {touch-action:manipulation;min-height:44px}
+.dbz-calendar .calendar-agenda {scrollbar-width:thin;scroll-padding-bottom:2rem}
+.dbz-scroll :is(.school-planner,.learning-person) :is(button,summary){min-height:44px;touch-action:manipulation}
+.dbz-scroll :is(.school-planner,.learning-person) :is(input,textarea,select){font-size:max(1rem,16px)}
+.learning-person table :is(th,td) {padding:0.5rem .3rem;border-bottom:1px solid rgb(var(--c-line)/.6)}
+.learning-person table tbody tr:last-child td {border-bottom:none}
+@media(min-width:768px){
+  .school-planner article:has(details[open]) {contain:none;content-visibility:visible}
+  .school-planner article>div:nth-child(2){max-width:48rem}
+  .dbz-scroll .calendar-agenda {padding-inline-start:1rem;border-inline-start:1px solid rgb(var(--c-line))}
+}
+@media(prefers-reduced-motion:reduce),(prefers-reduced-transparency:reduce){
+  .nav-glass,.dbz-backdrop {backdrop-filter:none!important;-webkit-backdrop-filter:none!important}
+  .nav-glass {background-color:rgb(var(--c-sidebar))!important}
+}
+@media(prefers-reduced-motion:reduce){
+  .dbz-content-change,.dbz-fade-in,.dbz-loader,.dbz-loader::before,.dbz-loader::after {animation:none!important;transition:none!important}
+  .dbz-scroll {scroll-behavior:auto!important}
+}
+@media (max-width:420px) {
+  .school-planner .dbz-seg {height:auto}
+  .school-planner .dbz-seg button {padding-inline:.25rem;line-height:1.15}
+  .school-planner article {gap:.6rem}
+}

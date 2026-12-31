@@ -190,7 +190,7 @@ export default function Schulbetrieb() {
                   <ChevronRight className="school-caret" size={18} aria-hidden="true"/>
                   <strong>{c.name}</strong>
                   <span className="text-sage-muted text-sm">{c.size}{c.capacity ? ' / '+c.capacity : ''} Schüler</span>
-                  {mode==='today' && <span className="school-status">{c.ended ? 'Beendet' : !c.today ? 'Kein Unterricht' :
+                  {mode==='today' && <span className="school-status">{c.cancelled?'Entfällt':c.ended ? 'Beendet' : !c.today ? 'Kein Unterricht' :
                     c.onsite+' da · '+c.late+' spät · '+c.excused+' entschuldigt · '+c.open+' offen · '+c.missing+' fehlen'}</span>}
                   <span className="basis-full text-status-late text-footnote empty:hidden">
                     {!c.teachers.length ? 'Lehrkraft fehlt. ' : ''}

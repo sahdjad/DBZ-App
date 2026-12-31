@@ -60,6 +60,8 @@ export function learning(
         const current = span(0),
           previous = span(28);
         const hints = learningHints(current);
+        if(current.exams>=3&&previous.exams>=3&&current.score+15<=previous.score)hints.push('Prüfungsergebnisse sind gesunken. Vergleichbarkeit und Unterstützungsbedarf prüfen.');
+        if(goals(s.id,id).some(g=>!g.done&&g.due<=now))hints.push('Wiedervorlage fällig. Fortschritt gemeinsam besprechen.');
         const history = isAdmin(req.user)
           ? [...new Set(enrollmentsOf(s).map((e) => e.classId))]
               .filter((c) => c !== id && staff(req.user, c))
@@ -92,6 +94,7 @@ export function learning(
           name: s.name,
           current,
           previous,
+          periods:[span(84),span(56),previous,current],
           hints,
           history,
           meetings:canDocument(req.user,id,s.id)?db.all('learning_meetings')

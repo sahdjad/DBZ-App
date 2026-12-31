@@ -329,7 +329,7 @@ function fileLoad() {
 
 function fileSave() {
   ensureDirs();
-  fs.writeFileSync(DB_FILE, JSON.stringify(cache, null, 2));
+  fs.writeFileSync(DB_FILE, JSON.stringify(cache));
 }
 
 // --- Interne Helfer ----------------------------------------------------------

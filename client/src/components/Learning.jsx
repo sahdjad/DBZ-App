@@ -144,6 +144,15 @@ export function Learning({ id }) {
                 {r.goals.filter(g=>!g.done).length} {r.goals.filter(g=>!g.done).length===1?'Ziel':'Ziele'} offen
               </span>
             </summary>
+            <details className="mb-3">
+              <summary className="school-row">Entwicklungsbericht · 16 Wochen</summary>
+              <p className="text-sm mb-3">Je vier Wochen. Fehlzeiten zeigen nur unentschuldigte Termine. Prüfungswerte erst ab drei Ergebnissen.</p>
+              <div className="overflow-auto"><table className="w-full text-sm tabular-nums text-left">
+                <thead><tr><th>Ab</th><th>Termine</th><th>Fehlt</th><th>Spät</th><th>Prüfungen</th></tr></thead>
+                <tbody>{r.periods?.map(p=><tr key={p.from}><td>{fmt(p.from)}</td><td>{p.days}</td><td>{p.missing}</td><td>{p.late}</td><td>{p.exams>=3?p.score+' %':'–'}</td></tr>)}</tbody>
+              </table></div>
+              <p className="text-sm py-3">{r.goals.filter(g=>g.done).length} von {r.goals.length} Förderzielen erreicht. {r.hints.join(' ')}</p>
+            </details>
             <div className="learning-insights">
             <figure className="mb-4">
               <figcaption className="text-sm font-semibold">Verspätungen in Minuten · je 28 Tage</figcaption>

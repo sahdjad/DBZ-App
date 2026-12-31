@@ -14,6 +14,7 @@ import { PersonAdminPanel } from '../components/PersonAdmin.jsx';
 const TABS = [
   ['users', 'Nutzer', Users2],
   ['pending', 'Neue Anmeldungen', UserCheck],
+  ['archive','Schülerarchiv',School],
   ['invites', 'Einladungen', Mail],
   ['classes', 'Klassen', School],
   ['approvals', 'Genehmigungen', ShieldCheck],
@@ -41,6 +42,7 @@ export default function Admin() {
       {tab === 'invites' && <InvitesTab />}
       {tab === 'classes' && <ClassesTab />}
       {tab === 'approvals' && <ApprovalsTab />}
+      {tab==='archive'&&<StudentArchive/>}
       {tab === 'settings' && <SettingsTab />}
       {tab === 'audit' && <AuditTab />}
     </AppLayout>
@@ -187,15 +189,22 @@ function PendingTab() {
   const [picked, setPicked] = useState({});
   const [busy, setBusy] = useState(null);
 
+  const [places,setPlaces]=useState([]);
   const [approvalRequired, setApprovalRequired] = useState(false);
   const load = () => api.get('/admin/pending-registrations').then((d) => {
-    setList(d.users);
+    setPlaces(d.places||[]);
+    setList([...d.users].sort((a,b)=>(a.waiting?.since||'').localeCompare(b.waiting?.since||'')));
     setApprovalRequired(d.needsApproval);
   });
   useEffect(() => { load(); api.get('/classes').then((d) => setClasses(d.classes)); }, []);
 
   // picked[id] = { role, classIds }
-  const pick = (id) => picked[id] || { role: 'schueler', classIds: [] };
+  const pick = (id) => picked[id] || { role: 'schueler', classIds: places.filter(c=>c.id===list?.find(u=>u.id===id)?.waiting?.classId).map(c=>c.id) };
+  async function waitForSeat(id,classId){
+    setBusy(id);
+    try{await api.post('/admin/pending-registrations/'+id+'/wait',{classId});await load();}
+    catch(e){toast.push(e.message,'error')}finally{setBusy(null)}
+  }
   const setPick = (id, patch) => setPicked((p) => ({ ...p, [id]: { ...pick(id), ...patch } }));
   const assign = async (id) => {
     const { role, classIds } = pick(id);
@@ -229,6 +238,7 @@ function PendingTab() {
         <ul className="divide-y divide-line">
           {list.map((u) => (
             <li key={u.id} className="py-4">
+              {u.waiting&&<p>Warteliste · {places.find(c=>c.id===u.waiting.classId)?.name||'Klasse prüfen'} · seit {new Date(u.waiting.since).toLocaleDateString('de-DE')}</p>}
               <div className="flex items-center justify-between gap-3 flex-wrap mb-2">
                 <div>
                   <div className="text-ivory">{u.name}</div>
@@ -268,9 +278,10 @@ function PendingTab() {
                       {studentRole && (
                         <select className="input py-1.5 w-auto text-sm" value={p.classIds[0] || ''} onChange={(e) => setPick(u.id, { classIds: e.target.value ? [e.target.value] : [] })}>
                           <option value="">– Klasse wählen –</option>
-                          {classes.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+                          {places.map((c) => <option key={c.id} value={c.id}>{c.name} · {c.free==null?'ohne Platzlimit':c.free+' frei'}</option>)}
                         </select>
                       )}
+                      {studentRole&&p.classIds[0]&&<Button variant="outline" disabled={!!busy} onClick={()=>waitForSeat(u.id,u.waiting?.classId===p.classIds[0]?null:p.classIds[0])}>{u.waiting?.classId===p.classIds[0]?'Von Warteliste nehmen':'Auf Warteliste setzen'}</Button>}
                     </div>
                     {teacherRole && (
                       <div className="flex flex-wrap gap-2">
@@ -1696,4 +1707,37 @@ function Input({ label, value, onChange, type = 'text', required }) {
       <input type={type} className="input mt-1" value={value} onChange={(e) => onChange(e.target.value)} required={required} />
     </label>
   );
+}
+
+function StudentArchive(){
+  const [people,setPeople]=useState([]),[query,search]=useState(''),[id,pick]=useState('');
+  const [years,show]=useState(null),[error,fail]=useState('');
+  useEffect(()=>{
+    let active=true;
+    fail('');show(null);
+    api.get('/admin/student-archive'+(id?'?id='+encodeURIComponent(id):'')).then(d=>{
+      if(active){if(id)show(d.years);else setPeople(d.people);}
+    }).catch(e=>{if(active)fail(e.message)});
+    return ()=>{active=false};
+  },[id]);
+  const matches=people.filter(p=>(p.name+' '+(p.studentNumber||'')).toLowerCase().includes(query.trim().toLowerCase()));
+  return <section className="grid md:grid-cols-[minmax(14rem,1fr)_2fr] gap-6">
+    <div><input className="input" type="search" value={query} aria-label="Schülerarchiv durchsuchen" placeholder="Name oder Schülernummer" onChange={e=>{search(e.target.value);pick('')}}/>
+    <div className="max-h-60 md:max-h-[65vh] overflow-auto">
+    {!matches.length&&<p className="py-4">Keine passenden Schüler.</p>}
+    {matches.map(p=><button key={p.id} aria-pressed={id===p.id} className="school-row w-full border-b border-line text-left aria-pressed:bg-subtle" onClick={()=>pick(p.id)}>{p.name} {p.studentNumber}</button>)}
+    </div></div>
+    <div className="min-w-0">
+      {error?<p role="alert">{error}</p>:!id?<p>Wähle eine Person für den Jahresvergleich.</p>:!years?<Spinner/>:<>
+        <h2 className="text-xl font-semibold">{people.find(p=>p.id===id)?.name}</h2>
+        {!years.length&&<p>Keine auswertbaren Einträge.</p>}
+        {years.map((r,i)=><section key={i} className="border-b border-line py-4">
+          <h3 className="font-semibold">{r.start}/{r.start+1} · {r.name}</h3>
+          <p>{r.present+r.late} anwesend · davon {r.late} verspätet ({r.minutes} Min.)</p>
+          <p>{r.excused} entschuldigt · {r.unexcused} unentschuldigt</p>
+          <p>{r.exams.length} freigegebene Prüfungen {r.exams.length>=3?' · Ø '+Math.round(r.exams.reduce((a,b)=>a+b,0)/r.exams.length)+' %':''}</p>
+          {r.reports.map((report,j)=><details key={j}><summary className="school-row">Zeugnis · {report.name}</summary>{report.grades.map((g,k)=><p key={k}>{g.subject} · {g.grade}</p>)}</details>)}
+        </section>)}
+      </>}
+    </div></section>
 }

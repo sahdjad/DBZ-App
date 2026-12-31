@@ -21,7 +21,7 @@ export function rates(rows) {
 export function schoolOffice(
   router,
   {
-    requireAuth,
+    noClass,cannotAssess,requireAuth,
     canManageClass,
     activeAccount,
     activeStudentIn,
@@ -88,11 +88,13 @@ export function schoolOffice(
             r.status === 'approved' &&
             r.requestType === 'absent',
         );
-      const today =
+      const cancelled=noClass({date,classId:c.id});
+      const today = !cancelled && (
+        db.all('school_plan').some(x=>x.kind==='lesson'&&x.classId===c.id&&x.date===date&&!x.cancelled)||
         (!!lesson && (lesson.status !== 'scheduled' || !!lesson.checkinOpenUntil)) ||
         c.weekday === new Date().getDay() ||
         !!records.length ||
-        !!db.all('school_days').find((d) => d.date === date);
+        !!db.all('school_days').find((d) => d.date === date));
       let onsite = 0,
         late = 0,
         excused = 0,
@@ -133,7 +135,7 @@ export function schoolOffice(
         name: c.name,
         capacity: c.capacity || null,performance,
         size: roster.length,
-        today,
+        today,cancelled,
         ended: lesson?.status === 'ended',
         onsite,
         late,
@@ -299,7 +301,16 @@ export function schoolOffice(
   }
   return (now = Date.now()) => {
     finishDueLessons(now);
-    weekly(todayKey());
+    const today=todayKey();
+    weekly(today);
+    for(const g of db.all('learning_goals')){
+      if(g.done||g.due>today||g.notifiedDue===g.due||!db.all('classes').some(c=>c.id===g.classId&&c.active!==false))continue;
+      if(!activeStudentIn(db.all('users').find(s=>s.id===g.studentId),g.classId))continue;
+      const to=users().filter(t=>t.role==='klassenlehrer'&&canManageClass(t,g.classId)&&!cannotAssess(t,g.studentId));
+      if(!to.length)continue;
+      g.notifiedDue=g.due;
+      notifyBatch(to.map(t=>({userId:t.id,type:'learning_due',title:'Förderziel prüfen',body:'Eine Wiedervorlage ist fällig.',deepLink:'/schulbetrieb?ansicht=lernen',refId:g.id})));
+    }
     reminders(now);
   };
 }
