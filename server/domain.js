@@ -58,7 +58,11 @@ export function verifyQrToken(session, token) {
 
 /** Protokolliert eine sensible Änderung (docs/SECURITY_PRIVACY.md §10). */
 export function audit(actorId, action, entityType, entityId, before, after) {
-  db.insert('audit_logs', {
+  db.insert('audit_logs', auditEntry(actorId, action, entityType, entityId, before, after));
+}
+
+export function auditEntry(actorId, action, entityType, entityId, before, after) {
+  return {
     id: newId('audit'),
     actorId,
     action,
@@ -67,7 +71,7 @@ export function audit(actorId, action, entityType, entityId, before, after) {
     before: before ?? null,
     after: after ?? null,
     createdAt: new Date().toISOString(),
-  });
+  };
 }
 
 // --- Benachrichtigungen ------------------------------------------------------

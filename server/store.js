@@ -492,7 +492,27 @@ export async function flushStore() {
   }
 }
 
+// Gleichzeitige QR-Scans teilen sich einen Schreibauftrag pro Event-Loop-Runde.
+// Eintrag und Protokoll sind vor dem ersten await sichtbar, auch bei Doppelscans.
+let checkinWrite = null;
 export const db = {
+  recordCheckin(record, log) {
+    this.all('attendance').push(record);
+    this.all('audit_logs').push(log);
+    if (inSandbox()) return;
+    if (!checkinWrite) {
+      checkinWrite = new Promise((resolve, reject) => {
+        setImmediate(() => {
+          checkinWrite = null;
+          try { persist(); resolve(); } catch (error) { reject(error); }
+        });
+      });
+    }
+    return checkinWrite;
+  },
+  pendingCheckins() {
+    return inSandbox() ? null : checkinWrite;
+  },
   touchPresence(user, timestamp) {
     user.lastSeenAt = timestamp;
     if (inSandbox() || presenceTimer) return;

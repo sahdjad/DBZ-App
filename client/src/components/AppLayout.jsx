@@ -56,6 +56,7 @@ import { requestRefresh } from '../lib/refresh.js';
 import { springStep, springAtRest, project, clampRubber, stretch, nearestIndex } from '../lib/liquid.js';
 import { haptic } from '../lib/haptics.js';
 import { isNativeShell, nativeTabsPayload, setNativeTabs, hideNativeTabs, activeTabIndex } from '../lib/nativeTabBar.js';
+import { menuMatches } from '../lib/menuSearch.js';
 import { GuideGate } from './GuideTour.jsx';
 
 // Rollen-abhängige Navigation (docs/INFORMATION_ARCHITECTURE.md).
@@ -183,6 +184,10 @@ const SHORT_TAB_LABEL = { '/admin': 'Admin', '/nachrichten': 'Post', '/unterrich
 const TAB_LABEL = { '/admin': 'Verwaltung', '/quran': "Qur'an" };
 
 // Gruppierte Navigation (für „Mehr“ und Seitenleiste).
+export function searchNav(items, query) {
+  return menuMatches(items, query, NAV_GROUPS);
+}
+
 export function groupNav(items) {
   const map = new Map();
   for (const it of items) {
@@ -241,8 +246,7 @@ const SideCount = ({ n }) => (n > 0
 // Volle Seitenleiste (iPad quer, Mac): gruppiert, ruhig, aktive Zeile hell.
 function SideNav({ items, badges, onNavigate }) {
   const [query, setQuery] = useState('');
-  const needle = query.trim().toLocaleLowerCase('de');
-  const matches = items.filter(i => (i.label+' '+(NAV_GROUPS[i.to] || '')).toLocaleLowerCase('de').includes(needle));
+  const matches = searchNav(items, query);
   const groups = groupNav(matches);
   const top = matches.filter((i) => !NAV_GROUPS[i.to]);
   const row = ({ to, label, icon: Icon }) => (

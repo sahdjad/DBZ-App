@@ -183,6 +183,9 @@ if (!process.send && process.argv[2] !== '--isolated') {
     );
     const rows = db.all('attendance');
     assert.equal(rows.length, 1000);
+    const scans = db.all('audit_logs').filter(log => log.action === 'attendance.checkin');
+    assert.equal(scans.length, rows.length);
+    assert.deepEqual(new Set(scans.map(log => log.entityId)), new Set(rows.map(row => row.id)));
     assert.equal(new Set(rows.map((r) => r.studentId)).size, 1000);
     assert.ok(rows.every((r) => r.classId === 'k' + Math.floor(Number(r.studentId.slice(1)) / 40)));
     console.log(

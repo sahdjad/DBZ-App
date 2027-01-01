@@ -42,7 +42,7 @@ import {
   attendanceStatusFor,
   issueQrToken,
   verifyQrToken,
-  audit,
+  audit, auditEntry,
   notify,
   notifyBatch,
   markNotificationsRead,
@@ -1562,7 +1562,7 @@ router.post('/classes/:id/checkin-qr/rotate', requireAuth, (req, res) => {
 
 // Schüler-Check-in per QR-Token (Serverzeit, Verspätung serverseitig berechnet).
 // Klassensprecher ist auch Schüler -> muss genauso einchecken können.
-router.post('/checkin', requireAuth, requireRole(STUDENT_ROLES), (req, res) => {
+router.post('/checkin', requireAuth, requireRole(STUDENT_ROLES), async (req, res, next) => {
   const { token } = req.body || {};
   if (!token) return res.status(400).json({ error: 'Kein QR-Code übermittelt' });
   const myClassIds = req.user.classIds || [];
@@ -1596,8 +1596,10 @@ router.post('/checkin', requireAuth, requireRole(STUDENT_ROLES), (req, res) => {
   const existing = db
     .all('attendance')
     .find((a) => a.sessionId === session.id && a.studentId === req.user.id);
-  if (existing)
+  if (existing) {
+    try { await db.pendingCheckins(); } catch (error) { return next(error); }
     return res.json({ status: existing.status, minutesLate: existing.minutesLate, lateUnexcused: existing.status === 'late' && !!existing.lateUnexcused, className: findClass(session.classId)?.name, already: true });
+  }
 
   const now = new Date().toISOString();
   const rules = sessionRules(session);
@@ -1628,9 +1630,8 @@ router.post('/checkin', requireAuth, requireRole(STUDENT_ROLES), (req, res) => {
     session.startedAt=now;
     session.autoFinish=Date.parse(session.scheduledEnd)>Date.now() || Date.parse(session.checkinOpenUntil)>Date.now();
   }
-  // Der Audit-Eintrag schreibt beide Änderungen mit einem Commit.
-  db.all('attendance').push(rec);
-  audit(req.user.id, 'attendance.checkin', 'attendance', rec.id, null, { status, minutesLate });
+  const log = auditEntry(req.user.id, 'attendance.checkin', 'attendance', rec.id, null, { status, minutesLate });
+  try { await db.recordCheckin(rec, log); } catch (error) { return next(error); }
   res.json({ status, minutesLate, lateUnexcused, className: findClass(session.classId)?.name });
 });
 

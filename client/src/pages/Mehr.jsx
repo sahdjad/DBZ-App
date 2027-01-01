@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Search, LogOut, ChevronRight } from 'lucide-react';
-import AppLayout, { useNav, groupNav, badgeFor } from '../components/AppLayout.jsx';
+import AppLayout, { useNav, groupNav, searchNav, badgeFor } from '../components/AppLayout.jsx';
 import { Avatar, ListGroup, ListRow, Section } from '../components/ui.jsx';
 import { useAuth } from '../lib/AuthContext.jsx';
 
@@ -20,7 +20,10 @@ function MehrContent() {
   const inTabs = new Set(tabs.map((t) => t.to));
   const [query,setQuery] = useState('');
   const term = query.trim().toLocaleLowerCase();
-  const groups = groupNav(items.filter((i) => !inTabs.has(i.to) && i.label.toLocaleLowerCase().includes(term)));
+  const matches = term ? searchNav(items, term) : items.filter(i => !inTabs.has(i.to));
+  const groups = groupNav(matches);
+  const start = matches.find(item => item.to === '/dashboard');
+  if (term && start) groups.unshift({ group: 'Übersicht', items: [start] });
   return (
     <div className="dbz-more max-w-2xl mx-auto">
       <button
@@ -39,7 +42,7 @@ function MehrContent() {
       <label className="flex items-center px-3 gap-2 min-h-11 bg-subtle text-sage-muted rounded-xl mt-4">
         <Search size={18}/><input type="search" className="min-w-0 flex-1 bg-transparent text-ivory min-h-11" placeholder="Bereich suchen" aria-label="Bereich suchen" value={query} onChange={e=>setQuery(e.target.value)}/>
       </label>
-      {term && !groups.length && <p role="status" className="mt-4 text-sage">Keine Treffer.</p>}
+      {term && !groups.length && <p role="status" className="mt-4 text-sage">Kein Treffer für diese Rolle.</p>}
       {groups.map((g) => (
         <Section key={g.group} title={g.group} className="mt-6">
           <ListGroup>
