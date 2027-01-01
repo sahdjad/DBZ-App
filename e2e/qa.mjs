@@ -130,6 +130,34 @@ try {
       } finally { await reader.context().close(); }
     });
   } else if(process.env.QA_SCHOOL_DAY==='1'){
+  await run('Verbindungsabbruch bei Regeln und Unterrichtstagen lässt die Anwesenheit bedienbar', async () => {
+    const p = await pageFor('lehrer', 390);
+    const ctx = p.context();
+    const paths = /\/api\/classes(?:\/[^/]+\/sessions)?$/;
+    const pending = [];
+    let interrupt = true;
+    try {
+      await p.route(paths, async route => {
+        if (!interrupt) return route.continue();
+        pending.push(route);
+      });
+      await go(p, 'unterricht');
+      const group = p.getByRole('radiogroup', { name: /Status von Yusuf/ });
+      await group.waitFor();
+      for (let i=0; i<100 && pending.length<2; i++) await p.waitForTimeout(50);
+      assert.equal(pending.length, 2);
+      await ctx.setOffline(true);
+      interrupt = false;
+      await Promise.all(pending.map(r => r.abort('internetdisconnected')));
+      const notice = p.getByText('Verbindung unterbrochen. Dieser Bereich ist nicht aktuell.');
+      await notice.nth(1).waitFor();
+      assert.ok(await group.getByRole('radio', { name: 'Da' }).isEnabled());
+      await ctx.setOffline(false);
+      await notice.first().waitFor({ state: 'detached' });
+      await group.waitFor();
+      await p.getByText('Wochentag', {exact:true}).first().waitFor({state:'attached'});
+    } finally { await ctx.close(); }
+  });
   await run('Offline erfasste Anwesenheit synchronisiert ohne fremde Korrektur zu überschreiben',async()=>{
     const p=await pageFor('lehrer',390);
     try {

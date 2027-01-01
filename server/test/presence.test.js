@@ -1,0 +1,37 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+
+test('Online-Zeiten bündeln, Unterricht sofort speichern und Demo getrennt halten', async t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dbz-presence-'));
+  t.after(() => fs.rmSync(dir, {recursive:true, force:true}));
+  Object.assign(process.env, {DBZ_DATA_DIR:dir, SUPABASE_URL:'', SUPABASE_SERVICE_KEY:''});
+  const {db, runInSandbox, flushStore} = await import('../store.js');
+  const file = path.join(dir,'db.json');
+  const read = () => JSON.parse(fs.readFileSync(file, 'utf8'));
+  const users = [{id:'a'}, {id:'b'}];
+  db.all('users').push(...users);
+  db.commit();
+  const write = t.mock.method(fs,'writeFileSync');
+  const first = '2026-09-05T12:00:00Z';
+  const next = '2026-09-05T12:04:00Z';
+  for (const user of users) db.touchPresence(user,first);
+  assert.equal(users[0].lastSeenAt, first);
+  assert.equal(write.mock.callCount(),0);
+  runInSandbox(() => db.touchPresence({id:'a'},next));
+  await new Promise(resolve => setTimeout(resolve,650));
+  assert.equal(write.mock.callCount(),1);
+  assert.deepEqual(read().users,users);
+  db.touchPresence(users[0],next);
+  db.insert('attendance',{id:'entry'});
+  assert.equal(read().attendance[0].id,'entry');
+  assert.equal(read().users[0].lastSeenAt,next);
+  db.touchPresence(users[1],next);
+  await flushStore();
+  assert.equal(read().users[1].lastSeenAt,next);
+  runInSandbox(() => db.touchPresence({id:'b'},first));
+  await new Promise(resolve => setTimeout(resolve,650));
+  assert.equal(write.mock.callCount(),3);
+});

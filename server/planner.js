@@ -144,19 +144,27 @@ export function planner(
   }
   router.get('/plan', requireAuth, (req, res) => {
     const u = req.user;
-    const faculty = db.all('users').filter((t) => t.role === 'vertretung');
+    // Nur innerhalb dieser Anfrage. Berechtigungen und Zuordnungen können sich
+    // vor dem nächsten Abruf ändern, auch beim Wechsel des aktiven Kontos.
     const instructors = db.all('users').filter(teacher);
+    const faculty = instructors.filter(t => t.role === 'vertretung');
+    const people = new Map();
+    const person = id => {
+      if (!people.has(id)) people.set(id, findUserById(id));
+      return people.get(id);
+    };
+    const now = Date.now();
     const freeByDate = new Map();
     const holiday = (date) => {
       if (!freeByDate.has(date)) freeByDate.set(date, schoolHoliday(date));
       return freeByDate.get(date);
     };
-    const byClass = new Map();
+    const visible = classes(u);
+    const byClass = new Map(visible.map(c => [c.id, []]));
     for (const entry of entries()) {
-      if (!byClass.has(entry.classId)) byClass.set(entry.classId, []);
-      byClass.get(entry.classId).push(entry);
+      byClass.get(entry.classId)?.push(entry);
     }
-    const groups = classes(u).map((c) => {
+    const groups = visible.map((c) => {
       const manager = canManageClass(u, c.id);
       const teachers = manager
         ? instructors
@@ -165,7 +173,7 @@ export function planner(
         : [];
       const items = [];
       for (const x of byClass.get(c.id) || []) {
-        const owner = findUserById(x.teacher);
+        const owner = person(x.teacher);
         const item = {
           id: x.id,
           date: x.date,
@@ -177,23 +185,23 @@ export function planner(
           version: x.version,
         };
         if (x.kind === 'lesson') {
+          const cancelled = !!x.cancelled || holiday(x.date);
+          const future = !cancelled && (manager || x.teacher === u.id || x.invited === u.id) && startOf(x) > now;
           items.push({
             ...item,
             subject: x.subject,
-            cancelled: !!x.cancelled || holiday(x.date),
-            mayReport: x.teacher === u.id && !x.absentId && !off(x) && startOf(x) > Date.now(),
-            invitation: x.invited === u.id && !off(x) && startOf(x) > Date.now(),
+            cancelled,
+            mayReport: x.teacher === u.id && !x.absentId && future,
+            invitation: x.invited === u.id && future,
             requested:
-              manager && u.role !== 'vertretung' && x.invited ? findUserById(x.invited)?.name : undefined,
+              manager && u.role !== 'vertretung' && x.invited ? person(x.invited)?.name : undefined,
             vacant: manager && x.absentId === x.teacher,
             handover: manager && (u.role !== 'vertretung' || x.teacher === u.id) ? x.handover : undefined,
             series: !!x.series,
             alternatives:
               manager &&
               u.role !== 'vertretung' &&
-              !x.cancelled &&
-              !holiday(x.date) &&
-              startOf(x) > Date.now()
+              future
                 ? substitutes(x, faculty).map((t) => ({ id: t.id, name: t.name }))
                 : undefined,
             topic: x.topic,
@@ -201,7 +209,7 @@ export function planner(
             editable: manager && (u.role !== 'vertretung' || x.teacher === u.id),
           });
         } else if (
-          startOf(x) > Date.now() &&
+          startOf(x) > now &&
           !holiday(x.date) &&
           staff(owner, c.id) &&
           (x.teacher === u.id || u.role === 'eltern')
@@ -212,7 +220,7 @@ export function planner(
             ...item,
             taken,
             mine,
-            child: taken && (mine || x.teacher === u.id) ? findUserById(x.child)?.name : undefined,
+            child: taken && (mine || x.teacher === u.id) ? person(x.child)?.name : undefined,
           });
         }
       }
@@ -225,7 +233,9 @@ export function planner(
         manager,
         teachers,
         children: family(u, c.id).map((s) => ({ id: s.id, name: s.name })),
-        items: items.sort((a, b) => startOf(a) - startOf(b)),
+        items: items.sort((a, b) => a.date === b.date
+          ? a.start.localeCompare(b.start)
+          : a.date.localeCompare(b.date)),
       };
     });
     res.json({ groups, today: todayKey() });

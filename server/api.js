@@ -630,8 +630,7 @@ const LAST_SEEN_EVERY_MS = 2 * 60000;
 function touchLastSeen(user) {
   const now = Date.now();
   if (user.lastSeenAt && now - new Date(user.lastSeenAt).getTime() < LAST_SEEN_EVERY_MS) return;
-  user.lastSeenAt = new Date(now).toISOString();
-  db.commit();
+  db.touchPresence(user, new Date(now).toISOString());
 }
 
 // Demo-Konten (isDemo=true, gesetzt über /admin/reactivate-demo-accounts) sind
@@ -1576,31 +1575,24 @@ router.post('/checkin', requireAuth, requireRole(STUDENT_ROLES), (req, res) => {
     const klass = findClass(regularClassId(req.user));
     if (!klass) return res.status(400).json({ error: 'Du bist noch keiner Klasse zugeordnet.' });
     session = ensureTodaySession(klass);
-    const win = doorCheckinOpen(session);
-    if (!win.open) {
-      return res.status(400).json({ error: win.reason || 'Check-in geschlossen.' });
-    }
   } else if (String(token).startsWith('TUR-')) {
     // Fester Tür-QR der Klasse: gültig nur im automatischen/geöffneten Zeitfenster.
     const klass = db.all('classes').find((c) => c.active !== false && c.checkinCode === token && myClassIds.includes(c.id));
     if (!klass) return res.status(400).json({ error: 'Dieser QR-Code gehört nicht zu deiner Klasse.' });
     session = ensureTodaySession(klass);
-    const win = doorCheckinOpen(session);
-    if (!win.open) {
-
-      return res.status(400).json({ error: win.reason || 'Check-in geschlossen.' });
-    }
   } else {
     // Kurzlebiger Sitzungs-Code (auf dem Lehrer-Bildschirm angezeigt).
+    const today = todayKey();
     const active = db
       .all('sessions')
-      .filter((s) => s.date === todayKey() && activeClass(s.classId) && myClassIds.includes(s.classId) && s.status === 'active');
+      .filter(s => s.date === today && s.status === 'active' && myClassIds.includes(s.classId) && activeClass(s.classId));
     session = active.find((s) => verifyQrToken(s, token).ok);
     if (!session)
       return res.status(400).json({ error: 'QR-Code ungültig oder abgelaufen' });
   }
 
-  if(!doorCheckinOpen(session).open)return res.status(400).json({error:'Check-in geschlossen.'});
+  const win = doorCheckinOpen(session);
+  if (!win.open) return res.status(400).json({ error: win.reason || 'Check-in geschlossen.' });
   const existing = db
     .all('attendance')
     .find((a) => a.sessionId === session.id && a.studentId === req.user.id);

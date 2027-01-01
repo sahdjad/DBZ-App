@@ -1,12 +1,46 @@
 import AttendanceNote from '../components/AttendanceNote.jsx';
 // Bausteine der Unterricht-Seite: Zeiten & Regeln je Klasse, vergangene
 // Unterrichtstage, gemeinsamer Schultag (Leitung/Admin) und Tagesüberblick.
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Settings2, History, School, Plus, Trash2, Printer, CalendarDays, Gauge, ArrowLeft, ChevronRight, CalendarPlus } from 'lucide-react';
 import { api, peek } from '../lib/api.js';
 import { Card, CardHeader, Button, Badge, Spinner, SkeletonRows, useToast, useBackToClose } from '../components/ui.jsx';
 import { QrStage, printQrCode } from '../components/QrCode.jsx';
+
+// Nebenbereiche laden unabhängig von der laufenden Anwesenheit. Nur fehlgeschlagene
+// Leseanfragen wiederholen, nie Schreibvorgänge oder einen bereits bearbeiteten Entwurf.
+function useLessonRead(path, receive) {
+  const [problem, setProblem] = useState(null);
+  const sequence = useRef(0);
+  const apply = useRef(receive);
+  useEffect(() => { apply.current = receive; }, [receive]);
+  const load = useCallback(async () => {
+    const id = ++sequence.current;
+    try {
+      const result = await api.get(path);
+      if (sequence.current !== id) return;
+      apply.current(result);
+      setProblem(null);
+    } catch (error) {
+      if (sequence.current === id) setProblem(error);
+    }
+  }, [path]);
+  useEffect(() => {
+    load();
+    return () => { sequence.current++; };
+  }, [load]);
+  useEffect(() => {
+    if (!problem?.network) return;
+    window.addEventListener('online', load);
+    return () => window.removeEventListener('online', load);
+  }, [problem, load]);
+  const warning = problem && <div role="status" className="flex flex-wrap items-center justify-between gap-2 text-footnote text-sage">
+    <span>{problem.network ? 'Verbindung unterbrochen. Dieser Bereich ist nicht aktuell.' : problem.message}</span>
+    <Button size="sm" variant="ghost" onClick={load}>Erneut laden</Button>
+  </div>;
+  return [load, warning];
+}
 
 export const WEEKDAYS = ['Sonntag', 'Montag', 'Dienstag', 'Mittwoch', 'Donnerstag', 'Freitag', 'Samstag'];
 const fmtDate = (d) => new Date(`${d}T12:00:00`).toLocaleDateString('de-DE', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' });
@@ -36,11 +70,10 @@ export function ClassSettingsCard({ classId, onSaved }) {
   };
   const [f, setF] = useState(() => formOf(peek('/classes')));
   const [busy, setBusy] = useState(false);
-  useEffect(() => {
-    // Bereits angezeigte Werte nicht überschreiben (könnten gerade bearbeitet
-    // werden). Je Klasse eine eigene Karte (key in Unterricht.jsx).
-    api.get('/classes').then((d) => { const next = formOf(d); if (next) setF((cur) => cur || next); });
-  }, [classId]); // eslint-disable-line react-hooks/exhaustive-deps
+  const [, warning] = useLessonRead('/classes', d => {
+    const next = formOf(d);
+    if (next) setF(current => current || next);
+  });
   const save = async (e) => {
     e.preventDefault();
     setBusy(true);
@@ -59,7 +92,8 @@ export function ClassSettingsCard({ classId, onSaved }) {
   return (
     <Card className="p-4 sm:p-5">
       <CardHeader title="QR-Check-in: Zeiten & Regeln" subtitle="Gilt nur für diese Klasse – hier stellst du ein, wann der QR-Code gilt" icon={Settings2} />
-      {!f ? <SkeletonRows rows={3} bare /> : (
+      {warning}
+      {!f ? !warning && <SkeletonRows rows={3} bare /> : (
         <form onSubmit={save} className="p-4 grid gap-3 grid-cols-2">
           <div className="col-span-2"><Field label="Wochentag">
             <select className="input" value={f.weekday} onChange={(e) => setF({ ...f, weekday: e.target.value })}>
@@ -96,8 +130,7 @@ export function SessionHistoryCard({ classId, className, onChanged }) {
   const [sel, setSel] = useState([]);
   const [editing, setEditing] = useState(null); // { id, date }
   const [newDate, setNewDate] = useState('');
-  const load = () => api.get(`/classes/${classId}/sessions`).then((d) => { setList(d.sessions); setSel([]); });
-  useEffect(() => { load(); }, [classId]);
+  const [load, warning] = useLessonRead(`/classes/${classId}/sessions`, d => { setList(d.sessions); setSel([]); });
   const del = async (ids) => {
     if (!ids.length) return;
     if (!window.confirm(`${ids.length} Unterrichtstag(e) mit allen Anwesenheitseinträgen löschen? Das zählt danach nirgends mehr (Statistik, Zeugnis).`)) return;
@@ -135,7 +168,8 @@ export function SessionHistoryCard({ classId, className, onChanged }) {
         </label>
         <Button onClick={() => openDate(newDate)} disabled={!newDate}><CalendarPlus size={16} /> Öffnen</Button>
       </div>
-      {!list ? <SkeletonRows rows={3} bare /> : list.length === 0 ? <p className="p-4 text-sm text-sage-muted">Noch keine Unterrichtstage.</p> : (
+      {warning}
+      {!list ? !warning && <SkeletonRows rows={3} bare /> : list.length === 0 ? <p className="p-4 text-sm text-sage-muted">Noch keine Unterrichtstage.</p> : (
         <ul className="divide-y divide-line max-h-96 overflow-y-auto dbz-scroll">
           {list.map((x) => (
             <li key={x.id} className="flex items-center gap-3 py-1 px-1">
@@ -306,8 +340,7 @@ export function SchoolDaysCard() {
   const today = new Date();
   const todayKey = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`;
   const [f, setF] = useState({ date: todayKey, startTime: '11:00', endTime: '14:00', title: 'Gemeinsamer Unterricht', lateAfterMinutes: 5 });
-  const load = () => api.get('/school-days').then((d) => setDays(d.days));
-  useEffect(() => { load(); }, []);
+  const [load, warning] = useLessonRead('/school-days', d => setDays(d.days));
   const create = async (e) => {
     e.preventDefault();
     try {
@@ -350,7 +383,8 @@ export function SchoolDaysCard() {
           </div>
         </div>
       )}
-      {!days ? <SkeletonRows rows={2} bare /> : days.length === 0 ? <p className="p-4 text-sm text-sage-muted">Kein gemeinsamer Unterricht geplant.</p> : (
+      {warning}
+      {!days ? !warning && <SkeletonRows rows={2} bare /> : days.length === 0 ? <p className="p-4 text-sm text-sage-muted">Kein gemeinsamer Unterricht geplant.</p> : (
         <ul className="divide-y divide-line mt-2">
           {days.map((d) => (
             <li key={d.id} className="flex items-center gap-3 py-2.5 px-1">

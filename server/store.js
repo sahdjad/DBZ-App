@@ -363,8 +363,17 @@ function load() {
   return cache;
 }
 
+// Nur der unverbindliche Online-Zeitstempel darf kurz gesammelt werden.
+// Fachliche Änderungen schreiben weiterhin sofort den gesamten aktuellen Stand.
+let presenceTimer = null;
+function cancelPresenceTimer() {
+  if (presenceTimer) clearTimeout(presenceTimer);
+  presenceTimer = null;
+}
+
 function persist() {
   if (inSandbox()) return; // Demo-Daten werden nie gespeichert
+  cancelPresenceTimer();
   if (useSupabase && !supabaseDegraded) {
     scheduleSbFlush();
     return;
@@ -461,6 +470,7 @@ function scheduleRecovery() {
 
 /** Schreibt ausstehende Änderungen und wartet, bis alles gespeichert ist. */
 export async function flushStore() {
+  cancelPresenceTimer();
   if (!useSupabase || supabaseDegraded) {
     if (cache) {
       try {
@@ -483,6 +493,12 @@ export async function flushStore() {
 }
 
 export const db = {
+  touchPresence(user, timestamp) {
+    user.lastSeenAt = timestamp;
+    if (inSandbox() || presenceTimer) return;
+    presenceTimer = setTimeout(persist, 500);
+    presenceTimer.unref();
+  },
   /** Liefert eine Collection (Array) als veränderbare Referenz. */
   all(collection) {
     const data = load();

@@ -65,6 +65,9 @@ if (!process.send && process.argv[2] !== '--isolated') {
     return { cookie, id: u.id };
   });
   const server = createApp().listen(0, '127.0.0.1');
+  // Zwischen den Lastphasen blockiert die synchrone Erzeugung der Testdaten
+  // den Event-Loop. Testverbindungen bis zur nächsten Phase offen halten.
+  server.keepAliveTimeout = 30000;
   await new Promise((resolve) => server.once('listening', resolve));
   try {
     const {hashPassword}=await import('../server/auth.js');
