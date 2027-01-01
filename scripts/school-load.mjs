@@ -263,6 +263,34 @@ if (!process.send && process.argv[2] !== '--isolated') {
       assert.equal((await get(p,'learning-work')).enabled,p.u.familyReminders);
       assert.equal((await get(p,'notifications')).items.some(n=>n.type==='family_weekly'),alerts.some(a=>a.userId===p.u.id));
     }
+    // 36 weitere abgeschlossene Samstage und fünf verschiedene Klassen je Familie.
+    for(let i=5;i<=40;i++){
+      const day=new Date(lastMonday);
+      day.setDate(day.getDate()-2-7*(i-1));
+      for(const [k,c] of db.all('classes').entries()){
+        const sessionId=c.id+'w'+i;
+        const expectedIds=users.slice(k*40,k*40+40).map(u=>u.id);
+        db.all('sessions').push({id:sessionId,classId:c.id,status:'ended',date:day.toLocaleDateString('sv-SE'),expectedIds});
+        expectedIds.forEach((studentId,j)=>{
+          const status=['late','unexcused','excused','remote','left_early'][(j+i)%20]||'present';
+          db.all('attendance').push({id:sessionId+'_'+j,sessionId,classId:c.id,studentId,status,minutesLate:status==='late'?i:0});
+        });
+      }
+    }
+    const records=db.all('attendance').filter(a=>a.sessionId.includes('w'));
+    assert.equal(new Set(records.map(a=>a.sessionId+':'+a.studentId)).size,40000);
+    await Promise.all(parents.map(async(actor,i)=>{
+      actor.u.childIds=Array.from({length:5},(_,k)=>users[i+200*k].id);
+      const {groups}=await get(actor,'plan');
+      assert.equal(groups.length,5);
+      assert.deepEqual(new Set(groups.flatMap(g=>g.children.map(s=>s.id))),new Set(actor.u.childIds));
+      assert.ok(groups.every(g=>g.children.length===1 && g.items.length===40 && g.items.every(x=>x.progress===undefined)));
+    }));
+    await Promise.all(staff.map(async(t,i)=>{
+      if(i>=30)assert.equal((await get(t,'office')).people,1000);
+      else assert.equal((await get(t,'learning/k'+i%25)).rows.length,40);
+    }));
+    console.log(JSON.stringify({weeks:40,records:records.length,familiesAcrossFiveClasses:parents.length,storageBytes:Buffer.byteLength(JSON.stringify(records))}));
     console.log(JSON.stringify({weeks:4,classes:25,entries:4000,families:200,weeklySummaries:25,alerts:alerts.length}));
   } finally {
     server.close();

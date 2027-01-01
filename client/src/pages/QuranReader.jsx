@@ -803,7 +803,12 @@ function MushafReader({ initialSurah, initialPage, initialTajweed, onBack, onMar
     (async () => {
       let p = initialPage ? clampPage(initialPage) : null;
       if (!p && initialSurah) {
-        try { const r = await api.get(`/quran/surah-page/${initialSurah}`); p = clampPage(r.page); } catch { /* egal */ }
+        // Dieselbe Ausgabe wie im Leser verwenden, auch ohne Serververbindung.
+        try { p = (await loadQuranIndex()).surahStartPage(initialSurah); }
+        catch {
+          try { const r = await api.get(`/quran/surah-page/${initialSurah}`); p = clampPage(r.page); }
+          catch { if (!cancel) toast.push('Die Startseite der Sure konnte nicht ermittelt werden.'); }
+        }
       }
       if (!p) p = lastPage(user.id);
       if (!cancel) setPage(p);
@@ -848,21 +853,27 @@ function MushafReader({ initialSurah, initialPage, initialTajweed, onBack, onMar
 
   // Audio der Sure(n) auf der Seite im Voraus laden -> beim Antippen kann play()
   // synchron im Klick laufen (wichtig für iOS/Safari), ohne Warten.
-  const prefetchPageAudio = (sarr) => (sarr || []).forEach((su) => { ensureAudio(su).catch(() => {}); });
+  const selectedReciter = useRef(reciter);
+  useEffect(() => { selectedReciter.current = reciter; }, [reciter]);
   const lastReadSurah = useRef(null);
   useEffect(() => {
     if (page == null) return;
     rememberPage(page, user.id);
     let alive = true;
+    let audioTimer;
     fetchPage(page).then((d) => {
       if (!alive) return;
-      if (reciterModeRef.current === 'chapter') prefetchPageAudio(d.surahs);
+      // Beim schnellen Blättern keine Anfragen für jede übersprungene Sure starten.
+      audioTimer = setTimeout(() => {
+        if (reciterModeRef.current !== 'chapter' || !navigator.onLine) return;
+        for (const su of d.surahs || []) ensureAudio(su, true).catch(() => {});
+      }, 900);
       const su = d.surahs?.[0];
       if (su && su !== lastReadSurah.current) { lastReadSurah.current = su; api.post('/quran/last-read', { surah: su }).then(onMarksChanged).catch(() => {}); }
     }).catch(() => {});
-    return () => { alive = false; };
+    return () => { alive = false; clearTimeout(audioTimer); };
     // eslint-disable-next-line
-  }, [page]);
+  }, [page, reciter]);
   useEffect(() => () => { const a = elRef.current; if (a) { a.pause(); } }, []);
   // Rezitatorwechsel: Cache leeren, Wiedergabe stoppen, Quelle zurücksetzen.
   useEffect(() => { audioCache.current.clear(); ayahAudioCache.current.clear(); stopAudio(); if (elRef.current) elRef.current.__surah = null; /* eslint-disable-next-line */ }, [reciter]);
@@ -881,10 +892,11 @@ function MushafReader({ initialSurah, initialPage, initialTajweed, onBack, onMar
 
   function stopAudio() { winRef.current.stopped = true; const a = elRef.current; if (a) a.pause(); playingKeyRef.current = null; setPlayingKey(null); playingWordRef.current = null; setPlayingWord(null); setElPaused(false); }
 
-  async function ensureAudio(surah) {
+  async function ensureAudio(surah, background = false) {
     if (audioCache.current.has(surah)) return audioCache.current.get(surah);
-    const r = await api.get(`/quran/audio/${surah}?reciter=${reciter}`);
-    audioCache.current.set(surah, r.audio);
+    const path = `/quran/audio/${surah}?reciter=${reciter}`;
+    const r = await (background ? api.prefetch(path) : api.get(path));
+    if (selectedReciter.current === reciter) audioCache.current.set(surah, r.audio);
     return r.audio;
   }
 

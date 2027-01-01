@@ -79,8 +79,10 @@ export default function Dashboard() {
     <AppLayout title="Start" wide>
       {problem}
       {data.storageWarning && <p role="alert" className="mb-4 p-4 bg-card rounded-xl border border-status-absent text-ivory">Der letzte Speicherversuch ist fehlgeschlagen. Der Server versucht es erneut. Änderungen sind möglicherweise noch nicht dauerhaft gespeichert.</p>}
-      <DayHero name={data.user.name} subtitle={subtitle} />
-      <QuickActions role={role} childId={picked?.id} />
+      <div className="home-overview">
+        <DayHero name={data.user.name} subtitle={subtitle} />
+        <QuickActions role={role} childId={picked?.id} />
+      </div>
       {(data.unreadMessages > 0 || data.unread > 0) && (
         <nav aria-label="Posteingang" className="flex flex-wrap mt-3 gap-x-5 border-b border-line">
           {data.unreadMessages > 0 && <Link to="/nachrichten" className="flex gap-2 min-h-11 items-center text-footnote text-ivory">
@@ -574,11 +576,11 @@ function NotificationPeek({ items }) {
 const actions = {
   schueler: [['/checkin', QrCode, 'Einchecken'], ['/hifz', BookOpen, 'Hifz'], ['/abwesenheit', CalendarX, 'Abwesenheit']],
   klassensprecher: [['/checkin', QrCode, 'Einchecken'], ['/hifz', BookOpen, 'Hifz'], ['/anwesenheit', ClipboardCheck, 'Klasse']],
-  klassenlehrer: [['/klassenliste', Users2, 'Klassen'], ['/aufgaben', CheckSquare, 'Aufgaben'], ['/kalender', CalendarDays, 'Kalender']],
+  klassenlehrer: [['/klassenliste', Users2, 'Klassen'], ['/anwesenheit', ClipboardCheck, 'Anwesenheit'], ['/kalender', CalendarDays, 'Kalender']],
   vertretung: [['/klassenliste', Users2, 'Klassenliste'], ['/protokolle', ClipboardList, 'Protokolle'], ['/nachrichten', MessagesSquare, 'Postfach']],
   eltern: [['/aufgaben', CheckSquare, 'Aufgaben'], ['/berichte', GraduationCap, 'Zeugnisse'], ['/kalender', CalendarDays, 'Kalender']],
   leitung: [['/admin?tab=classes', Users2, 'Klassen'], ['/berichte', ClipboardList, 'Zeugnisse'], ['/kalender', CalendarDays, 'Kalender']],
-  super_admin: [['/admin?tab=users', Users2, 'Konten'], ['/admin?tab=invites', UserPlus, 'Einladen'], ['/leitung', GraduationCap, 'Leitung']],
+  super_admin: [['/admin?tab=users', Users2, 'Konten'], ['/admin?tab=invites', UserPlus, 'Einladen'], ['/admin?tab=audit', ClipboardList, 'Protokoll']],
 };
 
 function QuickActions({ role, childId }) {

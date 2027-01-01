@@ -63,11 +63,14 @@ function useFit(ref, { layout, reserve, measure, framed, key }) {
       setFit((f) => (f && Math.abs(f.fs - fs) < 0.05 && f.em === em && Math.abs(f.slot - slot) < 0.01 ? f : { fs, em, slot }));
     };
     run();
-    const scroll = ref.current?.closest('[data-tartil] [data-testid="mushaf-scroll"]');
+    const scroll = ref.current?.closest('[data-testid="mushaf-scroll"]');
     const observer = scroll && typeof ResizeObserver !== 'undefined' ? new ResizeObserver(run) : null;
     observer?.observe(scroll);
+    if(observer && ref.current?.closest('.mushaf-half')) observer.observe(ref.current.closest('.mushaf-half'));
+    let active=true;
+    if(measure && document.fonts) document.fonts.ready.then(()=>{if(active)run();});
     window.addEventListener('resize', run);
-    return () => { observer?.disconnect(); window.removeEventListener('resize', run); };
+    return () => { active=false; observer?.disconnect(); window.removeEventListener('resize', run); };
   }, [layout, reserve, measure, framed, key]); // eslint-disable-line react-hooks/exhaustive-deps
   return fit;
 }
@@ -104,7 +107,6 @@ function MushafPage({ data, index, surahName, prefs, forceTextLayout = false, re
   const word = (w, key) => {
     const r = renderWord ? renderWord(w, data) : {};
     const props = {
-      key,
       'data-v': w.v,
       ...(w.g != null ? { 'data-g': w.g } : {}),
       className: `mushaf-word ${w.e ? 'mushaf-end' : ''} ${r.className || ''}`,
@@ -112,10 +114,10 @@ function MushafPage({ data, index, surahName, prefs, forceTextLayout = false, re
       'aria-hidden': r.hidden || w.e ? true : undefined,
     };
     if (textView || unicodeLines) {
-      if (r.html && !w.e) return <span {...props} dangerouslySetInnerHTML={{ __html: r.html }} />;
-      return <span {...props}>{w.e ? `﴿${cleanQuran(w.t)}﴾` : cleanQuran(w.t)}</span>;
+      if (r.html && !w.e) return <span key={key} {...props} dangerouslySetInnerHTML={{ __html: r.html }} />;
+      return <span key={key} {...props}>{w.e ? `﴿${cleanQuran(w.t)}﴾` : cleanQuran(w.t)}</span>;
     }
-    return <span {...props}>{w.glyph}</span>;
+    return <span key={key} {...props} lang="ar" aria-label={w.e || r.hidden ? undefined : w.t}>{w.glyph}</span>;
   };
 
   let body;
@@ -134,7 +136,7 @@ function MushafPage({ data, index, surahName, prefs, forceTextLayout = false, re
   } else {
     const opening = data.page <= 2; // Seiten 1–2: 8 Zeilen, mittig im Rahmen wie gedruckt
     body = (
-      <div className={`mushaf-lines ${opening ? 'is-opening' : ''}`} style={unicodeLines ? undefined : { fontFamily: `'${pageFontFamily(data.page)}'` }}>
+      <div lang="ar" className={`mushaf-lines ${opening ? 'is-opening' : ''}`} style={unicodeLines ? undefined : { fontFamily: `'${pageFontFamily(data.page)}'` }}>
         {lines.map((line) => (
           <div key={line.n} className="mushaf-slot" data-line={line.n}>
             {line.type === 'surah' && <SurahHead name={line.name} />}
@@ -161,7 +163,7 @@ function MushafPage({ data, index, surahName, prefs, forceTextLayout = false, re
     <article className={`mushaf-sheet ${side ? `is-${side}` : ''} ${pageW ? 'has-pw' : ''}`} style={pageW ? { '--pw': pageW } : undefined}
       data-page={data.page} aria-label={`Seite ${data.page}`}>
       <header className="mushaf-margin" style={{ maxWidth: pageW }}>
-        <span>{firstSurah ? surahName(firstSurah) : ''}</span>
+        <span>{data.surahs?.length > 1 ? data.surahs.map(surahName).join(' · ') : firstSurah ? surahName(firstSurah) : ''}</span>
         <span>{info ? `Juzʼ ${info.juz}` : ''}</span>
       </header>
       <div

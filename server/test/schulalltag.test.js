@@ -793,3 +793,33 @@ test('Prüfungsabgabe bleibt im zuständigen Team und verschwindet nach dem Abzu
     assert.deepEqual(await related('l4'), []);
   } finally { sub.classIds = old; }
 });
+
+test('Zwölf gleichnamige Anhänge parallel in der Klasse, Vorschau und Lehrerwechsel', async () => {
+  const files = await Promise.all(range(12).map(async i => {
+    const recipient = 's' + (42+i);
+    const form = new FormData();
+    form.set('recipientId', recipient);
+    const data = Buffer.alloc(128*1024, i);
+    data.write(i%2 ? 'RIFFxxxxWAVE' : '%PDF-1.4');
+    form.set('file', new Blob([data], {type:i%2?'audio/wav':'application/pdf'}), i%2?'Aufgabe.wav':'Aufgabe.pdf');
+    const {threadId} = await ok('l4', '/threads', form);
+    const url='/threads/'+threadId;
+    const message=(await ok(recipient,url)).thread.messages.at(-1);
+    const file=url+'/messages/'+message.id+'/file';
+    const result=await send(recipient,file);
+    assert.equal(result.status,200);
+    assert.deepEqual(result.data,data);
+    assert.equal((await send('s79',file)).status,403);
+    return file;
+  }));
+  assert.equal(new Set(files).size,12);
+  const teacher=db.all('users').find(u=>u.id==='l4');
+  const previous=teacher.classIds;
+  try {
+    teacher.classIds=['k0'];
+    for(const file of files){
+      assert.ok([403,404].includes((await send('l4',file)).status));
+      assert.equal((await send('l5',file)).status,200);
+    }
+  } finally {teacher.classIds=previous;}
+});

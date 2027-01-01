@@ -131,7 +131,7 @@ async function readAttempt(path, opts, session) {
   } finally { clearTimeout(timer); }
 }
 
-async function doRequest(method, path, body, isForm = false) {
+async function doRequest(method, path, body, isForm = false, background = false) {
   const owner = cacheOwner;
   const started = epoch;
   const opts = {
@@ -146,14 +146,14 @@ async function doRequest(method, path, body, isForm = false) {
     opts.body = JSON.stringify(body);
   }
   let marked = false;
-  const slowTimer = setTimeout(() => { if (!marked) { marked = true; setSlow(1); } }, 4000);
+  const slowTimer = background ? null : setTimeout(() => { if (!marked) { marked = true; setSlow(1); } }, 4000);
   let res, data;
   const read = method === 'GET';
   const session = read && path === '/auth/me';
   const delays = [500, 1500, 3000];
   try {
     for (let attempt = 0; ; attempt++) {
-      const retry = read && attempt < delays.length;
+      const retry = read && !background && attempt < delays.length;
       try {
         if (read || path === '/auth/login' || path === '/push/device-status') {
           ({ res, data } = await readAttempt(path, opts, session));
@@ -188,6 +188,8 @@ async function doRequest(method, path, body, isForm = false) {
 
 export const api = {
   get,
+  // Optionales Vorladen blockiert weder die Oberfläche noch die normalen Leseanfragen.
+  prefetch: path => doRequest('GET', path, undefined, false, true),
   post: (p, b) => request('POST', p, b),
   patch: (p, b) => request('PATCH', p, b),
   del: (p, b) => request('DELETE', p, b),

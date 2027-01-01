@@ -97,7 +97,10 @@ export default function Benachrichtigungen() {
         </Card>
       ) : (
         inboxDays(visible).map(day => <section key={day.key} className="mb-6">
-          <h2 className="text-subhead font-semibold text-sage mb-1">{day.label}</h2>
+          <h2 className="flex items-baseline justify-between gap-2 text-subhead font-semibold text-sage mb-1">
+            {day.label}
+            <span className="font-normal text-footnote tabular-nums">{day.groups.reduce((sum,g)=>sum+g.length,0)} <span className="sr-only">Mitteilungen</span></span>
+          </h2>
           <div className="divide-y divide-line">
             {day.groups.map(group => <NoteGroup key={group[0].type==='message' && group[0].groupId ? 'chat:'+group[0].groupId : group[0].id} group={group} selection={selection} navigate={navigate}/>)}
           </div>
@@ -120,12 +123,13 @@ function NoteGroup({group, selection, navigate}) {
   const [expanded,setExpanded] = useState(false);
   const show = expanded || selection.active;
   const first = group[0];
+  const unreadRest = group.slice(1).filter(n=>!n.read).length;
   const rows = show ? group : [first];
   return <div>
     {rows.map(n => <NotificationRow key={n.id} n={n} selection={selection} onOpen={()=>openNotification(n,navigate)}/>)}
     {group.length > 1 && !selection.active && <button className="ml-12 text-footnote text-mint-light dark:text-mint min-h-11" aria-expanded={expanded} onClick={()=>setExpanded(!expanded)}>
       {expanded ? 'Weniger anzeigen' : 'Weitere Nachrichten'} ({group.length-1})
-      {!expanded && group.slice(1).some(n=>!n.read) && ' · Ungelesen'}
+      {!expanded && unreadRest > 0 && ' · ' + unreadRest + ' ungelesen'}
     </button>}
   </div>;
 }
@@ -143,7 +147,7 @@ function NotificationRow({ n, selection, onOpen }) {
     <span className="flex-1 min-w-0 [overflow-wrap:anywhere]">
       <span className="flex gap-2 items-baseline">
         <bdi className={'flex-1 min-w-0 '+(n.read?'text-sage':'font-semibold text-ivory')}>{n.title}</bdi>
-        <time title={fmt(n.createdAt)} dateTime={n.createdAt} className="text-caption tabular-nums text-sage-muted">{schoolTime(n.createdAt)}</time>
+        <time title={fmt(n.createdAt)} dateTime={n.createdAt} className="shrink-0 text-caption tabular-nums text-sage-muted">{schoolTime(n.createdAt)}</time>
         {!n.read && <span className={'w-2 h-2 rounded-full '+(dot[n.level]||'bg-mint')}><span className="sr-only">Ungelesen</span></span>}
       </span>
       <bdi className="block text-footnote text-sage mt-0.5">{n.body}</bdi>

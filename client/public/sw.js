@@ -113,7 +113,7 @@ self.addEventListener('fetch', (event) => {
   // (Ausgabe im Pfad) -> aus dem Speicher, sonst einmal laden und behalten.
   if (url.pathname.startsWith('/mushaf/qpc-v2/') || url.pathname === '/quran/index-v2.json') {
     event.respondWith((async () => {
-      const cached = await caches.match(request, { cacheName: DATA });
+      const cached = request.cache === 'reload' ? null : await caches.match(request, { cacheName: DATA });
       if (cached) return cached;
       const res = await fetch(request);
       if (res && res.status === 200) { const copy = res.clone(); caches.open(DATA).then((c) => c.put(request, copy)); }

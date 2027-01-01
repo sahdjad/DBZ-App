@@ -71,23 +71,41 @@ const GUIDES = {
     ],
   },
   leitung: {
-    label: 'Leitung & Admin',
+    label: 'DBZ-Leitung',
     steps: [
       welcome('Ein kurzer Überblick über die Werkzeuge der DBZ-Leitung.'),
       { icon: 'chart', title: 'Leitungs-Überblick', to: '/leitung', text: 'Unter „Leitung" sehen Sie die Kennzahlen aller Klassen auf einen Blick. Die Kacheln führen direkt in den jeweiligen Bereich.' },
-      { icon: 'users', title: 'Verwaltung', to: '/admin', text: 'Nutzer anlegen und einladen, neue Anmeldungen freischalten, Rollen vergeben (auch mehrere pro Person), Klassen und Lehrkräfte zuordnen.' },
-      { icon: 'check', title: 'Nach Klassen einsehen', to: '/abgaben', text: 'Abgaben, Entschuldigungen und Protokolle sind nach Klassen geordnet. Sie sehen alles – entschieden und bewertet wird von der Lehrkraft der Klasse.' },
+      { icon: 'users', title: 'Verwaltung', to: '/admin', text: 'Nutzer anlegen und einladen, neue Anmeldungen freischalten, Klassen und Lehrkräfte zuordnen. Mehrfachrollen und weitere Leitungsmitglieder verwaltet die Systemadministration.' },
+      { icon: 'check', title: 'Nach Klassen einsehen', to: '/abgaben', text: 'Abgaben, Entschuldigungen und Protokolle sind nach Klassen geordnet. Bei Entschuldigungen sehen Sie den Status. Die zuständige Lehrkraft prüft die Begründung und entscheidet.' },
       { icon: 'chat', title: 'Ankündigungen & Nachrichten', to: '/ankuendigungen', text: 'Ankündigungen an alle oder nur an Präsenz- bzw. Online-Klassen. Nachrichten werden über das gemeinsame Postfach der Leitung beantwortet.' },
-      { icon: 'shield', title: 'Sicherheit', to: '/admin', text: 'In der Verwaltung können Sie ein Backup herunterladen und im Protokoll (Audit-Log) nachsehen, wer was geändert hat.' },
+
       numbers, homescreen, finish,
     ],
   },
 };
 
-export const GUIDE_ROLES = ['schueler', 'klassensprecher', 'eltern', 'lehrer', 'leitung'];
+GUIDES.vertretung = {
+  label: 'Vertretung',
+  steps: [
+    welcome('Prüfen Sie zuerst Ihre zugewiesene Klasse und die Dauer der Vertretung.'),
+    { icon: 'users', title: 'Klasse prüfen', to: '/klassenliste', text: 'Fehlt eine Klasse, bitten Sie die Leitung, die Zuweisung und das Enddatum zu prüfen.' },
+    { icon: 'protocol', title: 'Übergabe', to: '/protokolle', text: 'Lesen Sie das letzte Protokoll und halten Sie fest, was die Klasse bearbeitet hat und wo sie fortsetzen soll.' },
+    ...GUIDES.lehrer.steps.filter(s => s.to === '/korrektur'), numbers, homescreen, finish,
+  ],
+};
+GUIDES.super_admin = {
+  label: 'Systemadministration',
+  steps: [
+    welcome('Hier finden Sie die wichtigsten Aufgaben rund um Rollen und Betrieb.'),
+    { icon: 'shield', title: 'Rollen zuweisen', to: '/admin', text: 'Prüfen Sie vor der Vergabe von Leitungsrechten die Person und vorhandene Rollen. Beim Rollenwechsel gelten die Rechte der gewählten Rolle.' },
+    { icon: 'chart', title: 'Fehler eingrenzen', to: '/admin', text: 'Prüfen Sie unter Fehlerdiagnose, welche Bereiche betroffen sind. Bei einem Konflikt zuerst den aktuellen Stand laden und mit der eigenen Änderung vergleichen.' },
+    { icon: 'shield', title: 'Sicherung', to: '/admin', text: 'Prüfen Sie den letzten erfolgreichen Sicherungszeitpunkt. Testen Sie die Wiederherstellung nur in einer getrennten Umgebung.' },
+    numbers, homescreen, finish,
+  ],
+};
+export const GUIDE_ROLES = Object.keys(GUIDES);
 export function guideKeyFor(role) {
-  if (role === 'klassenlehrer' || role === 'vertretung') return 'lehrer';
-  if (role === 'super_admin' || role === 'leitung') return 'leitung';
+  if (role === 'klassenlehrer') return 'lehrer';
   return GUIDES[role] ? role : 'schueler';
 }
 // In der installierten iPhone-App entfällt der Schritt „Als App auf dem Handy“.
@@ -99,8 +117,10 @@ export const guideFor = (key) => {
 
 // Häufige Fragen (für alle Rollen).
 export const FAQ = [
+  { q: 'Im Muṣḥaf sehe ich unlesbare Zeichen. Was hilft?', a: 'Öffne die Leseeinstellungen und wähle die Textansicht. Sie zeigt arabischen Text unabhängig von der Form der Druckzeichen. Bei einer Ladefehlermeldung prüfe die Verbindung und tippe auf „Erneut versuchen“. Melde bitte Seitenzahl und Gerät, falls das Problem bleibt.' },
+  { q: 'Wie unterscheide ich die Aufgaben mehrerer Kinder?', a: 'Wählen Sie auf der Startseite das Kind und öffnen Sie dessen Aufgaben. Prüfen Sie beim Wechsel den Namen und die Klasse.' },
   { q: 'Wie lege ich die App auf den Home-Bildschirm?', a: 'iPhone: die App in Safari öffnen → „Teilen" → „Zum Home-Bildschirm". Android: im Chrome-Menü „App installieren" bzw. „Zum Startbildschirm hinzufügen".' },
-  { q: 'Ich bekomme keine Push-Nachrichten.', a: 'Unter „Konto" → Benachrichtigungen einschalten. Auf dem iPhone funktionieren Push-Nachrichten nur, wenn die App auf dem Home-Bildschirm liegt.' },
+  { q: 'Ich bekomme keine Push-Nachrichten.', a: 'Unter „Konto" → Benachrichtigungen einschalten. Für Web-Push auf dem iPhone öffne die Web-App vom Home-Bildschirm. In der installierten iOS-App prüfe die Erlaubnis in den iPhone-Einstellungen.' },
   { q: 'Wie lade ich eine WhatsApp-Sprachnachricht als Hausaufgabe hoch?', a: 'In WhatsApp die Sprachnachricht lange drücken → „Teilen" → „In Dateien sichern". Dann in der Hausaufgabe „Audio-Datei wählen" und die Datei auswählen.' },
   { q: 'Ich habe mein Passwort vergessen.', a: 'Auf der Anmeldeseite „Passwort vergessen" wählen oder die DBZ-Leitung bitten, das Passwort zurückzusetzen.' },
   { q: 'Wie lösche ich mein Konto?', a: 'Unter „Konto" → „Konto löschen". Zur Sicherheit braucht es dein Passwort und das Wort LÖSCHEN.' },

@@ -1141,8 +1141,11 @@ body {
   .tartil-preview { inset: 5rem 6% 6rem; }
   .tartil-preview p { font-size: 1.4rem; line-height: 1.65; }
 }
+.mushaf-immersive[data-reading-bars] > .mushaf-bar,
 .mushaf-immersive[data-tartil] > .mushaf-bar { position: relative; flex-shrink: 0; }
+.mushaf-immersive[data-reading-bars] > .mushaf-bar.top-0,
 .mushaf-immersive[data-tartil] > .mushaf-bar.top-0 { order: -1; }
+.mushaf-immersive[data-reading-bars]:not(.is-framed) .mushaf-margin,
 .mushaf-immersive[data-tartil]:not(.is-framed) .mushaf-margin { display: none; }
 .mushaf-immersive[data-tartil] .mushaf-line:has(.mushaf-word-hidden) {
   border-bottom: .5px solid rgba(54, 91, 67, .065);
@@ -1614,3 +1617,43 @@ details[open]>.school-row .school-caret {transform:rotate(90deg)}
   .school-planner .dbz-seg button {padding-inline:.25rem;line-height:1.15}
   .school-planner article {gap:.6rem}
 }
+
+/* Die Begrüßung und die vier Rollenwege teilen sich eine ruhige Kopfzeile. */
+.home-overview {
+  border-bottom: 1px solid rgb(var(--c-line));
+  padding-block: .5rem;
+}
+.home-overview .day-hero, .home-overview .home-actions {
+  background: transparent;
+  border-radius: 0;
+  box-shadow: none;
+  padding-inline: 0;
+}
+.home-overview .day-hero { padding-block: .85rem 0; }
+.home-overview .day-ornament { display: none; }
+.home-overview .day-date { border: 0; margin-top: .25rem; }
+.home-overview .home-actions a { min-height: 48px; }
+.home-overview .home-actions a svg { width: 36px; height: 36px; padding: 7px; }
+.home-overview .home-actions a:active { background: rgb(var(--c-mint)/.1); }
+@media (min-width: 760px) {
+  .home-columns > aside { border-inline-start: 1px solid rgb(var(--c-line)); padding-inline-start: 1.4rem; }
+  .home-overview .home-actions a { justify-content: flex-start; padding-inline: .5rem; }
+}
+@media (min-width: 1150px) {
+  .home-overview { display:grid; grid-template-columns: minmax(0,1fr) minmax(22rem, 38%); align-items:center; gap:1.75rem; }
+  .home-overview .home-actions { grid-auto-flow:row; grid-template-columns:repeat(2,minmax(0,1fr)); gap:.25rem; }
+  .home-overview .day-hero { display:block; min-width:0; }
+  .home-overview .day-date { display:flex; }
+  .home-columns > aside { padding-inline-start: 2rem; }
+}
+@media (prefers-reduced-motion:no-preference) {
+  .home-columns { animation: home-appear .16s ease-out; }
+  @keyframes home-appear { from { opacity:.65; transform:translateY(3px); } }
+}
+.chat-time { font-size: .75rem; line-height: 1.2; white-space: nowrap; }
+.chat-bubble { line-height: 1.45; }
+@media (forced-colors:active) {
+  .home-actions a { border:1px solid ButtonText; }
+}
+.mushaf-sheet header.mushaf-margin > span:first-child { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.mushaf-sheet header.mushaf-margin > span:last-child { flex-shrink:0; }

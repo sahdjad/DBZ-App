@@ -588,12 +588,13 @@ export default function MushafShell({
     );
   };
   const info = index ? index.pageInfo(page) : null;
-  const pageProps = { index, surahName, prefs, forceTextLayout, renderWord, version, framed, reserve: floatingControls && !framed ? 16 : framed ? RESERVE_FRAMED : RESERVE };
+  const pageSurahs = cachedPage(page)?.surahs;
+  const pageProps = { index, surahName, prefs, forceTextLayout, renderWord, version, framed, reserve: (floatingControls || chrome) && !framed ? 16 : framed ? RESERVE_FRAMED : RESERVE };
   const pageView = (p, side) => (cachedPage(p) ? <MushafPage data={cachedPage(p)} side={side} {...pageProps} /> : placeholder(p, true));
   const shown = unitPages(unit, spread);
 
   return createPortal(
-    <div data-tartil={floatingControls || undefined} className={`mushaf-immersive fixed inset-0 z-[70] flex flex-col ${framed ? 'is-framed' : ''}`} role="dialog" aria-modal="true" aria-label="Mushaf">
+    <div data-reading-bars={!floatingControls && chrome || undefined} data-tartil={floatingControls || undefined} className={`mushaf-immersive fixed inset-0 z-[70] flex flex-col ${framed ? 'is-framed' : ''}`} role="dialog" aria-modal="true" aria-label="Mushaf">
       <div
         ref={scrollRef}
         onScroll={onScroll}
@@ -603,7 +604,7 @@ export default function MushafShell({
         onPointerCancel={onPointerCancel}
         onContextMenu={onContextMenu}
         className="flex-1 overflow-y-auto overflow-x-hidden overscroll-contain select-none"
-        style={{ touchAction: 'pan-y pinch-zoom', overscrollBehaviorX: 'none', paddingTop: floatingControls ? 0 : 'env(safe-area-inset-top)', paddingBottom: floatingControls ? 0 : 'env(safe-area-inset-bottom)' }}
+        style={{ touchAction: 'pan-y pinch-zoom', overscrollBehaviorX: 'none', paddingTop: floatingControls || chrome ? 0 : 'env(safe-area-inset-top)', paddingBottom: floatingControls || chrome ? 0 : 'env(safe-area-inset-bottom)' }}
         data-testid="mushaf-scroll"
         aria-hidden={searchPreview ? true : undefined}
         data-preview={searchPreview ? 'true' : undefined}
@@ -661,7 +662,7 @@ export default function MushafShell({
           <BarIcon onClick={() => setSheet('search')} label="Suche" icon={Search} />
           <div className="flex-1 min-w-0 text-center">
             {searchPreview ? <div className="text-subhead font-semibold text-ivory">Tartil</div> : <>
-            <div className="text-footnote font-semibold text-ivory truncate">{info ? surahName(info.surah) : ''}</div>
+            <div className="text-footnote font-semibold text-ivory truncate">{pageSurahs?.length > 1 ? 'Suren ' + pageSurahs[0] + '–' + pageSurahs.at(-1) : info ? surahName(info.surah) : ''}</div>
             <div className="text-caption text-sage-muted tabular-nums">
               {spread
                 ? (info ? `Juzʼ ${info.juz} · Seiten ${shown[0]}–${shown[1]}` : `Seiten ${shown[0]}–${shown[1]}`)

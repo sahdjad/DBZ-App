@@ -101,7 +101,35 @@ try {
   assert.ok(base, 'Demo konnte nicht starten');
   browser = await chromium.launch({ executablePath: process.env.PLAYWRIGHT_CHROMIUM || '/usr/bin/chromium' });
   // Unabhängiger Durchgang mit frischer Klassenbelegung, da er die erste Stunde verändert.
-  if(process.env.QA_SCHOOL_DAY==='1'){
+  if (process.env.QA_MUSHAF === '1') {
+    await run('Seiten 601 bis 604 bleiben vollständig zwischen den Leisten sichtbar', async () => {
+      const reader = await pageFor('schueler', 390);
+      reader.setDefaultTimeout(18000);
+      try {
+        await reader.addInitScript(() => {
+          localStorage.setItem('dbz-mushaf-hint', '1');
+          localStorage.setItem('dbz-mushaf-page:user_yusuf:read', '601');
+        });
+        await go(reader, 'quran');
+        await click(reader, /Muṣḥaf öffnen/);
+        for (let n = 601; n <= 604; n++) {
+          if (n > 601) await reader.keyboard.press('ArrowLeft');
+          const sheet = reader.locator('.mushaf-pane:not([aria-hidden]) article[data-page="' + n + '"] .mushaf-lines');
+          await sheet.waitFor();
+          await reader.getByText(/Warte auf Verbindung/).waitFor({state:"hidden", timeout:15000});
+          await reader.waitForTimeout(600);
+          const bounds = await sheet.evaluate(el => {
+            const top = document.querySelector('.mushaf-bar.top-0').getBoundingClientRect().bottom;
+            const bottom = document.querySelector('.mushaf-bar.bottom-0').getBoundingClientRect().top;
+            const rect = el.getBoundingClientRect();
+            return [rect.top - top, bottom - rect.bottom];
+          });
+          await screenshot(reader, 'Mushaf-' + n);
+          assert.ok(bounds.every(x => x >= -1), 'Seite ' + n + ', Abstände ' + bounds);
+        }
+      } finally { await reader.context().close(); }
+    });
+  } else if(process.env.QA_SCHOOL_DAY==='1'){
   await run('Offline erfasste Anwesenheit synchronisiert ohne fremde Korrektur zu überschreiben',async()=>{
     const p=await pageFor('lehrer',390);
     try {

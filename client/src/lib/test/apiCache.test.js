@@ -166,3 +166,15 @@ test('Nach einem Teamwechsel stammen Gesprächslisten und Vorschauen immer aus e
   assert.deepEqual(await api.get('/dashboard'), data);
   assert.deepEqual(peek('/dashboard'), { ...data, notifications: [], announcements: [] });
 });
+
+test('Optionales Vorladen von Zeitmarken wiederholt fehlgeschlagene Anfragen nicht', async t => {
+  const previous = globalThis.fetch;
+  t.after(() => { globalThis.fetch = previous; });
+  let attempts = 0;
+  globalThis.fetch = async () => {
+    attempts++;
+    throw new Error('Verbindung unterbrochen');
+  };
+  await assert.rejects(api.prefetch('/quran/audio/109'), error => error.network);
+  assert.equal(attempts, 1);
+});

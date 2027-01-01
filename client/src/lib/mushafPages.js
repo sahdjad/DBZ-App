@@ -1,9 +1,9 @@
 // Gemeinsame Mushaf-Seitendaten und Leser-Einstellungen für „Lesen" und
 // „Auswendig rezitieren" (beide nutzen den Vollbild-Leser, components/mushaf/).
 import { useEffect, useState } from 'react';
-import { ensurePageFont, ensureBasmalaFont } from './mushafFont.js';
+import { ensurePageFont, ensureBasmalaFont, isPageFontLoaded, isBasmalaFontLoaded } from './mushafFont.js';
 
-export const clampPage = (p) => Math.max(1, Math.min(604, Number(p) || 1));
+export const clampPage = (p) => Math.max(1, Math.min(604, Math.trunc(Number(p)) || 1));
 export const LAST_PAGE_KEY = 'dbz-mushaf-page';
 export function lastPage(owner, mode = 'read', fallback = 1) {
   try { return clampPage(localStorage.getItem([LAST_PAGE_KEY, owner, mode].join(':')) || fallback); } catch { return 1; }
@@ -21,16 +21,28 @@ const BASE = '/mushaf/qpc-v2/pages';
 const cache = new Map(); // Seite -> Daten (Schrift geladen)
 const pending = new Map();
 const failed = new Map(); // Seite -> Fehlermeldung
-export const cachedPage = (p) => cache.get(p) || null;
+// Die Seitendaten leben länger als die maximal 24 im Dokument gehaltenen Schriften.
+// Ohne die passende Schrift würden private Glyphen als Fremdzeichen erscheinen.
+const hasOpening = d => d.lines.some(l=>l.type==='basmala');
+export function cachedPage(p) {
+  const d=cache.get(p);
+  return d && isPageFontLoaded(p) && (!hasOpening(d)||isBasmalaFontLoaded()) ? d : null;
+}
 export const pageError = (p) => failed.get(p) || null;
 
-async function loadPage(p) {
+async function readPage(p) {
   const res = await fetch(`${BASE}/${String(p).padStart(3, '0')}.json`);
   if (!res.ok) throw new Error(`Seite ${p} nicht gefunden (${res.status})`);
   const d = await res.json();
   if (d.page !== p || !Array.isArray(d.lines) || !d.lines.length) throw new Error(`Seite ${p} ist unvollständig`);
+  cache.set(p,d);
+  return d;
+}
+
+async function loadPage(p) {
+  const d=cache.get(p)||await readPage(p);
   const fonts = [ensurePageFont(p)];
-  if (d.lines.some((l) => l.type === 'basmala')) fonts.push(ensureBasmalaFont());
+  if (hasOpening(d)) fonts.push(ensureBasmalaFont());
   const ok = await Promise.all(fonts);
   if (ok.includes(false)) throw new Error('Die Seitenschrift konnte nicht geladen werden.');
   return d;
@@ -38,11 +50,10 @@ async function loadPage(p) {
 
 /** Seite + Seitenschrift(en). Wirft bei Fehler -- es gibt keine Ersatzdarstellung. */
 export function preparePage(p) {
-  if (cache.has(p)) return Promise.resolve(cache.get(p));
+  if (cachedPage(p)) return Promise.resolve(cache.get(p));
   if (!pending.has(p)) {
     failed.delete(p);
     pending.set(p, loadPage(p)
-      .then((d) => { cache.set(p, d); return d; })
       .catch((err) => { failed.set(p, err.message || 'Seite konnte nicht geladen werden.'); throw err; })
       .finally(() => pending.delete(p)));
   }

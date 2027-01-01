@@ -8,6 +8,21 @@
 // Speicher: höchstens MAX_FONTS Seitenschriften bleiben im Dokument; die am
 // längsten nicht gezeigten werden entfernt (beim nächsten Mal kommen sie
 // sofort aus dem Browser-/Offline-Speicher).
+import hashes from './mushafHashes.js';
+
+// Auch eine gültige Datei einer anderen Seite wäre hier inhaltlich falsch.
+async function checkedBytes(url) {
+  const expected = hashes[url.split('/').pop()];
+  for (const cache of ['default', 'reload']) {
+    const response = await fetch(url, { cache });
+    if (!response.ok) throw new Error('Seitenschrift nicht erreichbar');
+    const data = await response.arrayBuffer();
+    const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', data));
+    if (Array.from(digest, b => b.toString(16).padStart(2, '0')).join('') === expected) return data;
+  }
+  throw new Error('Seitenschrift stimmt nicht mit der Ausgabe überein');
+}
+
 const BASE = '/mushaf/qpc-v2/fonts';
 const MAX_FONTS = 24;
 const pad = (p) => String(p).padStart(3, '0');
@@ -26,6 +41,7 @@ function evict() {
   for (const [p] of old) {
     if (faces.size <= MAX_FONTS) break;
     try { document.fonts.delete(faces.get(p)); } catch { /* egal */ }
+    used.delete(p);
     faces.delete(p);
     promises.delete(p);
   }
@@ -34,7 +50,8 @@ function evict() {
 function load(key, family, url) {
   if (promises.has(key)) return promises.get(key);
   const pr = (async () => {
-    const face = new FontFace(family, `url('${url}')`, { display: 'block' });
+    const source = globalThis.crypto?.subtle ? await checkedBytes(url) : `url('${url}')`;
+    const face = new FontFace(family, source, { display: 'block' });
     await face.load();
     document.fonts.add(face);
     faces.set(key, face);
@@ -63,5 +80,6 @@ export const isBasmalaFontLoaded = () => faces.has('bsml');
 /** Diese Seiten werden gerade angezeigt (bleiben geladen). */
 export function pinPageFonts(pages) {
   pinned = new Set(pages.map(Number));
+  evict();
   for (const p of pinned) used.set(p, Date.now());
 }
