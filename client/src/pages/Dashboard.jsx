@@ -194,7 +194,7 @@ function Suggestions() {
     <Section title="Vorschläge" footer="Entschuldigt, wer sich abgemeldet hat; sonst fehlend. Nur Tage, an denen schon jemand erfasst ist.">
       <div className="space-y-3">
         {list.map((s) => (
-          <Card key={s.classId} className="p-4">
+          <Card flat key={s.classId} className="px-1 py-3">
             <div className="flex items-start gap-3">
               <span className="grid place-items-center h-9 w-9 shrink-0 rounded-full bg-mint/10 text-mint-light dark:text-mint"><Sparkles size={18} /></span>
               <div className="min-w-0 flex-1">
@@ -332,7 +332,7 @@ function FamilyWeek({ students, childId }) {
           const summary = [[a.present,'anwesend'],[a.late,'verspätet'],[a.left_early,'früher gegangen'],
             [a.excused,'entschuldigt'],[a.unexcused,'unentschuldigt']].filter(([n]) => n);
           return (
-            <Card key={child.id} className="px-4 py-3">
+            <Card flat key={child.id} className="px-1 py-3">
               <h3 className="font-semibold text-ivory break-words" data-noi18n>{child.name}</h3>
               {offset !== 2 && <p className="mt-1 text-sm text-sage">{summary.length ? summary.map(([n, label], index) => <span key={label}>{index > 0 && ' · '}{n} <span>{label}</span></span>) : 'Keine Anwesenheit erfasst'}</p>}
               {week.assignments.length ? <ul className="mt-2 divide-y divide-line/70">

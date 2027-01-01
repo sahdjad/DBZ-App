@@ -42,7 +42,7 @@ function TodayStatus({ classId }) {
   if (!data) return <Spinner />;
   const green = ['present'];
   return (
-    <Card className="p-0 overflow-hidden">
+    <Card flat className="p-0 overflow-hidden">
       <CardHeader title="Heute" subtitle={data.hasSession ? 'Meldungen und tatsächlicher Check-in' : 'Noch kein Check-in geöffnet'} icon={Users2} />
       <ul className="divide-y divide-line px-1">
         {data.rows.length === 0 ? (
@@ -100,7 +100,7 @@ function AttendanceDetail({ records }) {
   const issues = records.filter((r) => r.status !== 'present');
   const shown = showAll ? records : issues;
   return (
-    <Card className="p-0 overflow-hidden">
+    <Card flat className="p-0 overflow-hidden">
       <CardHeader
         title="Einzelnachweis"
         subtitle={showAll ? 'Alle Sitzungen' : 'Verspätungen & Fehlzeiten'}
@@ -226,7 +226,7 @@ function ManagerView() {
             </select>
             <Button variant="outline" aria-label="Reihenfolge umkehren" onClick={()=>chooseSort(sort)}>{descending?'↓':'↑'}</Button>
           </div>
-          <Card className="divide-y divide-line">
+          <Card flat className="divide-y divide-line">
             {sorted.map(r=><div key={r.id} className="px-4 py-3 text-footnote">
               <div className="flex justify-between items-center font-semibold text-base gap-2">
                 <span className="break-words min-w-0">{pupil(r)}</span>
@@ -240,7 +240,7 @@ function ManagerView() {
           </Card>
         </div>}
         {daily && !lessons.length ? <p>Noch keine Unterrichtstermine.</p> :
-          <Card className={daily ? "overflow-hidden" : "hidden sm:block overflow-hidden"}>
+          <Card flat className={daily ? "overflow-hidden" : "hidden sm:block overflow-hidden"}>
             <div key={classId+year+daily} className="attendance-grid" tabIndex={0} role="region" aria-label="Anwesenheitstabelle">
               <table className="w-full text-sm" aria-label={daily?'Unterrichtstage':'Klassenübersicht'}>
                 <thead><tr>

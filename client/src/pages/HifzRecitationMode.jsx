@@ -585,7 +585,7 @@ export default function HifzRecitationMode({ surahs, initialSpeech }) {
         {filtered && <p className="text-center text-caption mb-3 text-sage">Dämpft tiefes Rumpeln. Der Echofilter hängt vom Gerät ab. Bei fehlenden Lauten ausschalten.</p>}
         </details>
         {ready && speech.hasVerifier === false && <p className="text-center text-caption text-sage-muted mb-3">Wortvergleich aktiv · Zusätzliche Lautprüfung derzeit nicht verfügbar</p>}
-        <div className="rounded-3xl border border-line/70 bg-card px-4 divide-y divide-line/70">
+        <div className="dbz-list px-1 divide-y divide-line/70">
           {[
             [Award, 'Training', 'Lernplan, Selbsttest und Fortschritt', () => setSheet('training')],
             [Target, 'Gezielt üben', 'Sure, Ayat, Seiten oder Juzʾ wählen', () => setRangeSheet(true)],

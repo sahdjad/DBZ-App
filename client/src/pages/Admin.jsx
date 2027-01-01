@@ -122,14 +122,14 @@ function ApprovalsTab() {
   const rest = requests.filter((r) => !r.canDecide);
   return (
     <div className="space-y-4">
-      <Card className="p-4 sm:p-5">
+      <Card flat className="px-1 py-3">
         <CardHeader title="Zu entscheiden" subtitle="Vor dem Ausführen wird erneut geprüft, ob die Daten noch stimmen" icon={ShieldCheck} />
         {open.length === 0 ? <p className="text-sage-muted text-sm">Nichts offen.</p> : (
           <ul className="divide-y divide-line">{open.map((r) => <RequestRow key={r.id} r={r} onDecide={decide} onWithdraw={withdraw} />)}</ul>
         )}
       </Card>
       {rest.length > 0 && (
-        <Card className="p-4 sm:p-5">
+        <Card flat className="px-1 py-3">
           <CardHeader title="Verlauf und eigene Anträge" subtitle="Letzte 30 Tage" icon={ScrollText} />
           <ul className="divide-y divide-line">{rest.map((r) => <RequestRow key={r.id} r={r} onDecide={decide} onWithdraw={withdraw} />)}</ul>
         </Card>
@@ -230,7 +230,7 @@ function PendingTab() {
 
   if (!list) return <Spinner />;
   return (
-    <Card className="p-4 sm:p-5">
+    <Card flat className="px-1 py-3">
       <CardHeader title="Neue Anmeldungen" subtitle="Ohne Einladung registriert – hier als Schüler (mit Klasse), Lehrkraft, Leitung … freischalten" icon={UserCheck} />
       {list.length === 0 ? (
         <p className="p-4 text-sage-muted text-sm">Keine offenen Anmeldungen.</p>
@@ -693,7 +693,7 @@ function UserDirectory({ users, me, filters = FILTERS, byClass = false, roleFilt
             </ListGroup>
 
             {/* iPad quer & Mac: Tabelle */}
-            <Card className="hidden lg:block overflow-x-auto p-0">
+            <Card flat className="hidden lg:block overflow-x-auto p-0">
               <table className="w-full text-subhead">
                 <thead>
                   <tr className="text-left text-footnote text-sage-muted border-b border-line/70">

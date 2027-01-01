@@ -398,8 +398,12 @@ function protectedStudent(actor,target) {
 function canViewStudent(actor,target) {
   return baseView(actor,target) && !protectedStudent(actor,target);
 }
+function assessmentExclusions(actor) {
+  if (actor.role === ROLES.SUPER_ADMIN) return new Set();
+  return new Set(personAccounts(actor).flatMap(a => [a.id, ...(a.childIds || [])]));
+}
 function cannotAssess(actor,id) {
-  return actor.role !== ROLES.SUPER_ADMIN && personAccounts(actor).some(a=>a.id===id || a.childIds?.includes(id));
+  return assessmentExclusions(actor).has(id);
 }
 const independent = { error:'Hier muss eine unabhängige Lehrkraft entscheiden.' };
 function adminOnlyTarget(actor,u) {
@@ -1455,11 +1459,16 @@ function provisional(s,studentId,approved) {
   if(Date.now() < Date.parse(s.scheduledStart)+(sessionRules(s).lateAfterMinutes+1)*60000) return null;
   return 'missing';
 }
+function pendingAbsences(s) {
+  return new Set(db.all('absence_requests')
+    .filter(r => r.classId === s.classId && r.sessionDate === s.date && ['pending','needs_info'].includes(r.status))
+    .map(r => r.studentId));
+}
 function finishLesson(s,actor) {
   const now=new Date().toISOString();
   const taken=new Set(db.all('attendance').filter(a=>a.sessionId===s.id).map(a=>a.studentId));
   const approved=approvedFor(s.classId,s.date);
-  const pending=new Set(db.all('absence_requests').filter(r=>r.classId===s.classId&&r.sessionDate===s.date&&['pending','needs_info'].includes(r.status)).map(r=>r.studentId));
+  const pending = pendingAbsences(s);
   let added=0;
   for(const studentId of noClass(s)?[]:s.expectedIds||[]){
     if(taken.has(studentId)||pending.has(studentId)||!activeStudentIn(findUserById(studentId),s.classId))continue;
@@ -1955,6 +1964,29 @@ function attendanceConflict(res) {
   return res.status(409).json({ error: 'Der Eintrag wurde inzwischen geändert. Bitte den neuen Stand prüfen.' });
 }
 
+function liveRollCall(s) {
+  return s.status === 'active' && s.date === todayKey() && !noClass(s);
+}
+function unverifiedScan(rec) {
+  return rec?.source === 'qr' && !rec.confirmedBy && ['present','late'].includes(rec.status);
+}
+
+router.post('/sessions/:id/attendance/confirm', requireAuth, requireRole(TEACHING_ROLES), (req, res) => {
+  const s = byId('sessions', req.params.id);
+  if (!s || !canManageClass(req.user, s.classId)) return res.status(403).json({error:'Kein Zugriff'});
+  const {studentId, version} = req.body || {};
+  if (!activeStudentIn(findUserById(studentId), s.classId) || cannotAssess(req.user, studentId))
+    return res.status(403).json(independent);
+  const rec = db.all('attendance').find(a => a.sessionId === s.id && a.studentId === studentId);
+  if (!liveRollCall(s) || !unverifiedScan(rec) || version !== attendanceVersion(rec)) return attendanceConflict(res);
+  rec.confirmedBy = req.user.id;
+  rec.updatedAt = new Date().toISOString();
+  rec.revision = (rec.revision || 0) + 1;
+  db.commit();
+  audit(req.user.id, 'attendance.confirm', 'attendance', rec.id, {confirmed:false}, {confirmed:true});
+  res.json({ok:true});
+});
+
 router.get('/sessions/:id/attendance', requireAuth, (req, res) => {
   const s = byId('sessions', req.params.id);
   if (!s) return res.status(404).json({ error: 'Sitzung nicht gefunden' });
@@ -1962,15 +1994,27 @@ router.get('/sessions/:id/attendance', requireAuth, (req, res) => {
   const students = db
     .all('users')
     .filter(u => activeStudentIn(u, s.classId));
-  const records = db.all('attendance').filter((a) => a.sessionId === s.id);
+  const records = new Map();
+  for (const a of db.all('attendance')) {
+    if (a.sessionId === s.id && !records.has(a.studentId)) records.set(a.studentId, a);
+  }
+  const pending = pendingAbsences(s);
+  const excluded = assessmentExclusions(req.user);
+  const teaching = TEACHING_ROLES.includes(req.user.role) && liveRollCall(s);
+  const canDecide = canDecideForClass(req.user, s.classId);
   const approved = approvedFor(s.classId, s.date);
   const list = students.map((st) => {
-    const rec = records.find((a) => a.studentId === st.id);
+    const rec = records.get(st.id);
     return {
       studentId: st.id,
       name: st.name,
       version: attendanceVersion(rec),
-      provisional:rec?null:provisional(s,st.id,approved.get(st.id)||[]),
+      qrConfirmed: rec?.source === 'qr' && Boolean(rec.confirmedBy),
+      readOnly: excluded.has(st.id),
+      canConfirm: teaching && unverifiedScan(rec) && !excluded.has(st.id),
+      pendingExcuse: pending.has(st.id),
+      canDecide,
+      provisional:rec || pending.has(st.id)?null:provisional(s,st.id,approved.get(st.id)||[]),
       approved: approved.get(st.id) || [],
       status: rec ? rec.status : 'open',
       minutesLate: rec ? rec.minutesLate : null,
@@ -2108,6 +2152,7 @@ router.delete('/sessions/:id/attendance/:studentId', requireAuth, requireRole(CL
   const s = byId('sessions', req.params.id);
   if (!s) return res.status(404).json({ error: 'Sitzung nicht gefunden' });
   if (!canManageClass(req.user, s.classId)) return res.status(403).json({ error: 'Kein Zugriff' });
+  if (cannotAssess(req.user, req.params.studentId)) return res.status(403).json(independent);
   const list = db.all('attendance');
   const idx = list.findIndex((a) => a.sessionId === s.id && a.studentId === req.params.studentId);
   if (idx < 0) return res.status(404).json({ error: 'Kein Eintrag vorhanden' });
@@ -2125,6 +2170,8 @@ router.post('/sessions/:id/reset', requireAuth, requireRole(CLASS_MANAGERS), (re
   if (!s) return res.status(404).json({ error: 'Sitzung nicht gefunden' });
   if (!canManageClass(req.user, s.classId)) return res.status(403).json({ error: 'Kein Zugriff' });
   const list = db.all('attendance');
+  const excluded = assessmentExclusions(req.user);
+  if (list.some(a => a.sessionId === s.id && excluded.has(a.studentId))) return res.status(403).json(independent);
   let removed = 0;
   for (let i = list.length - 1; i >= 0; i--) if (list[i].sessionId === s.id) { list.splice(i, 1); removed++; }
   Object.assign(s, { status: 'scheduled', qr: null, startedAt: null, endedAt: null, checkinOpenUntil: null,expectedIds:null,autoFinish:false });
@@ -2308,6 +2355,14 @@ router.post('/classes/:id/reset-data', requireAuth, requireRole(CLASS_MANAGERS),
   const scopes = (Array.isArray(req.body?.scopes) ? req.body.scopes : []).filter((x) => CLASS_RESET_SCOPES.includes(x));
   if (!scopes.length) return res.status(400).json({ error: 'Bitte auswählen, was gelöscht werden soll' });
   if (String(req.body?.confirmName || '').trim() !== klass.name) return res.status(400).json({ error: 'Zur Bestätigung bitte den Klassennamen genau eingeben' });
+  const excluded = assessmentExclusions(req.user);
+  if (scopes.includes('attendance')) {
+    const ids = new Set(db.all('sessions').filter(s => s.classId === klass.id).map(s => s.id));
+    if (db.all('attendance').some(a => (ids.has(a.sessionId) || a.classId === klass.id) && excluded.has(a.studentId)))
+      return res.status(403).json(independent);
+  }
+  if (scopes.includes('absences') && db.all('absence_requests').some(r => r.classId === klass.id && excluded.has(r.studentId)))
+    return res.status(403).json(independent);
   if (!(await safeguard(`reset-${klass.name}`))) return res.status(503).json({ error: BACKUP_FAILED });
   const inClass = (x) => x.classId === klass.id;
   const drop = (collection, pred) => {

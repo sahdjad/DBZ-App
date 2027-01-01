@@ -136,7 +136,7 @@ export default function Entschuldigungen() {
 
   return (
     <AppLayout title="Entschuldigungen">
-      <Card className="p-4 sm:p-5 mb-4">
+      <Card flat className="px-1 py-3 mb-4">
         <CardHeader title="Offene Anträge" subtitle={pending.length === 1 ? '1 Antrag wartet auf Entscheidung' : `${pending.length} warten auf Entscheidung`} icon={ClipboardCheck} />
         <div className="divide-y divide-line px-1">
           {pending.length === 0 ? <p className="p-4 text-sage-muted text-sm">Keine offenen Anträge.</p> : pending.map((r) => (
@@ -146,7 +146,7 @@ export default function Entschuldigungen() {
       </Card>
 
       {needsInfo.length > 0 && (
-        <Card className="p-4 sm:p-5 mb-4 border-status-late/30">
+        <Card flat className="px-1 py-3 mb-4">
           <CardHeader title="Rückfrage offen" subtitle="Wartet auf Antwort von Schüler/Eltern" icon={MessageCircle} />
           <div className="divide-y divide-line px-1">
             {needsInfo.map((r) => (
@@ -157,9 +157,9 @@ export default function Entschuldigungen() {
       )}
 
       {decided.length > 0 && (
-        <Card className="p-4 sm:p-5">
+        <Card flat className="px-1 py-3">
           <CardHeader title="Bearbeitet" />
-          <div className="grid gap-2 lg:grid-cols-2 items-start">
+          <div className="grid gap-x-6 lg:grid-cols-2 items-start">
             {decided.map((r) => (
               <button type="button" key={r.id} onClick={() => setShownId(r.id)} className="text-left flex items-center justify-between gap-3 border-b border-line py-3 hover:bg-hover">
                 <div className="text-sm">
@@ -206,9 +206,9 @@ function ReadOnlyOverview({ list }) {
       <p className="text-sm text-sage-muted mb-4">Über Entschuldigungen entscheidet die Klassenlehrkraft. Hier siehst du nur, wer sich entschuldigt hat und wie entschieden wurde.</p>
       <ClassFolders groups={groups} selected={cls} onSelect={setCls} />
       {current && (
-        <div className="grid gap-2 lg:grid-cols-2 items-start">
+        <div className="grid gap-x-6 lg:grid-cols-2 items-start">
           {current.items.map((r) => (
-            <div key={r.id} className="flex items-center justify-between gap-3 rounded-xl border border-line bg-card px-3 py-2.5">
+            <div key={r.id} className="flex items-center justify-between gap-3 border-b border-line/70 px-1 py-3">
               <div className="text-sm min-w-0">
                 <div className="text-ivory truncate">{r.studentName}</div>
                 <div className="text-xs text-sage-muted">{TYPE_LABEL[r.requestType]} · {reasonLabel(r.reasonCategory)} · {r.sessionDate ? fmt(r.sessionDate) : fmt(r.createdAt)}</div>

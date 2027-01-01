@@ -130,6 +130,42 @@ try {
       } finally { await reader.context().close(); }
     });
   } else if(process.env.QA_SCHOOL_DAY==='1'){
+  await run('Klassenliste zeigt auch nach erneutem Laden nur einen Anmeldelink', async () => {
+    const p = await pageFor('lehrer', 820);
+    try {
+      await go(p,'klassenliste');
+      for (let i=0; i<2; i++) {
+        await p.getByText('Yusuf', {exact:true}).first().waitFor();
+        const invite = p.getByRole('button', {name:/Anmeldelink für/});
+        await invite.click();
+        assert.equal(await invite.count(), 1);
+        assert.equal(await invite.getAttribute('aria-expanded'), 'true');
+        await invite.click();
+        await screenshot(p, 'Klassenliste');
+        if (!i) await p.reload();
+      }
+    } finally { await p.context().close(); }
+  });
+  await run('Anwesenheit filtern und die vollständige Liste wieder öffnen', async () => {
+    const p = await pageFor('lehrer', 375);
+    try {
+      await go(p, 'unterricht');
+      const group = p.getByRole('radiogroup', {name:/Status von Yusuf/});
+      await group.waitFor();
+      const search = p.getByRole('searchbox', {name:'Schüler suchen'});
+      await search.fill('  YUSUF ');
+      await group.waitFor();
+      await search.fill('xyz-kein-treffer');
+      await group.waitFor({state:'hidden'});
+      await click(p, 'Alle anzeigen');
+      await group.waitFor();
+      await p.setViewportSize({width:1280, height:800});
+      await p.getByLabel('Anwesenheit filtern').selectOption('pending');
+      await p.getByLabel('Anwesenheit filtern').selectOption('all');
+      await group.waitFor();
+      assert.equal(await p.locator('main').evaluate(el => el.scrollWidth - el.clientWidth), 0);
+    } finally { await p.context().close(); }
+  });
   await run('Verbindungsabbruch bei Regeln und Unterrichtstagen lässt die Anwesenheit bedienbar', async () => {
     const p = await pageFor('lehrer', 390);
     const ctx = p.context();

@@ -705,6 +705,35 @@ test('QR-Check-in: Serverzeit, korrekter Status, kein Doppel-Check-in', async ()
   const again = await student('POST', '/checkin', { token: qr.data.token });
   assert.equal(again.data.already, true);
 
+  const path = '/sessions/' + session.id + '/attendance';
+  const scans = async () => (await teacher('GET', path)).data.attendance.filter(r => r.source === 'qr');
+  const before = (await scans()).find(r => r.canConfirm);
+  assert.ok(before);
+  const body = {studentId:before.studentId, version:before.version};
+  const confirm = path + '/confirm';
+  assert.equal((await student('POST', confirm, body)).status, 403);
+  assert.equal((await teacher('POST', confirm, {...body,version:'open'})).status, 409);
+  assert.equal((await teacher('POST', confirm, body)).status, 200);
+  assert.equal((await teacher('POST', confirm, body)).status, 409);
+  const after = (await scans()).find(r => r.studentId === before.studentId);
+  assert.equal(after.qrConfirmed, true);
+  assert.equal(after.canConfirm, false);
+  for (const key of ['checkInAt','minutesLate','status']) assert.equal(after[key], before[key]);
+
+  // Auch das Löschen und Zurücksetzen berücksichtigt die verknüpfte Elternrolle.
+  const {db} = await import('../store.js');
+  const account = db.all('users').find(u => u.email === 'lehrer@dbz.de');
+  const links = account.linkedAccountIds;
+  const parent = db.all('users').find(u => u.childIds?.includes(before.studentId));
+  assert.ok(parent);
+  try {
+    account.linkedAccountIds = [parent.id];
+    assert.equal((await scans()).find(r => r.studentId === before.studentId).readOnly, true);
+    assert.equal((await teacher('DELETE', path + '/' + before.studentId)).status, 403);
+    assert.equal((await teacher('POST', '/sessions/' + session.id + '/reset', {})).status, 403);
+    assert.equal((await scans()).find(r => r.studentId === before.studentId).version, after.version);
+  } finally { account.linkedAccountIds = links; }
+
   // Falscher Token wird abgelehnt.
   const bad = await student('POST', '/checkin', { token: 'ungueltig' });
   assert.equal(bad.status, 400);
@@ -726,9 +755,17 @@ test('Abwesenheitsantrag: Schüler stellt, kann ihn nicht selbst genehmigen, Leh
 
   // Lehrer genehmigt.
   const teacher = await loginAs('lehrer@dbz.de');
+  const session = (await teacher('GET','/sessions/today')).data.sessions[0];
+  const roster = async () => (await teacher('GET','/sessions/' + session.id + '/attendance')).data.attendance
+    .find(r => r.studentId === create.data.request.studentId);
+  const pending = await roster();
+  assert.equal(pending.pendingExcuse, true);
+  assert.equal(pending.provisional, null);
+  assert.equal(Object.hasOwn(pending,'comment'), false);
   const decide = await teacher('POST', `/absence-requests/${id}/decide`, { decision: 'approve' });
   assert.equal(decide.status, 200);
   assert.equal(decide.data.status, 'approved');
+  assert.equal((await roster()).pendingExcuse, false);
 });
 
 test('Abwesenheitsantrag: Grußformel allein reicht nicht als Begründung (auch wenn >= 30 Zeichen)', async () => {

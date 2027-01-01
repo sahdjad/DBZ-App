@@ -50,10 +50,10 @@ export function Button({
 
 // --- Card ---------------------------------------------------------------------
 // Eine ruhige Fläche: weiß auf Off-White, Haarlinie statt Schatten-Wolke.
-export function Card({ className = '', children, ...props }) {
+export function Card({ flat = false, className = '', children, ...props }) {
   return (
     <div
-      className={cx('bg-card border border-line/70 rounded-2xl shadow-card', className)}
+      className={cx(flat ? 'dbz-flat' : 'bg-card border border-line/70 rounded-2xl shadow-card', className)}
       {...props}
     >
       {children}
@@ -101,7 +101,7 @@ export function Section({ title, action, children, className = '', footer }) {
 // --- Gruppierte Liste (iOS inset grouped) -----------------------------------
 export function ListGroup({ children, className = '' }) {
   return (
-    <div className={cx('bg-card border border-line/70 rounded-2xl shadow-card overflow-hidden divide-y divide-line/70', className)}>
+    <div className={cx('dbz-list divide-y divide-line/70', className)}>
       {children}
     </div>
   );
@@ -126,12 +126,12 @@ export function ListRow({ as: Tag, to, onClick, icon: Icon, iconTone = 'mint', t
       to={to}
       onClick={onClick}
       type={Comp === 'button' ? 'button' : undefined}
-      className={cx('w-full flex items-center gap-3 px-4 py-3 min-h-[3rem] text-left', interactive && 'transition-colors active:bg-hover hover:bg-hover/60', className)}
+      className={cx('dbz-row w-full flex items-center gap-3 px-1 py-3 min-h-[3.25rem] text-left', interactive && 'transition-colors active:bg-hover hover:bg-hover/60', className)}
       {...props}
     >
       {Icon && (
-        <span className={cx('grid place-items-center h-8 w-8 rounded-[0.6rem] shrink-0', tones[iconTone] || tones.mint)}>
-          <Icon size={17} strokeWidth={2} aria-hidden="true" />
+        <span className={cx('dbz-row-icon grid place-items-center h-8 w-7 shrink-0', tones[iconTone] || tones.mint)}>
+          <Icon size={20} strokeWidth={1.8} aria-hidden="true" />
         </span>
       )}
       <span className="min-w-0 flex-1">

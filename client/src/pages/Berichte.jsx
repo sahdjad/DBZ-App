@@ -537,9 +537,9 @@ function ReadView({ active, setActive }) {
   if (!reports) return <Spinner />;
   if (reports.length === 0) return <Card className="p-6 text-sage-muted">Noch keine freigegebenen Berichte.</Card>;
   return (
-    <div className="space-y-2">
+    <div className="dbz-list divide-y divide-line/70">
       {reports.map((r) => (
-        <button key={r.id} type="button" disabled={opening} className="text-left w-full rounded-2xl bg-card border border-line p-4 hover:bg-hover transition flex items-center justify-between gap-3" onClick={() => open(r.id)}>
+        <button key={r.id} type="button" disabled={opening} className="text-left w-full py-4 px-1 hover:bg-hover transition flex items-center justify-between gap-3" onClick={() => open(r.id)}>
           <div>
             <div className="text-ivory">{r.periodName}</div>
             <div className="text-xs text-sage-muted">{r.studentName} · freigegeben {fmt(r.releasedAt)}</div>

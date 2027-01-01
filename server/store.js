@@ -15,6 +15,7 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 // zur Laufzeit; `persist()` schreibt ihn in das aktive Backend zurück.
 
 import fs from 'fs';
+import { randomUUID } from 'node:crypto';
 import { createChunker, CHUNK_VERSION } from './chunkstore.js';
 import path from 'path';
 import { fileURLToPath } from 'url';
@@ -329,7 +330,15 @@ function fileLoad() {
 
 function fileSave() {
   ensureDirs();
-  fs.writeFileSync(DB_FILE, JSON.stringify(cache));
+  // Erst vollständig schreiben, dann den bisherigen Stand atomar ersetzen.
+  const tmp = DB_FILE + '.' + randomUUID() + '.tmp';
+  try {
+    fs.writeFileSync(tmp, JSON.stringify(cache), { flag: 'wx', mode: 0o600, flush: true });
+    fs.renameSync(tmp, DB_FILE);
+  } catch (err) {
+    if (err.code !== 'EEXIST') fs.rmSync(tmp, {force:true});
+    throw err;
+  }
 }
 
 // --- Interne Helfer ----------------------------------------------------------

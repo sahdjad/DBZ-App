@@ -1314,7 +1314,20 @@ html.dbz-simple-ios *, html.dbz-simple-ios *::before, html.dbz-simple-ios *::aft
 .home-progress progress { display: block; width: 100%; margin-top: .6rem; height: 7px; border: 0; appearance: none; accent-color: rgb(var(--c-mint)); border-radius: 8px; overflow: hidden; }
 .home-progress progress::-webkit-progress-bar { background: rgb(var(--c-line)); }
 .home-progress progress::-webkit-progress-value { background: rgb(var(--c-mint)); border-radius: 8px; }
-.home-stats,.home-child { border-radius: 1.125rem; border: 1px solid rgb(var(--c-line)/.82); background: rgb(var(--c-card)); }
+.home-child + .home-child, .dbz-flat + .dbz-flat { border-top: 1px solid rgb(var(--c-line)/.7); }
+.dbz-list > :is(a, button, div).px-4 { padding-inline: .25rem; }
+.dbz-row .dbz-row-icon { background: transparent; }
+.dbz-row { overflow-wrap: anywhere; }
+.dbz-list > .dbz-row + .dbz-row { position: relative; border-top: 0; }
+.dbz-list > .dbz-row + .dbz-row::before {
+  content: ''; position: absolute; inset: 0 .25rem auto; height: 1px;
+  background: rgb(var(--c-line)/.65); pointer-events: none;
+}
+.dbz-list > .dbz-row:has(.dbz-row-icon)::before { inset-inline-start: 2.75rem; }
+.dbz-list > :focus-visible, .dbz-flat button:focus-visible { outline: 2px solid rgb(var(--c-mint)); outline-offset: -2px; }
+@media (min-resolution: 2dppx) {
+  .dbz-list > .dbz-row + .dbz-row::before { transform: scaleY(.5); }
+}
 .home-stats { padding: .7rem .2rem; }
 .home-stats strong { font-size: 1.75rem; color: rgb(var(--c-ivory)); letter-spacing: -.03em; font-weight: 650; }
 .home-stats span { color: rgb(var(--c-sage-muted)); font-size: .9rem; }

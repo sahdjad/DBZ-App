@@ -264,11 +264,11 @@ function DayEditor({ sessionId, date, onClose }) {
                 <Button size="sm" variant="outline" onClick={allPresent} disabled={!!busy}>Offene ohne Meldung auf „Da“</Button>
               </div>
             )}
-            <ul className="space-y-2">
+            <ul className="divide-y divide-line/70">
               {rows.map((r) => {
                 const k = keyOf(r);
                 return (
-                  <li key={r.studentId} className={`rounded-xl border border-line bg-card p-3 ${busy === r.studentId ? 'opacity-60' : ''}`}>
+                  <li key={r.studentId} className={`px-1 py-4 ${busy === r.studentId ? 'opacity-60' : ''}`}>
                     <div className="mb-2 flex items-center justify-between gap-2">
                       <span className="text-sm text-ivory">{r.name}{k === 'remote' && ' · Online'}{k === 'other' && ' · Sonstiges'}<AttendanceNote row={r} /></span>
                       {r.status !== 'open'

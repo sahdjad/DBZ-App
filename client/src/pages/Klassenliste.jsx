@@ -112,8 +112,8 @@ function ClassInviteCard({ classId, className }) {
   const statusColor = (s) => (s === 'aktiv' ? 'text-status-present' : s === 'aufgebraucht' ? 'text-sage-muted' : 'text-status-late');
 
   return (
-    <Card className="p-0 overflow-hidden">
-      <button type="button" onClick={() => setOpen((o) => !o)} className="w-full flex items-center justify-between p-4 text-left">
+    <Card flat className="border-b border-line/70">
+      <button type="button" aria-expanded={open} onClick={() => setOpen((o) => !o)} className="w-full flex items-center justify-between px-1 py-3 text-left">
         <span className="flex items-center gap-2 text-ivory font-medium"><Link2 size={17} /> Anmeldelink für {className}</span>
         {open ? <ChevronUp size={16} className="text-sage-muted" /> : <ChevronDown size={16} className="text-sage-muted" />}
       </button>
@@ -200,9 +200,9 @@ function ClassResetCard({ classId, className, onDone }) {
     finally { setBusy(false); }
   };
   return (
-    <Card className="p-0 overflow-hidden">
-      <button type="button" onClick={() => setOpen((o) => !o)} className="w-full flex items-center justify-between p-4 text-left">
-        <span className="flex items-center gap-2 text-ivory font-medium"><RotateCcw size={17} /> Klasse neu starten (Testdaten löschen)</span>
+    <Card flat className="border-b border-line/70">
+      <button type="button" aria-expanded={open} onClick={() => setOpen((o) => !o)} className="w-full flex items-center justify-between px-1 py-3 text-left">
+        <span className="flex items-center gap-2 text-sage-muted text-sm"><RotateCcw size={17} /> Klasse neu starten (Testdaten löschen)</span>
         {open ? <ChevronUp size={16} className="text-sage-muted" /> : <ChevronDown size={16} className="text-sage-muted" />}
       </button>
       {open && (
@@ -415,12 +415,9 @@ export default function Klassenliste() {
     <AppLayout title="Klassenliste" wide>
       <div className="space-y-4">
         {isLeadership && <ClassFolders groups={(classes || []).map((c) => ({ id: c.id, name: c.name }))} selected={classId} onSelect={(id) => { setClassId(id || ''); }} />}
-        {isTeacher && currentClass && <ClassInviteCard key={classId} classId={classId} className={currentClass.name} />}
+        {isTeacher && currentClass && <ClassInviteCard key={'ClassInviteCard:' + classId} classId={classId} className={currentClass.name} />}
         {user.role === 'klassenlehrer' && <MyRequestsCard key={reqRev} />}
-        {user.role === 'klassenlehrer' && currentClass && currentClass.kind !== 'extra' && <PendingStudentsCard key={classId} classId={classId} className={currentClass.name} onTaken={load} />}
-        {currentClass && ['klassenlehrer', 'leitung', 'super_admin'].includes(user.role) && (
-          <ClassResetCard key={classId} classId={classId} className={currentClass.name} onDone={load} />
-        )}
+        {user.role === 'klassenlehrer' && currentClass && currentClass.kind !== 'extra' && <PendingStudentsCard key={'PendingStudentsCard:' + classId} classId={classId} className={currentClass.name} onTaken={load} />}
         <div className="flex flex-wrap items-center gap-3">
           {!isLeadership && classes && classes.length > 1 && (
             <select aria-label="Klasse" className="input w-auto max-w-full" value={classId} onChange={(e) => setClassId(e.target.value)}>
@@ -439,7 +436,7 @@ export default function Klassenliste() {
         ) : rows.length === 0 ? (
           <Card className="p-6 text-sage-muted text-sm">Keine Schüler gefunden.</Card>
         ) : (
-          <Card className="overflow-hidden">
+          <Card flat className="overflow-hidden">
             <p className="sm:hidden px-4 pt-3 text-caption text-sage-muted">Tabelle lässt sich seitlich scrollen →</p>
             <div className="relative overflow-x-auto" role="region" aria-label="Klassenliste, seitlich scrollbar" tabIndex={0}>
               <table className="w-full text-sm">
@@ -523,6 +520,9 @@ export default function Klassenliste() {
               </table>
             </div>
           </Card>
+        )}
+        {currentClass && ['klassenlehrer', 'leitung', 'super_admin'].includes(user.role) && (
+          <ClassResetCard key={'ClassResetCard:' + classId} classId={classId} className={currentClass.name} onDone={load} />
         )}
         {menuFor && (
           <ChoiceDialog

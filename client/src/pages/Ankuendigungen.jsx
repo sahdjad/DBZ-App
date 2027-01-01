@@ -58,7 +58,7 @@ export default function Ankuendigungen() {
       ) : (
         <div className="grid gap-3 lg:grid-cols-2 items-start">
           {list.map((a) => (
-            <Card key={a.id} className={`p-5 ${a.priority === 'high' ? 'border-status-late/40' : ''}`}>
+            <Card key={a.id} flat={a.priority !== 'high'} className={`${a.priority === 'high' ? 'p-5' : 'px-1 py-4'} ${a.priority === 'high' ? 'border-status-late/40' : ''}`}>
               <div className="flex items-start justify-between gap-3">
                 <div className="min-w-0">
                   <div className="flex items-center gap-2 flex-wrap">

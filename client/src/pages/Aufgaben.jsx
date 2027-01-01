@@ -108,7 +108,7 @@ function FamilyView() {
           {weeks.map(w => (
             <section key={w.key || 'none'} className="mb-6">
               <WeekTitle info={w.key ? weekInfo(w.key) : null} count={w.items.length} />
-              <div className="bg-card border border-line/70 rounded-2xl overflow-hidden divide-y divide-line/70">
+              <div className="dbz-list divide-y divide-line/70">
                 {w.items.map(a => {
                   const isOpen = detail === a;
                   const to = familyTasks(a.childId, a.id, filter);
@@ -185,7 +185,7 @@ function StudentView() {
         return (
           <section key={w.key || 'none'}>
             <WeekTitle info={info} count={w.items.length} />
-            <div className="bg-card border border-line/70 rounded-2xl shadow-card overflow-hidden divide-y divide-line/70">{w.items.map(row)}</div>
+            <div className="dbz-list divide-y divide-line/70">{w.items.map(row)}</div>
           </section>
         );
       })}
@@ -201,7 +201,7 @@ function StudentView() {
               return (
                 <div key={w.key}>
                   <button type="button" onClick={() => toggle(w.key)} aria-expanded={open}
-                    className="w-full flex items-center gap-3 text-left rounded-2xl border border-line bg-card px-4 py-3 hover:bg-subtle/60">
+                    className="w-full flex items-center gap-3 text-left border-b border-line px-1 py-3 hover:bg-subtle/60">
                     <WeekBadge kw={info.kw} />
                     <span className="min-w-0 flex-1">
                       <span className="block text-sm font-medium text-ivory">{info.range}</span>
@@ -211,7 +211,7 @@ function StudentView() {
                     </span>
                     <ChevronDown size={18} className={`shrink-0 text-sage-muted transition-transform ${open ? 'rotate-180' : ''}`} />
                   </button>
-                  {open && <div className="mt-2 bg-card border border-line/70 rounded-2xl shadow-card overflow-hidden divide-y divide-line/70">{w.items.map(row)}</div>}
+                  {open && <div className="mt-2 dbz-list divide-y divide-line/70">{w.items.map(row)}</div>}
                 </div>
               );
             })}
@@ -657,7 +657,7 @@ function ManagerView() {
                 <button
                   type="button"
                   onClick={() => archived && toggleWeek(w.key)}
-                  className={`w-full flex items-center gap-3 text-left mb-2 ${archived ? 'rounded-2xl border border-line bg-card px-4 py-3 hover:bg-subtle/60' : 'px-1 cursor-default'}`}
+                  className={`w-full flex items-center gap-3 text-left mb-2 ${archived ? 'border-b border-line px-1 py-3 hover:bg-subtle/60' : 'px-1 cursor-default'}`}
                   aria-expanded={open}
                 >
                   <WeekBadge kw={info?.kw} />
@@ -672,7 +672,7 @@ function ManagerView() {
                   {archived && <ChevronDown size={18} className={`shrink-0 text-sage-muted transition-transform ${open ? 'rotate-180' : ''}`} />}
                 </button>
                 {open && (
-                  <div className="bg-card border border-line/70 rounded-2xl shadow-card overflow-hidden divide-y divide-line/70">
+                  <div className="dbz-list divide-y divide-line/70">
                     {w.items.map((a) => renderRow(a, false))}
                   </div>
                 )}
@@ -696,7 +696,7 @@ function ManagerView() {
                 <ChevronDown size={18} className={`shrink-0 text-sage-muted transition-transform ${openWeeks.has('__hidden') ? 'rotate-180' : ''}`} />
               </button>
               {(openWeeks.has('__hidden') || selection.active) && (
-                <div className="bg-card border border-line/70 rounded-2xl shadow-card overflow-hidden divide-y divide-line/70">{hidden.map((a) => renderRow(a, true))}</div>
+                <div className="dbz-list divide-y divide-line/70">{hidden.map((a) => renderRow(a, true))}</div>
               )}
             </section>
           )}

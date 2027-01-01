@@ -236,15 +236,11 @@ function SurahList({ surahs, marks, onSelect, onOpenPages, onMarksChanged }) {
         </div>
       </div>
       {filtered.length === 0 && <p className="text-sm text-sage-muted px-1">Keine Sure gefunden.</p>}
-      <div className={view === 'grid'
-        ? 'rounded-2xl border border-line/70 bg-card shadow-card divide-y divide-line/70 overflow-hidden sm:rounded-none sm:border-0 sm:bg-transparent sm:shadow-none sm:divide-y-0 sm:overflow-visible sm:grid sm:grid-cols-2 sm:gap-2.5'
-        : 'rounded-2xl border border-line/70 bg-card shadow-card divide-y divide-line/70 overflow-hidden'}>
+      <div className={view === 'grid' ? 'sm:grid sm:grid-cols-2 sm:gap-x-8' : ''}>
         {filtered.map((s) => (
           <button key={s.n} onClick={() => onSelect(s.n)}
-            className={view === 'grid'
-              ? 'cv-row group w-full flex items-center gap-3 px-4 py-3 active:bg-hover hover:bg-hover/60 transition text-left sm:rounded-2xl sm:border sm:border-line/70 sm:bg-card sm:shadow-card'
-              : 'cv-row group w-full flex items-center gap-3 px-4 py-2.5 active:bg-hover hover:bg-hover/60 transition text-left'}>
-            <span className="grid place-items-center h-9 w-9 rounded-full bg-subtle text-sage-muted font-mono text-footnote font-semibold shrink-0 group-hover:bg-mint/10 group-hover:text-mint-light transition">{s.n}</span>
+            className="cv-row group w-full flex items-center gap-3 px-1 py-3 border-b border-line/70 active:bg-hover hover:bg-hover/60 transition-colors text-left">
+            <span className="w-7 text-center text-sage-muted tabular-nums text-footnote font-medium shrink-0 group-hover:text-mint-light">{s.n}</span>
             <div className="min-w-0 flex-1">
               <div className="text-body text-ivory font-medium leading-snug break-words">{s.name}</div>
               <div className="text-footnote text-sage-muted">{s.ayat} Ayat</div>

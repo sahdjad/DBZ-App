@@ -168,14 +168,14 @@ export default function Materialien() {
             ) : (
               <>
                 <p className="text-sm text-sage-muted mb-3">Fach antippen, um die Dateien zu sehen.</p>
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-x-6">
                   {groups.filter(g=>g.items.some(matches)).sort((a,b)=>Number(b.items.some(m=>pins.includes(m.id)))-Number(a.items.some(m=>pins.includes(m.id)))).map((g) => (
                     <button
                       key={g.id}
                       onClick={() => openSubject(g.id)}
-                      className="group text-left rounded-2xl border border-line/70 bg-card p-4 flex items-center gap-3 shadow-card hover:border-mint/50 hover:bg-subtle/50 transition"
+                      className="group text-left border-b border-line/70 px-1 py-3 flex items-center gap-3 hover:bg-subtle/50 transition"
                     >
-                      <span className="grid place-items-center h-12 w-12 shrink-0 rounded-xl bg-mint/15 text-mint">
+                      <span className="grid place-items-center h-10 w-8 shrink-0 text-mint">
                         <Folder size={24} />
                       </span>
                       <span className="min-w-0 flex-1">

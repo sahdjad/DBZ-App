@@ -323,10 +323,10 @@ function Inbox({ onFocusChange }) {
             action={audioOnly || classId || assignmentId || query ? <Button size="sm" variant="ghost" onClick={resetFilters}>Filter zurücksetzen</Button> : null} />
         </Card>
       ) : (
-        <div className="bg-card border border-line/70 rounded-2xl shadow-card overflow-hidden">
+        <div className="space-y-5">
           {groups.map((g) => (
             <section key={g.key} aria-label={g.key === 'ohne-datum' ? 'Ohne Datum' : dayLabel(g.key)}>
-              <h3 className="sticky top-0 z-[1] flex items-baseline justify-between px-4 py-1.5 bg-subtle/95 backdrop-blur border-b border-line/60 text-footnote font-semibold text-sage">
+              <h3 className="sticky top-0 z-[1] flex items-baseline justify-between px-1 py-1.5 bg-subtle/95 backdrop-blur border-b border-line/60 text-footnote font-semibold text-sage">
                 <span>{g.key === 'ohne-datum' ? 'Ohne Datum' : dayLabel(g.key)}</span>
                 <span className="text-caption font-normal text-sage-muted tabular-nums">{g.items.length}</span>
               </h3>
@@ -363,7 +363,7 @@ function InboxRow({ s, active, onOpen }) {
   return (
     <li>
       <button type="button" onClick={onOpen} aria-current={active ? 'true' : undefined}
-        className={`w-full text-left px-4 py-3 flex items-start gap-3 transition-colors active:bg-hover ${active ? 'bg-mint/[0.09] dark:bg-mint/[0.12]' : 'hover:bg-hover/60'}`}>
+        className={`w-full text-left px-1 py-3 flex items-start gap-3 transition-colors active:bg-hover ${active ? 'bg-mint/[0.09] dark:bg-mint/[0.12]' : 'hover:bg-hover/60'}`}>
         <span className={`mt-1.5 h-2 w-2 rounded-full shrink-0 ${isOpen(s) ? 'bg-mint' : 'bg-transparent'}`} aria-hidden="true" />
         <span className="min-w-0 flex-1">
           <span className="flex items-baseline justify-between gap-2">

@@ -29,13 +29,17 @@ const ROW_TINT = {
 };
 const rowTint = (status) => ROW_TINT[status] || 'border-line';
 const DOT = { present: 'bg-status-present', late: 'bg-status-late', left_early: 'bg-status-late', excused: 'bg-status-excused', unexcused: 'bg-status-absent' };
+const choices = r => r.canDecide === false ? STATUSES.filter(([v]) => !['excused','unexcused'].includes(v)) : STATUSES;
+const sourceLabel = {manual:'Manuell', decision:'Antrag entschieden', import:'Import', backfill:'Nachtrag', closing:'Unterrichtsabschluss', draft:'Noch nicht synchronisiert'};
 const checkInfo = (r) => [
   r.checkInAt ? `Check-in ${new Date(r.checkInAt).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' })}` : 'Kein Check-in',
   r.provisional==='missing' ? 'Vorläufig unentschuldigt · Scan noch möglich' : null,
   r.provisional==='expected' ? 'Wird später erwartet' : null,
-  r.minutesLate ? `${r.minutesLate} Min verspätet${r.lateUnexcused ? ' (unentschuldigt)' : ''}` : null,
+  r.pendingExcuse ? 'Entschuldigung in Prüfung' : null,
+  r.status === 'late' && r.minutesLate ? `${r.minutesLate} Min verspätet${r.lateUnexcused ? ' (unentschuldigt)' : ''}` : null,
   ({ remote: 'Online', other: 'Sonstiges' })[r.status],
-  r.source ? (r.source === 'qr' ? 'QR' : 'manuell') : null,
+  !r.canDecide && !r.readOnly && ({excused:'Entschuldigt', unexcused:'Unentschuldigt'})[r.status],
+  r.source === 'qr' ? (r.qrConfirmed ? 'QR vor Ort bestätigt' : 'QR') : sourceLabel[r.source],
 ].filter(Boolean).join(' · ');
 
 // „…“-Menü je Schüler (Handy): seltene Aktionen, damit die Zeile ruhig bleibt.
@@ -128,7 +132,7 @@ function TeacherUnterricht({ requested, selectSession }) {
   const byStudent=new Map(queue.map(x=>[x.studentId,x]));
   const attendance=savedRows?.map(row=>{
     const change=byStudent.get(row.studentId);
-    return change?{...row,status:change.status,minutesLate:change.minutesLate}:row;
+    return change?{...row,canConfirm:false,source:'draft',provisional:null,lateUnexcused:false,status:change.status,minutesLate:change.minutesLate}:row;
   });
   const [qr, setQr] = useState(null);
   const [busy, setBusy] = useState(false);
@@ -262,7 +266,31 @@ function TeacherUnterricht({ requested, selectSession }) {
     } finally { await loadAttendance(active); }
   };
   const selection = useSelection();
-  const hasEntry = (r) => Boolean(r.source) || STATUSES.some(([v]) => v === r.status);
+  const [query, setQuery] = useState('');
+  const [filter, setFilter] = useState('all');
+  const [confirming, setConfirming] = useState(null);
+  const confirmScan = async row => {
+    if (confirming || !online || byStudent.has(row.studentId) || session?.id !== active) return;
+    setConfirming(row.studentId);
+    try {
+      await api.post('/sessions/' + active + '/attendance/confirm', {
+        studentId: row.studentId, version: row.version,
+      });
+    } catch (err) {
+      toast.push(err.message, 'error');
+    } finally {
+      await loadAttendance(active);
+      setConfirming(null);
+    }
+  };
+  const confirmation = row => row.canConfirm && !selection.active && (
+    <button type="button" className="block min-h-11 text-sm font-semibold text-mint disabled:opacity-60"
+      disabled={!online || Boolean(confirming)} aria-label={row.name + ' vor Ort bestätigen'}
+      onClick={() => confirmScan(row)}>
+      {!online ? 'Bestätigung nur online' : confirming === row.studentId ? 'Speichert …' : 'Vor Ort bestätigen'}
+    </button>
+  );
+  const hasEntry = (r) => !r.readOnly && (Boolean(r.source) || STATUSES.some(([v]) => v === r.status));
   const deleteEntries = async (ids) => {
     if (queue.length || flushing.current) return toast.push('Vor dem Löschen bitte die Anwesenheit abgleichen.', 'error');
     if (!window.confirm(`${ids.length} Anwesenheitseintrag/-einträge löschen? Die Schüler haben für diese Sitzung dann keinen Eintrag mehr.`)) return;
@@ -303,6 +331,11 @@ function TeacherUnterricht({ requested, selectSession }) {
   if (!sessions.length) return <AppLayout title="Unterricht"><Card><EmptyState icon={Users2} title="Heute kein Unterricht" text="Heute ist keine Sitzung für deine Klassen geplant." /></Card></AppLayout>;
 
   const counts = (attendance || []).reduce((m, r) => { m[r.status] = (m[r.status] || 0) + 1; return m; }, {});
+  const term = query.trim().toLocaleLowerCase('de');
+  const visibleRows = (attendance || []).filter(r =>
+    (filter === 'all' || (filter === 'qr' ? r.canConfirm : filter === 'pending' ? r.pendingExcuse : r.status === filter))
+    && (!term || r.name?.toLocaleLowerCase('de').includes(term)));
+  const unchecked = attendance?.filter(r => r.canConfirm).length || 0;
   const changed = conflict?.sessionId === active && attendance?.find(r => r.studentId === conflict.studentId);
   const describe = status => STATUSES.find(([k]) => k === status)?.[1] || ({ remote: 'Online', other: 'Sonstiges' })[status] || 'Offen';
   const statusLabel = session?.status === 'active' ? 'Läuft' : session?.status === 'ended' ? 'Beendet' : 'Geplant';
@@ -353,7 +386,7 @@ function TeacherUnterricht({ requested, selectSession }) {
             </>
           )}
           {(session?.status && session.status !== 'scheduled') || attendance?.some(hasEntry) ? (
-            <Button variant="ghost" size="sm" disabled={busy} onClick={resetSession}><RotateCcw size={15} /> Zurücksetzen</Button>
+            <Button variant="ghost" size="sm" disabled={busy || attendance?.some(r => r.readOnly && r.source)} onClick={resetSession}><RotateCcw size={15} /> Zurücksetzen</Button>
           ) : null}
         </div>
 
@@ -372,7 +405,7 @@ function TeacherUnterricht({ requested, selectSession }) {
         title="Anwesenheit"
         action={(
           <div className="flex items-center gap-1">
-            {attendance?.some(hasEntry) && !selection.active && (
+            {visibleRows.some(hasEntry) && !selection.active && (
               <Button variant="ghost" size="sm" onClick={() => selection.start()}><ListChecks size={15} /> Auswählen</Button>
             )}
             <Button variant="ghost" size="sm" onClick={() => loadAttendance(active)} aria-label="Aktualisieren"><RefreshCw size={15} /></Button>
@@ -381,7 +414,7 @@ function TeacherUnterricht({ requested, selectSession }) {
         footer="Automatisch per Check-in – tippe einen Status an, um ihn zu korrigieren."
       >
         {attendance && (
-          <Card className="grid grid-cols-3 gap-y-1 mb-3">
+          <Card flat className="grid grid-cols-3 gap-y-1 mb-3">
             {[['open', 'Offen', 'text-sage-muted'], ['present', 'Da', 'text-status-present'], ['late', 'Spät', 'text-status-late'], ['excused', 'Entschuldigt', 'text-status-excused'], ['left_early', 'Früher', 'text-sage'], ['unexcused', 'Fehlt', 'text-status-absent'],
               ['remote', 'Online', 'text-sage'], ['other', 'Sonstiges', 'text-sage']].filter(([k]) => !['remote', 'other'].includes(k) || counts[k]).map(([k, l, c]) => (
               <div key={k} className="py-3 text-center">
@@ -400,9 +433,30 @@ function TeacherUnterricht({ requested, selectSession }) {
         </div>}
         {!attendance ? <SkeletonRows rows={4} /> : (
           <>
+            {attendance.length > 0 && (
+              <div className="flex items-center gap-3 border-b border-line mb-1">
+                <input type="search" className="flex-1 w-0 min-w-0 bg-transparent text-body py-3 px-1"
+                  aria-label="Schüler suchen" placeholder="Name suchen" disabled={selection.active}
+                  value={query} onChange={e => setQuery(e.target.value)} />
+                <select aria-label="Anwesenheit filtern" className="max-w-[53%] min-h-11 bg-transparent text-subhead font-medium text-mint"
+                  value={filter} disabled={selection.active} onChange={e => setFilter(e.target.value)}>
+                  <option value="all">Alle ({attendance.length})</option>
+                  <option value="open">Noch offen ({counts.open || 0})</option>
+                  <option value="late">Verspätet ({counts.late || 0})</option>
+                  <option value="pending">Anträge in Prüfung</option>
+                  {(unchecked > 0 || filter === 'qr') && <option value="qr">QR prüfen ({unchecked})</option>}
+                </select>
+              </div>
+            )}
+            {!visibleRows.length && <p role="status" className="py-4 text-sage-muted">
+              {!attendance.length ? 'Keine Schüler zugeordnet.' : <>
+                {filter === 'qr' && !unchecked ? 'Keine QR-Bestätigung offen.' : 'Keine Treffer.'}
+                <button type="button" disabled={selection.active} className="min-h-11 ml-2 text-mint" onClick={() => {setQuery(''); setFilter('all');}}>Alle anzeigen</button>
+              </>}
+            </p>}
             {/* Handy: Zeile mit 4 Hauptzuständen, Seltenes im „…“-Menü */}
             <ListGroup className="md:hidden">
-              {attendance.map((r) => (
+              {visibleRows.map((r) => (
                 <div key={r.studentId}
                   onClick={() => { if (selection.active && hasEntry(r)) selection.toggle(r.studentId); }}
                   className={`px-4 py-3 ${selection.active && hasEntry(r) ? 'cursor-pointer active:bg-hover' : ''} ${selection.has(r.studentId) ? 'bg-mint/[0.06]' : ''}`}>
@@ -411,13 +465,14 @@ function TeacherUnterricht({ requested, selectSession }) {
                     <span className={`h-2.5 w-2.5 rounded-full shrink-0 ${DOT[r.status] || 'bg-sage-muted/30'}`} aria-hidden="true" />
                     <div className="min-w-0 flex-1">
                       <div className="text-body font-medium text-ivory truncate" data-noi18n>{r.name}</div>
-                      <div className="text-footnote text-sage-muted">{checkInfo(r)}<AttendanceNote row={r} /></div>
+                      <div className="text-footnote text-sage-muted">{checkInfo(r)}<AttendanceNote row={r} /></div>{confirmation(r)}
                     </div>
-                    {!selection.active && <RowMenu r={r} onEarly={() => setStatus(r.studentId, 'left_early')} onDelete={hasEntry(r) ? () => deleteEntries([r.studentId]) : null} />}
+                    {!r.readOnly && !selection.active && <RowMenu r={r} onEarly={() => setStatus(r.studentId, 'left_early')} onDelete={hasEntry(r) ? () => deleteEntries([r.studentId]) : null} />}
                   </div>
-                  {!selection.active && (
-                    <div className="mt-2.5 grid grid-cols-4 gap-1.5" role="radiogroup" aria-label={`Status von ${r.name}`}>
-                      {STATUSES.filter(([v]) => v !== 'left_early').map(([v, l]) => {
+                  {r.readOnly && <p className="text-sm text-sage-muted py-2">{describe(r.status)} · Nur Ansicht</p>}
+                  {!r.readOnly && !selection.active && (
+                    <div className={r.canDecide === false ? "mt-2.5 grid grid-cols-2 gap-1.5" : "mt-2.5 grid grid-cols-4 gap-1.5"} role="radiogroup" aria-label={`Status von ${r.name}`}>
+                      {choices(r).filter(([v]) => v !== 'left_early').map(([v, l]) => {
                         const on = r.status === v;
                         return (
                           <button key={v} type="button" role="radio" aria-checked={on} onClick={() => !on && setStatus(r.studentId, v)}
@@ -428,14 +483,14 @@ function TeacherUnterricht({ requested, selectSession }) {
                       })}
                     </div>
                   )}
-                  {r.status === 'late' && !selection.active && <LateMinutes key={r.version} row={r} onSave={setStatus} />}
+                  {!r.readOnly && r.status === 'late' && !selection.active && <LateMinutes key={r.version} row={r} onSave={setStatus} />}
                   {r.status === 'left_early' && !selection.active && <div className="mt-1.5 text-footnote text-status-late">Früher gegangen</div>}
                 </div>
               ))}
             </ListGroup>
 
             {/* iPad & Mac: Tabelle, alle Zustände direkt anklickbar */}
-            <Card className="hidden md:block overflow-x-auto">
+            <Card flat className="hidden md:block overflow-x-auto">
               <table className="w-full text-subhead">
                 <thead>
                   <tr className="text-left text-footnote text-sage-muted border-b border-line/70 bg-subtle/50">
@@ -447,7 +502,7 @@ function TeacherUnterricht({ requested, selectSession }) {
                   </tr>
                 </thead>
                 <tbody>
-                  {attendance.map((r) => (
+                  {visibleRows.map((r) => (
                     <tr key={r.studentId}
                       onClick={() => { if (selection.active && hasEntry(r)) selection.toggle(r.studentId); }}
                       className={`border-b border-line/60 last:border-0 ${selection.active && hasEntry(r) ? 'cursor-pointer hover:bg-hover/60' : ''} ${selection.has(r.studentId) ? 'bg-mint/[0.06]' : ''}`}>
@@ -458,13 +513,13 @@ function TeacherUnterricht({ requested, selectSession }) {
                           <span className="font-medium text-ivory" data-noi18n>{r.name}</span><AttendanceNote row={r} />
                         </div>
                       </td>
-                      <td className="py-2.5 px-3 text-sage-muted whitespace-nowrap">{checkInfo(r)}</td>
+                      <td className="py-2.5 px-3 text-sage-muted">{checkInfo(r)}{confirmation(r)}</td>
                       <td className="py-2 px-3">
                         <div className="inline-flex flex-wrap gap-0.5 rounded-[0.7rem] bg-subtle p-0.5 border border-line/60" role="radiogroup" aria-label={`Status von ${r.name}`}>
-                          {STATUSES.map(([v, l]) => {
+                          {choices(r).map(([v, l]) => {
                             const on = r.status === v;
                             return (
-                              <button key={v} type="button" role="radio" aria-checked={on} disabled={selection.active}
+                              <button key={v} type="button" role="radio" aria-checked={on} disabled={r.readOnly || selection.active}
                                 onClick={(e) => { e.stopPropagation(); if (!on) setStatus(r.studentId, v); }}
                                 className={`rounded-[0.55rem] px-2.5 lg:px-3 py-1.5 text-footnote font-semibold whitespace-nowrap transition-colors ${on ? CHIP_ON[v] + ' shadow-sm' : 'text-sage-muted hover:text-ivory'}`}>
                                 <span className="xl:hidden">{SHORT[v] || l}</span><span className="hidden xl:inline">{l}</span>
@@ -472,7 +527,7 @@ function TeacherUnterricht({ requested, selectSession }) {
                             );
                           })}
                         </div>
-                        {r.status === 'late' && !selection.active && <LateMinutes key={r.version} row={r} onSave={setStatus} />}
+                        {!r.readOnly && r.status === 'late' && !selection.active && <LateMinutes key={r.version} row={r} onSave={setStatus} />}
                       </td>
                       <td className="py-2 pr-3 text-right">
                         {!selection.active && hasEntry(r) && (
@@ -534,7 +589,7 @@ function TeacherUnterricht({ requested, selectSession }) {
       )}
       <SelectionBar
         selection={selection}
-        allIds={(attendance || []).filter(hasEntry).map((r) => r.studentId)}
+        allIds={visibleRows.filter(hasEntry).map((r) => r.studentId)}
         actions={[{ label: 'Einträge löschen', icon: Trash2, variant: 'danger', onClick: () => deleteEntries([...selection.ids]) }]}
       />
     </AppLayout>
